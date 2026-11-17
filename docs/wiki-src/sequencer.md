@@ -100,6 +100,10 @@ The Control Rig loop has four authoring verbs (`add_controlrig_track`, `list_con
 
 `frameRate` accepts a positive whole number (`30` or `"30"`), `"30fps"`, or a `"num/den"` rational (`"24000/1001"`, optionally with the `fps` suffix). Every numeric token must be a whole positive integer: malformed text (`"oopsfps"`, `"24/not-a-number"`, `"30 fps"`), zero, negatives, a zero denominator and fractional numbers (`29.97`) are refused with `INVALID_ARGUMENT` and nothing is written. Spell NTSC rates as rationals (`"30000/1001"`), never as decimals. The response's `displayRate` is the rate read back off the movie scene after the write, as pretty text (`"30 fps"`, `"23.976 fps"`); `sequencer.get_properties` returns the exact `frameRate: {numerator, denominator}`.
 
+### sequencer.set_properties
+
+`frameRate` is parsed exactly as `sequencer.set_display_rate` parses it (whole number, `"30fps"`, or `"num/den"` such as `"24000/1001"`); a malformed, fractional, zero or negative rate is `INVALID_ARGUMENT` before anything is written, including any playback-range change in the same call. `playbackStart`, `playbackEnd` and `lengthInFrames` are display-rate frame numbers, converted with the rate in effect after this call's `frameRate`. The response echoes the stored `frameRate: {numerator, denominator}`, `tickResolution`, and the playback range in ticks.
+
 ### sequencer.add_camera
 
 Spawn an `ACameraActor`, bind it to the sequence as a possessable, and return the binding plus the spawned actor's path. Use this to seed a camera before cutting to it.

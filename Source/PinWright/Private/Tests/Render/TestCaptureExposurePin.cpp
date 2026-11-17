@@ -499,8 +499,10 @@ bool FCaptureExposurePinFailedPinIsReportedTest::RunTest(const FString& Paramete
         // frames to throw away and what to change before re-shooting.
         TestTrue(TEXT("the warning carries the measured reason"), Warning.Contains(Reason));
         TestTrue(TEXT("the warning states the consequence"),
-            Warning.Contains(TEXT("auto-exposure")));
-        TestTrue(TEXT("the warning names the remedy verb"),
+            Warning.Contains(TEXT("Not comparable")));
+        // The remedy belongs to the reason: a cvar or a PinWright fault is not fixed by switching
+        // the view mode, so the wrapper must not prescribe one.
+        TestFalse(TEXT("the wrapper adds no cause-specific remedy of its own"),
             Warning.Contains(TEXT("editor.set_view_mode")));
     }
 

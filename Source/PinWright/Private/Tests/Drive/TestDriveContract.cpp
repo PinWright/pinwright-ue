@@ -434,6 +434,39 @@ bool FDriveConditionUnknownKeyRefusedTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveConditionCountOpRefusedTest,
+    "PinWright.drive.contract.ConditionCountOpRefused",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FDriveConditionCountOpRefusedTest::RunTest(const FString& Parameters)
+{
+    // An unknown count_op used to fall back to eq silently, so `>=` compared for equality.
+    TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
+    Args->SetStringField(TEXT("type"), TEXT("count"));
+    Args->SetStringField(TEXT("target"), TEXT("ListRow"));
+    Args->SetNumberField(TEXT("expected_count"), 3);
+    Args->SetStringField(TEXT("count_op"), TEXT(">="));
+
+    FDriveCondition Unused;
+    FString Error;
+    TestFalse(TEXT("an unknown count_op is rejected"), FDriveJson::ParseCondition(Args, Unused, &Error));
+    TestTrue(FString::Printf(TEXT("the error names the token and lists the accepted ops (%s)"), *Error),
+             Error.Contains(TEXT("'>='")) && Error.Contains(TEXT("gte")));
+
+    // An action verb's wait_for shares the parser.
+    TSharedPtr<FJsonObject> Settle = MakeShared<FJsonObject>();
+    Settle->SetObjectField(TEXT("wait_for"), Args);
+    FDriveSettleConfig Config;
+    TestFalse(TEXT("a wait_for with an unknown count_op is rejected"),
+              FDriveJson::ParseSettleConfig(Settle, Config));
+
+    // Precondition: the same object with a known op (any case) parses to that op.
+    Args->SetStringField(TEXT("count_op"), TEXT("GTE"));
+    FDriveCondition Condition;
+    TestTrue(TEXT("a known count_op parses"), FDriveJson::ParseCondition(Args, Condition));
+    TestTrue(TEXT("GTE maps to GreaterOrEqual"), Condition.CountOp == EDriveCompareOp::GreaterOrEqual);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveSettleConfigParseTest,
     "PinWright.drive.contract.SettleConfigParse",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

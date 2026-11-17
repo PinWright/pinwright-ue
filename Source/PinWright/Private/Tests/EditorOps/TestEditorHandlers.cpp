@@ -1,10 +1,10 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
-// Unit tests for Editor domain handlers. 36 editor.* verbs are exercised here, drawn from
+// Unit tests for Editor domain handlers. 37 editor.* verbs are exercised here, drawn from
 // EditorCommandHandler.cpp, PIEHandler.cpp, ViewportHandler.cpp and EditorWindowHandlers.cpp,
-// in 52 tests. Both figures are measured from this file rather than asserted: count the test
+// in 60 tests. Both figures are measured from this file rather than asserted: count the test
 // macros for the second, and the distinct `PinWright.editor.<x>.` id prefixes for the first —
-// there are 37 of those, less `editor.bookmark`, which is a cross-verb round-trip id and not a
+// there are 38 of those, less `editor.bookmark`, which is a cross-verb round-trip id and not a
 // verb of its own.
 //
 // Strategy:
@@ -35,6 +35,7 @@
 #include "Handlers/ParamSpec.h"
 #include "Handlers/Drive/DriveInput.h"
 #include "Handlers/Editor/EditorHandlerUtils.h"
+#include "Handlers/Editor/EditorWindowHandlers.h"
 #include "Handlers/Editor/PieNetworkEmulation.h"
 #include "Handlers/Editor/PieWorldSelector.h"
 #include "Dom/JsonObject.h"
@@ -48,7 +49,9 @@
 #include "Engine/PointLight.h"
 #include "Engine/Selection.h"
 #include "Tests/TestWorldUtils.h"
+#include "Application/SlateWindowHelper.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Framework/Docking/TabManager.h"
 #include "Widgets/SWindow.h"
 #include "Widgets/Input/SButton.h"
 #include "Input/Reply.h"
@@ -2016,6 +2019,157 @@ bool FEditorSetWindowStateRestoresMaximizedTest::RunTest(const FString& Paramete
     {
         AddInfo(TEXT("Maximize() did not take on this offscreen window; the handler-exists + "
                      "restore-success + isMaximized=false assertions still gate the fix."));
+    }
+    return true;
+}
+
+// ============================================================================
+// EditorWindowHandlers — editor.close_window
+//   (E-no-verb-close-move-editor)
+//
+// Editor windows (a Message Log, a welcome or setup dialog) open over the PIE viewport and
+// drive.click correctly refuses TARGET_OCCLUDED, but no verb closed a top-level editor window:
+// the recovery said "close it" and named nothing callable. editor.close_window closes one by the
+// shared window selector, refuses the windows whose close ends the session, and verifies by
+// reading Slate's window tree back. Pre-fix every test here fails to compile (no ClassifyCloseWindowTarget)
+// or on "handler is registered".
+// ============================================================================
+
+// The main frame's close quits the editor, so it is refused. The guard is tested only as the pure
+// ClassifyCloseWindowTarget seam, with the REAL root window as input: no test routes a close
+// request at the root, so a regressed guard fails an assertion instead of destroying it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorCloseWindowRefusesMainFrameTest,
+    "PinWright.editor.close_window.RefusesMainFrame",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEditorCloseWindowRefusesMainFrameTest::RunTest(const FString& Parameters)
+{
+    using EditorWindowHandlers::ClassifyCloseWindowTarget;
+    using EditorWindowHandlers::ECloseWindowRefusal;
+
+    if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
+    if (!FSlateApplication::IsInitialized())
+    {
+        AddError(TEXT("Slate application not initialized; cannot exercise editor.close_window."));
+        return false;
+    }
+    // Never-shown fixture windows: the classifier reads only the window tree.
+    const TSharedRef<SWindow> Plain = SNew(SWindow).Title(FText::FromString(TEXT("PW_CloseWindow_Plain")));
+    const TSharedRef<SWindow> Parent = SNew(SWindow).Title(FText::FromString(TEXT("PW_CloseWindow_Parent")));
+    const TSharedRef<SWindow> GameChild = SNew(SWindow).Title(FText::FromString(TEXT("PW_CloseWindow_GameChild")));
+    Parent->AddChildWindow(GameChild);
+    const TArray<TSharedRef<SWindow>> GameWindows = { GameChild };
+    TestTrue(TEXT("an ordinary window is allowed"),
+        ClassifyCloseWindowTarget(Plain, nullptr, GameWindows) == ECloseWindowRefusal::None);
+    TestTrue(TEXT("a game-viewport window is refused"),
+        ClassifyCloseWindowTarget(GameChild, nullptr, GameWindows) == ECloseWindowRefusal::GameViewport);
+    TestTrue(TEXT("a window containing a game-viewport window is refused"),
+        ClassifyCloseWindowTarget(Parent, nullptr, GameWindows) == ECloseWindowRefusal::GameViewport);
+
+    const TSharedPtr<SWindow> Root = FGlobalTabmanager::Get()->GetRootWindow();
+    if (!Root.IsValid())
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no-main-frame"),
+            TEXT("The editor has no root window, so the main-frame refusal cannot be checked."));
+        return true;
+    }
+    TestTrue(TEXT("an ordinary window is allowed beside the real root"),
+        ClassifyCloseWindowTarget(Plain, Root, {}) == ECloseWindowRefusal::None);
+    TestTrue(TEXT("the real root window is refused as the main frame"),
+        ClassifyCloseWindowTarget(Root.ToSharedRef(), Root, {}) == ECloseWindowRefusal::MainFrame);
+    return true;
+}
+
+// A selector naming no window, or no selector at all, closes nothing. The missing-selector guard
+// is in-body (window_title and window_index are each optional, one is required), so the
+// dispatcher's required-param gate does not cover it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorCloseWindowRefusesUnknownSelectorTest,
+    "PinWright.editor.close_window.RefusesUnknownSelector",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEditorCloseWindowRefusesUnknownSelectorTest::RunTest(const FString& Parameters)
+{
+    if (!FSlateApplication::IsInitialized())
+    {
+        AddError(TEXT("Slate application not initialized; cannot exercise editor.close_window."));
+        return false;
+    }
+
+    FTestResponseCapture Unknown;
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("window_title"),
+        FString::Printf(TEXT("PW_CloseWindow_NoSuch_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+    const bool bFound = InvokeHandlerWithCapture(TEXT("editor.close_window"), Payload, Unknown);
+    TestTrue(TEXT("editor.close_window handler is registered"), bFound);
+    if (!bFound)
+    {
+        return true;
+    }
+    TestFalse(TEXT("an unknown title is not reported as a success"), Unknown.bSuccess);
+    TestEqual(TEXT("an unknown title is WINDOW_NOT_FOUND"), Unknown.ErrorCode, FString(TEXT("WINDOW_NOT_FOUND")));
+
+    // No selector: the shared resolver would pick the active window; this verb must not.
+    FTestResponseCapture Missing;
+    InvokeHandlerWithCapture(TEXT("editor.close_window"), MakeShared<FJsonObject>(), Missing);
+    TestFalse(TEXT("no selector is not reported as a success"), Missing.bSuccess);
+    TestEqual(TEXT("no selector is INVALID_ARGUMENT"), Missing.ErrorCode, FString(TEXT("INVALID_ARGUMENT")));
+    return true;
+}
+
+// A test-created window is closed, and the response's closed is backed by Slate's window tree.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorCloseWindowClosesWindowTest,
+    "PinWright.editor.close_window.ClosesWindow",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEditorCloseWindowClosesWindowTest::RunTest(const FString& Parameters)
+{
+    if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
+    if (!FSlateApplication::IsInitialized())
+    {
+        AddError(TEXT("Slate application not initialized; cannot exercise editor.close_window."));
+        return false;
+    }
+    FSlateApplication& SlateApp = FSlateApplication::Get();
+
+    const FString Title = FString::Printf(TEXT("PW_CloseWindow_%s"),
+        *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+    TSharedRef<SWindow> Window = SNew(SWindow)
+        .Title(FText::FromString(Title))
+        .ScreenPosition(FVector2D(120.0f, 120.0f))
+        .ClientSize(FVector2D(320.0f, 200.0f))
+        .FocusWhenFirstShown(false);
+    SlateApp.AddWindow(Window, /*bShowImmediately=*/true);
+    ON_SCOPE_EXIT
+    {
+        if (FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Window))
+        {
+            SlateApp.RequestDestroyWindow(Window);
+        }
+    };
+    for (int32 Tick = 0; Tick < 8; ++Tick)
+    {
+        SlateApp.Tick(ESlateTickType::All);
+    }
+
+    FTestResponseCapture Capture;
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("window_title"), Title);
+    const bool bFound = InvokeHandlerWithCapture(TEXT("editor.close_window"), Payload, Capture);
+    TestTrue(TEXT("editor.close_window handler is registered"), bFound);
+    if (!bFound)
+    {
+        return true;
+    }
+    TestTrue(TEXT("close_window reports success"), Capture.bSuccess);
+    TestFalse(TEXT("the window is gone from Slate's window tree"),
+        FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Window));
+    if (Capture.bSuccess && Capture.Result.IsValid())
+    {
+        bool bClosed = false;
+        TestTrue(TEXT("response carries closed=true"),
+            Capture.Result->TryGetBoolField(TEXT("closed"), bClosed) && bClosed);
+        TestEqual(TEXT("response names the closed window"),
+            Capture.Result->GetStringField(TEXT("windowTitle")), Title);
     }
     return true;
 }

@@ -646,7 +646,7 @@ REGISTER_RPC_HANDLER("sequencer.set_display_rate", "Sequencer", "Set the display
 REGISTER_RPC_HANDLER("sequencer.set_properties", "Sequencer", "Set playback range, frame rate, and other properties on a level sequence",
     RPC_PARAMS(
         RPC_PARAM_OPT("path", "path", "Sequence asset path"),
-        RPC_PARAM_OPT("frameRate", "number", "Display frame rate"),
+        RPC_PARAM_OPT("frameRate", "string", "Display frame rate. Positive whole frame rate: an integer (30), '30fps', or a 'num/den' rational ('24000/1001'). Malformed, fractional, zero or negative values are refused with INVALID_ARGUMENT before anything is written"),
         RPC_PARAM_OPT("playbackStart", "number", "Playback start (display-rate frame number)"),
         RPC_PARAM_OPT("playbackEnd", "number", "Playback end (display-rate frame number)"),
         RPC_PARAM_OPT("lengthInFrames", "number", "Length in display-rate frames from start")
@@ -674,28 +674,28 @@ REGISTER_RPC_HANDLER("sequencer.set_properties", "Sequencer", "Set playback rang
         if (UMovieScene* MovieScene = LevelSeq->GetMovieScene())
         {
             bool bModified = false;
-            double FrameRateValue = 0.0;
             double LengthInFramesValue = 0.0;
             double PlaybackStartValue = 0.0;
             double PlaybackEndValue = 0.0;
 
-            const bool bHasFrameRate = LocalPayload->TryGetNumberField(TEXT("frameRate"), FrameRateValue);
+            // Same strict parse as sequencer.set_display_rate: 29.97 used to be rounded to 30 and
+            // 2000 clamped to 960 with success (B-sequencer-set-properties-frame-rate-coerced).
+            const bool bHasFrameRate = LocalPayload->HasField(TEXT("frameRate"));
+            FFrameRate NewRate;
+            if (bHasFrameRate
+                && !SequenceHandlerDisplayRate::TryParse(LocalPayload->TryGetField(TEXT("frameRate")), NewRate))
+            {
+                Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+                    "Invalid frameRate; expected a positive whole number (30), '30fps', or a positive 'num/den' rational ('24000/1001')");
+                return true;
+            }
             const bool bHasLengthInFrames = LocalPayload->TryGetNumberField(TEXT("lengthInFrames"), LengthInFramesValue);
             const bool bHasPlaybackStart = LocalPayload->TryGetNumberField(TEXT("playbackStart"), PlaybackStartValue);
             const bool bHasPlaybackEnd = LocalPayload->TryGetNumberField(TEXT("playbackEnd"), PlaybackEndValue);
 
             if (bHasFrameRate)
             {
-                if (FrameRateValue <= 0.0)
-                {
-                    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, "frameRate must be > 0");
-                    return true;
-                }
-
-                const int32 Rounded = FMath::Clamp<int32>(FMath::RoundToInt(FrameRateValue), 1, 960);
-                FFrameRate CurrentRate = MovieScene->GetDisplayRate();
-                FFrameRate NewRate(Rounded, 1);
-                if (NewRate != CurrentRate)
+                if (NewRate != MovieScene->GetDisplayRate())
                 {
                     MovieScene->SetDisplayRate(NewRate);
                     bModified = true;

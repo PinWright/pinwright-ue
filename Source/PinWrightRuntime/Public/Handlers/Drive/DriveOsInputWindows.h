@@ -34,6 +34,17 @@ namespace DriveOsInputWindows
     bool BeginGesture(const FDriveOsInput::FDisplayLock& Lock, FIntPoint& OutPointer, FDriveInjectFailure& OutFailure);
     void SendMotion(const FIntPoint& Point);
     void SendButton(EDriveMouseButton Button, bool bPress);
+
+    // FDriveOsInput::TypeText / SendKey: the edges FDriveOsInput::WinCharEdges / WinChordEdges
+    // plan, one SendInput each, every down edge only while the foreground window is this
+    // process's (TARGET_NOT_FOCUSED otherwise, after releasing what went down).
+    bool TypeText(const FString& Text, FDriveInjectFailure& OutFailure);
+    bool SendKey(uint32 Vk, bool bShift, EDriveModifierKeys Modifiers, EDriveKeyAction Action, FDriveInjectFailure& OutFailure);
+
+    // The KEYBDINPUT dwFlags, wVk and wScan for an edge: KEYEVENTF_UNICODE with the unit as wScan,
+    // or the virtual key with its scan code (MapVirtualKey MAPVK_VK_TO_VSC_EX) and
+    // KEYEVENTF_EXTENDEDKEY when that scan code is an E0 / E1 one; KEYEVENTF_KEYUP for an up edge.
+    uint32 KeyEventFlags(const FDriveOsInput::FWinKeyEdge& Edge, uint16& OutVk, uint16& OutScan);
 }
 
 #endif // PLATFORM_WINDOWS

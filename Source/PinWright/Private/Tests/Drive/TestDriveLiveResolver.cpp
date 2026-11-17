@@ -65,6 +65,12 @@ namespace
     {
         return FMath::IsFinite(Value.X) && FMath::IsFinite(Value.Y);
     }
+
+    // Stand-in for CommonUI's SCommonButton (private to that optional plugin): an SButton
+    // subclass whose SNew type name is "SCommonButton", which the predicate matches by name.
+    class SCommonButton : public SButton
+    {
+    };
 }
 
 // ============================================================================
@@ -89,6 +95,16 @@ bool FDriveResolverInteractablePredicateTest::RunTest(const FString& Parameters)
         FDriveLiveResolver::IsLikelyInteractable(Box));
     TestFalse(TEXT("SImage is not interactable (decoration)"),
         FDriveLiveResolver::IsLikelyInteractable(Image));
+
+    // An icon-only CommonUI button built non-focusable: no text, no keyboard focus, and its
+    // type name does not contain "SButton". It must still read as interactable (#455).
+    const TSharedRef<SWidget> IconOnlyCommonButton = SNew(SCommonButton).IsFocusable(false)[SNew(SImage)];
+    TestEqual(TEXT("stand-in reports the CommonUI type name"),
+        IconOnlyCommonButton->GetTypeAsString(), FString(TEXT("SCommonButton")));
+    TestFalse(TEXT("stand-in has no keyboard focus to fall back on"),
+        IconOnlyCommonButton->SupportsKeyboardFocus());
+    TestTrue(TEXT("non-focusable icon-only SCommonButton is interactable"),
+        FDriveLiveResolver::IsLikelyInteractable(IconOnlyCommonButton));
 
     return true;
 }

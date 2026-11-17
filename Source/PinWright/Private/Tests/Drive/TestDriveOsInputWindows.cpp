@@ -4,6 +4,7 @@
 // (Handlers/Drive/DriveOsInputWindows.cpp, F-drive-os-input-windows).
 //
 //  - VirtualDeskNormalization runs everywhere: the pure pixel -> 0..65535 mapping SendInput needs.
+//  - WinKeyEdges runs everywhere too: the key edges drive.type / drive.key os_input send.
 //  - Every Win32* test is compiled on Windows only. They were written on a Linux host and have NOT
 //    been compiled or run yet. The live ones (Win32LiveClickActuates, Win32LiveHoverMovesPointer)
 //    need a visible editor on an unlocked desktop; offscreen / nullrhi / commandlet runs skip them
@@ -15,6 +16,7 @@
 
 #if PLATFORM_WINDOWS
 #include "Handlers/Drive/DriveEditorChrome.h"
+#include "Handlers/Drive/DriveOsInputWindows.h"
 #include "Handlers/Drive/DriveTypes.h"
 
 #include "Tests/TestSkipReporting.h"
@@ -75,6 +77,69 @@ bool FDriveOsInputVirtualDeskNormalizationTest::RunTest(const FString& Parameter
         NaiveMisses += static_cast<int32>((N * 1920) >> 16) != Pixel ? 1 : 0;
     }
     TestTrue(TEXT("the naive mapping misses pixels, so the round-trip check can fail"), NaiveMisses > 0);
+    return true;
+}
+
+// drive.type / drive.key os_input on Windows (#460): the SendInput key edges, planned without
+// Win32 so they run everywhere. Text goes as KEYEVENTF_UNICODE units, so any layout types any
+// character; a chord presses its modifiers around the key, and the edges a refusal must undo are
+// only the down ones.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveOsInputWinKeyEdgesTest,
+    "PinWright.drive.os_input.WinKeyEdges",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDriveOsInputWinKeyEdgesTest::RunTest(const FString& Parameters)
+{
+    using FEdge = FDriveOsInput::FWinKeyEdge;
+    const auto Same = [](const TArray<FEdge>& Edges, const TArray<FEdge>& Expected)
+    {
+        if (Edges.Num() != Expected.Num())
+        {
+            return false;
+        }
+        for (int32 Index = 0; Index < Edges.Num(); ++Index)
+        {
+            if (Edges[Index].Vk != Expected[Index].Vk || Edges[Index].Unicode != Expected[Index].Unicode || Edges[Index].bUp != Expected[Index].bUp)
+            {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    int32 Len = 0;
+    // U+043C CYRILLIC SMALL LETTER EM: one Unicode down/up, whatever the active layout.
+    const FString Em = FString::Printf(TEXT("%c"), static_cast<TCHAR>(0x043C));
+    TestTrue(TEXT("'м' is one KEYEVENTF_UNICODE down/up"),
+        Same(FDriveOsInput::WinCharEdges(Em, 0, Len), { { 0, 0x043C, false }, { 0, 0x043C, true } }));
+    TestEqual(TEXT("... spanning one TCHAR"), Len, 1);
+
+    const FString Pair = FString::Printf(TEXT("%c%c"), static_cast<TCHAR>(0xD83D), static_cast<TCHAR>(0xDE00));
+    TestTrue(TEXT("a surrogate pair is both units down, then both up"),
+        Same(FDriveOsInput::WinCharEdges(Pair, 0, Len), { { 0, 0xD83D, false }, { 0, 0xDE00, false }, { 0, 0xD83D, true }, { 0, 0xDE00, true } }));
+    TestEqual(TEXT("... spanning two TCHARs"), Len, 2);
+
+    TestTrue(TEXT("'\\n' presses VK_RETURN"), Same(FDriveOsInput::WinCharEdges(TEXT("\n"), 0, Len), { { 0x0d, 0, false }, { 0x0d, 0, true } }));
+    TestTrue(TEXT("\"\\r\\n\" is one VK_RETURN"), Same(FDriveOsInput::WinCharEdges(TEXT("\r\n"), 0, Len), { { 0x0d, 0, false }, { 0x0d, 0, true } }) && Len == 2);
+    TestTrue(TEXT("'\\t' presses VK_TAB"), Same(FDriveOsInput::WinCharEdges(TEXT("\t"), 0, Len), { { 0x09, 0, false }, { 0x09, 0, true } }));
+    TestEqual(TEXT("another control character has no edges"), FDriveOsInput::WinCharEdges(TEXT("\a"), 0, Len).Num(), 0);
+    const FString Lone = FString::Printf(TEXT("%c"), static_cast<TCHAR>(0xD83D));
+    TestEqual(TEXT("a lone surrogate has no edges"), FDriveOsInput::WinCharEdges(Lone, 0, Len).Num(), 0);
+
+    TestTrue(TEXT("ctrl+A: Ctrl down, A down, A up, Ctrl up"),
+        Same(FDriveOsInput::WinChordEdges('A', false, EDriveModifierKeys::Ctrl, EDriveKeyAction::Press),
+            { { 0xa2, 0, false }, { 'A', 0, false }, { 'A', 0, true }, { 0xa2, 0, true } }));
+    TestTrue(TEXT("a key needing Shift (Underscore) gets it"),
+        Same(FDriveOsInput::WinChordEdges(0xbd, true, EDriveModifierKeys::None, EDriveKeyAction::Press),
+            { { 0xa0, 0, false }, { 0xbd, 0, false }, { 0xbd, 0, true }, { 0xa0, 0, true } }));
+    TestTrue(TEXT("action down stops after the key's down edge"),
+        Same(FDriveOsInput::WinChordEdges('A', false, EDriveModifierKeys::Shift | EDriveModifierKeys::Alt, EDriveKeyAction::Down),
+            { { 0xa0, 0, false }, { 0xa4, 0, false }, { 'A', 0, false } }));
+    TestTrue(TEXT("action up sends the up half in reverse"),
+        Same(FDriveOsInput::WinChordEdges('A', false, EDriveModifierKeys::Shift | EDriveModifierKeys::Alt, EDriveKeyAction::Up),
+            { { 'A', 0, true }, { 0xa4, 0, true }, { 0xa0, 0, true } }));
+    TestTrue(TEXT("a modifier key is not its own modifier"),
+        Same(FDriveOsInput::WinChordEdges(0xa0, false, EDriveModifierKeys::Shift, EDriveKeyAction::Press), { { 0xa0, 0, false }, { 0xa0, 0, true } }));
     return true;
 }
 
@@ -432,6 +497,28 @@ bool FDriveOsInputWin32LiveHoverMovesPointerTest::RunTest(const FString& Paramet
         TestEqual(TEXT("a hover clicks nothing"), *Fixture->Clicks, 0);
         return true;
     }));
+    return true;
+}
+
+// The KEYBDINPUT each planned edge becomes: Unicode units as KEYEVENTF_UNICODE, virtual keys with
+// their scan code, the extended flag for an E0 key (an arrow), the up flag for an up edge.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveOsInputWin32KeyEventFlagsTest,
+    "PinWright.drive.os_input.Win32KeyEventFlags",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDriveOsInputWin32KeyEventFlagsTest::RunTest(const FString& Parameters)
+{
+    // KEYEVENTF_EXTENDEDKEY 0x1, KEYEVENTF_KEYUP 0x2, KEYEVENTF_UNICODE 0x4.
+    uint16 Vk = 0;
+    uint16 Scan = 0;
+    uint32 Flags = DriveOsInputWindows::KeyEventFlags({ 0, 0x043C, false }, Vk, Scan);
+    TestTrue(TEXT("a Unicode unit is KEYEVENTF_UNICODE with the unit as wScan and no VK"), Flags == 0x4 && Scan == 0x043C && Vk == 0);
+    Flags = DriveOsInputWindows::KeyEventFlags({ 0, 0x043C, true }, Vk, Scan);
+    TestEqual(TEXT("... its up edge adds KEYEVENTF_KEYUP"), Flags, 0x4u | 0x2u);
+    Flags = DriveOsInputWindows::KeyEventFlags({ 0x25, 0, false }, Vk, Scan);   // VK_LEFT
+    TestTrue(TEXT("VK_LEFT is an extended key with its scan code"), (Flags & 0x1) != 0 && Vk == 0x25 && Scan != 0);
+    Flags = DriveOsInputWindows::KeyEventFlags({ 'A', 0, true }, Vk, Scan);
+    TestTrue(TEXT("VK_A up is a plain key-up with a scan code"), Flags == 0x2 && Vk == 'A' && Scan != 0);
     return true;
 }
 

@@ -763,7 +763,7 @@ REGISTER_RPC_HANDLER("blueprint.graph.delete_node", "blueprint.graph",
         BlueprintHandlerUtils::BlueprintPathParamReq(TEXT("assetPath"), TEXT("path"), TEXT("Blueprint asset path")),
         RPC_PARAM_REQ("nodeId", "string", "Node ID or name"),
         RPC_PARAM_OPT("graphName", "string", "Graph name"),
-        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete nodes that become orphaned by this deletion (default: true)", "true")
+        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete data-only nodes left with no consumers by this deletion; exec nodes are only reported (default: true)", "true")
     ))
 {
     UBlueprint* Blueprint = nullptr;

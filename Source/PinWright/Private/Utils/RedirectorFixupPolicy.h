@@ -126,13 +126,16 @@ namespace RedirectorFixupPolicy
         int32 ReferencingPackagesFound = 0;
         int32 ReferencingPackagesSaved = 0;
 
+        // Redirectors this call actually removed, measured like DeletedRedirectorPackages
+        // below. Not ObjectTools::DeleteObjects' return, which counts objects: the
+        // redirector plus its UPackage, two per ordinary redirector package.
         int32 RedirectorsDeleted = 0;
 
         // Long package names of the redirector packages this call actually removed.
         // Measured after the delete - a weak pointer that stopped resolving - not
         // predicted from the candidate list, because ObjectTools::DeleteObjects refuses
         // objects still referenced in memory and only lowers its returned count.
-        // RedirectorsDeleted is the engine's count; this is the identity behind it, and
+        // RedirectorsDeleted counts the redirectors; this is the identity behind it, and
         // it is what lets a caller see WHICH packages went. A count alone is what made
         // the host-content deletion in B-tests-destroy-host-assets invisible.
         TArray<FString> DeletedRedirectorPackages;

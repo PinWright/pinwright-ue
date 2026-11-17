@@ -8,9 +8,9 @@ Only three method families here are plugin-gated: `ui.activatable_*` (push/pop),
 
 ## Multi-client PIE: the `world` selector
 
-`ui.create_hud`, `ui.set_widget_text` / `_image` / `_visibility`, `ui.remove_widget_from_viewport` and every `ui.activatable_*` / `ui.list_stack_widgets` / `ui.get_active_widget` method take an optional `world` with the grammar of `editor.console_command`: `server`, `client`, `client:N` (1-based), `pie:N` (raw PIEInstance). The verb then acts only in that PIE instance: `ui.create_hud` creates the widget in that world, owned by its first local player; `host` / `layerTag` (+`playerIndex`) resolve only there, which matters because every PIE instance has its own local player 0. Successful responses echo `pieInstance` and `kind` (`server` / `client` / `standalone`).
+`ui.screenshot`, `ui.create_hud`, `ui.set_widget_text` / `_image` / `_visibility`, `ui.remove_widget_from_viewport` and every `ui.activatable_*` / `ui.list_stack_widgets` / `ui.get_active_widget` method take an optional `world` with the grammar of `editor.console_command`: `server`, `client`, `client:N` (1-based), `pie:N` (raw PIEInstance). The verb then acts only in that PIE instance: `ui.screenshot` captures that instance's own game viewport; `ui.create_hud` creates the widget in that world, owned by its first local player; `host` / `layerTag` (+`playerIndex`) resolve only there, which matters because every PIE instance has its own local player 0. Successful responses echo `pieInstance` and `kind` (`server` / `client` / `standalone`). On a mutating verb, `expectWorld` is checked against the world `world` selects; a selector that is itself refused leaves the error to the verb.
 
-Omitted: the only PIE world when one runs, the old no-PIE default when none runs, and `TARGET_AMBIGUOUS` (listing the contexts) when several run, never a silent pick. A selector that matches no PIE world returns `WORLD_NOT_FOUND`; `editor` or a malformed selector returns `INVALID_ARGUMENT`. `ui.create_hud` on a dedicated-server instance returns `NO_VIEWPORT` (it renders no UI). Example for a listen server plus one client:
+Omitted: the only PIE world when one runs, the old no-PIE default when none runs, and `TARGET_AMBIGUOUS` (listing the contexts) when several run, never a silent pick. A selector that matches no PIE world returns `WORLD_NOT_FOUND`; `editor` or a malformed selector returns `INVALID_ARGUMENT`. `ui.create_hud` and `ui.screenshot` on a dedicated-server instance return `NO_VIEWPORT` (it renders no UI). Example for a listen server plus one client:
 
 ```
 ui.create_hud {widgetPath:"/Game/UI/WBP_Results.WBP_Results", world:"server"}   → {widgetName:"WBP_Results_C_<n>", pieInstance:0, kind:"server"}
@@ -34,6 +34,8 @@ ui.create_hud {widgetPath:"/Game/UI/WBP_Results.WBP_Results", world:"client:1"} 
 ### ui.screenshot
 
 Near-duplicate of `editor.screenshot`, kept for symmetry within `ui.*`. Prefer `editor.screenshot`; it can fall back to the level-editor viewport, while this method requires a game/PIE viewport.
+
+In multi-instance PIE pass `world` (`server`, `client:N`, `pie:N`) to choose whose viewport is captured; with several PIE worlds and no `world` it refuses `TARGET_AMBIGUOUS` (see *Multi-client PIE* on [`ui`](ui.md)). Success echoes `pieInstance` and `kind` when a PIE world was captured.
 
 `filename` is optional and its `.png` extension is **auto-appended only when absent** (case-insensitive): pass `shot`, `shot.png`, or `shot.PNG` and the file lands as a single-extension `.png` — it is never doubled to `shot.png.png`. Omit `filename` for an auto-generated `Screenshot_<timestamp>.png`. Any directory component in `filename` is stripped and path traversal is rejected — put the target directory in `path` (which, unlike `editor.screenshot`, this method honors; it defaults to `Saved/Screenshots/WindowsEditor`). The success response echoes the resolved on-disk `screenshotPath` (absolute; a relative `path` resolves against the engine's base directory, `Engine/Binaries/<Platform>`) and its `filename`, so read those back rather than reconstructing the name you passed.
 

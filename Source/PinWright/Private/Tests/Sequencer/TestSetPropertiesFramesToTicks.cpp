@@ -27,7 +27,11 @@
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationSuiteMaintenance.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "EditorAssetLibrary.h"
+#include "Handlers/ErrorCodes.h"
+#include "Misc/ScopeExit.h"
+#include "Tests/Infra/DispatcherTestHelpers.h"
 #include "Tests/TestUtils.h"
 
 #include "LevelSequence.h"
@@ -154,5 +158,133 @@ bool FSetPropertiesPlaybackRangeFramesToTicksTest::RunTest(const FString& Parame
     }
 
     CleanupTestAsset(FullPath);
+    return true;
+}
+
+// B-sequencer-set-properties-frame-rate-coerced: set_properties refused only frameRate <= 0 and
+// then wrote Clamp(RoundToInt(v), 1, 960)/1 with success, so 29.97 became 30, 2000 became 960 and
+// JSON true became 1 fps. It now shares sequencer.set_display_rate's strict parse. Routed through
+// a real FRpcDispatcher so the param gate is included. Counterfactual: restore the round/clamp and
+// every bad value below is written with success, "24000/1001" is refused by the `number` gate,
+// and 2000 is stored as 960.
+namespace TestSetPropertiesFrameRateHelpers
+{
+    struct FSetPropsCall
+    {
+        bool bSuccess = false;
+        FString ErrorCode;
+        TSharedPtr<FJsonObject> Result;
+    };
+
+    FSetPropsCall SetFrameRate(FRpcDispatcher& Dispatcher, DispatcherTestHelpers::FSinkPtr& Sink,
+        const FString& SeqPath, const TSharedPtr<FJsonValue>& FrameRate, bool bWithPlaybackEnd)
+    {
+        TSharedPtr<FJsonObject> Params = MakeShared<FJsonObject>();
+        Params->SetStringField(TEXT("path"), SeqPath);
+        Params->SetField(TEXT("frameRate"), FrameRate);
+        if (bWithPlaybackEnd)
+        {
+            Params->SetNumberField(TEXT("playbackEnd"), 77.0);
+        }
+        FSetPropsCall Call;
+        DispatcherTestHelpers::Dispatch(Dispatcher, Sink, TEXT("sequencer.set_properties"),
+            TEXT("req-set-properties-frame-rate"), Params, Call.bSuccess, Call.Result, Call.ErrorCode);
+        return Call;
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSetPropertiesFrameRateStrictParseTest,
+    "PinWright.Sequencer.SetProperties.FrameRateStrictParse",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSetPropertiesFrameRateStrictParseTest::RunTest(const FString& Parameters)
+{
+    using namespace TestSetPropertiesFrameRateHelpers;
+
+    const FString SeqName = FString::Printf(TEXT("MCP_SetPropsRate_%s"),
+        *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+    const FString DestFolder = FString(PinWrightSuiteMaintenance::ScratchRootPackagePath()) / TEXT("MCP_SetPropsRateProbe");
+    const FString FullPath = FString::Printf(TEXT("%s/%s"), *DestFolder, *SeqName);
+    ON_SCOPE_EXIT { CleanupTestAsset(FullPath); };
+
+    TSharedPtr<FJsonObject> CreatePayload = MakeShared<FJsonObject>();
+    CreatePayload->SetStringField(TEXT("name"), SeqName);
+    CreatePayload->SetStringField(TEXT("path"), DestFolder);
+    FTestResponseCapture CreateCapture;
+    InvokeHandlerWithCapture(TEXT("sequencer.create"), CreatePayload, CreateCapture);
+    if (!TestTrue(FString::Printf(TEXT("fixture: sequencer.create succeeded (code=%s)"), *CreateCapture.ErrorCode),
+            CreateCapture.bSuccess && UEditorAssetLibrary::DoesAssetExist(FullPath)))
+    {
+        return true;
+    }
+    ULevelSequence* Sequence = Cast<ULevelSequence>(UEditorAssetLibrary::LoadAsset(FullPath));
+    UMovieScene* MovieScene = Sequence ? Sequence->GetMovieScene() : nullptr;
+    if (!TestNotNull(TEXT("probe sequence has a MovieScene"), MovieScene))
+    {
+        return true;
+    }
+
+    DispatcherTestHelpers::FSinkPtr Sink;
+    FRpcDispatcher Dispatcher;
+    DispatcherTestHelpers::MakeDispatcher(Sink, Dispatcher);
+
+    MovieScene->SetDisplayRate(FFrameRate(25, 1));
+    const TRange<FFrameNumber> SeedRange = MovieScene->GetPlaybackRange();
+
+    const TArray<TPair<FString, TSharedPtr<FJsonValue>>> BadValues = {
+        { TEXT("\"oopsfps\""),         MakeShared<FJsonValueString>(TEXT("oopsfps")) },
+        { TEXT("\"24/not-a-number\""), MakeShared<FJsonValueString>(TEXT("24/not-a-number")) },
+        { TEXT("\"24/0\""),            MakeShared<FJsonValueString>(TEXT("24/0")) },
+        { TEXT("\"0/1\""),             MakeShared<FJsonValueString>(TEXT("0/1")) },
+        { TEXT("\"-24/1\""),           MakeShared<FJsonValueString>(TEXT("-24/1")) },
+        { TEXT("\"24/1001/5\""),       MakeShared<FJsonValueString>(TEXT("24/1001/5")) },
+        { TEXT("\"30x\""),             MakeShared<FJsonValueString>(TEXT("30x")) },
+        { TEXT("\"29.97\""),           MakeShared<FJsonValueString>(TEXT("29.97")) },
+        { TEXT("0"),                    MakeShared<FJsonValueNumber>(0.0) },
+        { TEXT("-24"),                  MakeShared<FJsonValueNumber>(-24.0) },
+        { TEXT("29.97"),                MakeShared<FJsonValueNumber>(29.97) },
+        { TEXT("true"),                 MakeShared<FJsonValueBoolean>(true) },
+    };
+    for (const TPair<FString, TSharedPtr<FJsonValue>>& Bad : BadValues)
+    {
+        // With a playbackEnd in the same call: the refusal must come before ANY write.
+        const FSetPropsCall Call = SetFrameRate(Dispatcher, Sink, FullPath, Bad.Value, /*bWithPlaybackEnd*/ true);
+        TestFalse(FString::Printf(TEXT("frameRate=%s is refused"), *Bad.Key), Call.bSuccess);
+        TestEqual(FString::Printf(TEXT("frameRate=%s refusal code"), *Bad.Key),
+            Call.ErrorCode, FString(ErrorCodes::ERR_INVALID_ARGUMENT));
+        const FFrameRate Stored = MovieScene->GetDisplayRate();
+        TestTrue(FString::Printf(TEXT("frameRate=%s left the stored rate at 25/1 (got %d/%d)"),
+            *Bad.Key, Stored.Numerator, Stored.Denominator), Stored == FFrameRate(25, 1));
+        TestTrue(FString::Printf(TEXT("frameRate=%s left the playback range untouched"), *Bad.Key),
+            MovieScene->GetPlaybackRange() == SeedRange);
+    }
+
+    struct FGoodCase
+    {
+        const TCHAR* Label;
+        TSharedPtr<FJsonValue> Value;
+        FFrameRate Expected;
+    };
+    const TArray<FGoodCase> GoodValues = {
+        { TEXT("\"24000/1001\""), MakeShared<FJsonValueString>(TEXT("24000/1001")), FFrameRate(24000, 1001) },
+        { TEXT("\"30fps\""),      MakeShared<FJsonValueString>(TEXT("30fps")),      FFrameRate(30, 1) },
+        { TEXT("2000"),            MakeShared<FJsonValueNumber>(2000.0),             FFrameRate(2000, 1) },
+        { TEXT("60"),              MakeShared<FJsonValueNumber>(60.0),               FFrameRate(60, 1) },
+    };
+    for (const FGoodCase& Good : GoodValues)
+    {
+        const FSetPropsCall Call = SetFrameRate(Dispatcher, Sink, FullPath, Good.Value, /*bWithPlaybackEnd*/ false);
+        TestTrue(FString::Printf(TEXT("frameRate=%s accepted through the dispatcher (code=%s)"),
+            Good.Label, *Call.ErrorCode), Call.bSuccess);
+        const FFrameRate Stored = MovieScene->GetDisplayRate();
+        TestTrue(FString::Printf(TEXT("frameRate=%s stored exactly %d/%d (got %d/%d)"), Good.Label,
+            Good.Expected.Numerator, Good.Expected.Denominator, Stored.Numerator, Stored.Denominator),
+            Stored == Good.Expected);
+        const TSharedPtr<FJsonObject>* Echo = nullptr;
+        TestTrue(FString::Printf(TEXT("frameRate=%s echoes the stored rate"), Good.Label),
+            Call.Result.IsValid() && Call.Result->TryGetObjectField(TEXT("frameRate"), Echo) && Echo
+                && static_cast<int32>((*Echo)->GetNumberField(TEXT("numerator"))) == Stored.Numerator
+                && static_cast<int32>((*Echo)->GetNumberField(TEXT("denominator"))) == Stored.Denominator);
+    }
     return true;
 }

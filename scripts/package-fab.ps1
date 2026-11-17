@@ -200,12 +200,25 @@ function Update-StagedDescriptor {
     if ($releaseModule.Count -ne 1) {
         throw 'Staged descriptor must contain exactly one PinWright editor module.'
     }
-    $recorderModule = @($descriptor.Modules | Where-Object { $_.Name -eq 'PinWrightRecorder' -and $_.Type -eq 'Editor' })
-    if ($recorderModule.Count -ne 1) {
-        throw 'Staged descriptor must contain exactly one PinWrightRecorder editor module.'
-    }
 
     [System.IO.File]::WriteAllText($DescriptorPath, $text, (New-Object System.Text.UTF8Encoding $false))
+}
+
+function Assert-DescriptorModulesStaged {
+    # Every module the staged descriptor declares, of any Type, must ship its
+    # Source\<Name>\<Name>.Build.cs. Read from the descriptor rather than a hand-kept module
+    # list, so a module added or retyped there (PinWrightRuntime added, PinWrightRecorder moved
+    # from Editor to Runtime) cannot package a descriptor naming a module with no source.
+    param([Parameter(Mandatory = $true)][string]$StagePluginRoot)
+
+    $descriptor = Read-JsonFile (Join-Path $StagePluginRoot 'PinWright.uplugin')
+    $missing = @(@($descriptor.Modules) | Where-Object {
+            $null -ne $_ -and -not [string]::IsNullOrWhiteSpace($_.Name) -and
+            -not (Test-Path -LiteralPath (Join-Path $StagePluginRoot ('Source\' + $_.Name + '\' + $_.Name + '.Build.cs')))
+        } | ForEach-Object { $_.Name })
+    if ($missing.Count -gt 0) {
+        throw "Staged descriptor declares module(s) with no staged Source\<Name>\<Name>.Build.cs: $([string]::Join(', ', $missing)). Add Source/<Name> to the include list of scripts\release-manifest.json."
+    }
 }
 
 function Assert-RequiredFiles {
@@ -588,6 +601,8 @@ function Assert-ProductFactsConsistent {
         'docs\wiki-src\input.md' = @('5.3-5.6')
         # A cvar's per-engine default (fx.Niagara.OnDemandCompileEnabled), not the supported range.
         'docs\wiki-src\niagara.compile-state.md' = @('5.3-5.5')
+        # Where PoseSearch's channel headers live per engine (Private to 5.5), not the supported range.
+        'docs\wiki-src\pose_search.md' = @('5.3-5.5')
     }
     $textExtensions = @('.md', '.uplugin')
 
@@ -906,6 +921,7 @@ function Assert-PackageShape {
     )
 
     Assert-RequiredFiles -StagePluginRoot $StagePluginRoot -RequiredFiles $Manifest.requiredFiles
+    Assert-DescriptorModulesStaged -StagePluginRoot $StagePluginRoot
     if ($Manifest.requiredPaths) {
         Assert-RequiredPaths -StagePluginRoot $StagePluginRoot -RequiredPaths $Manifest.requiredPaths
     }

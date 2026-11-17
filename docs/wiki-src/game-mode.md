@@ -28,7 +28,7 @@ Every serving process writes `<Project>/Saved/PinWright/instances/<pid>.json` af
 
 - `token` authorizes requests to that process only (`Authorization: Bearer <token>`); every process has its own. The primary editor also accepts `Saved/PinWright/gateway-token`, which the MCP proxy uses.
 - A crash leaves its file behind; treat a file as stale when its pid is gone or was started after the file was written. The CLI does this for you.
-- The MCP `call` tool reaches the primary editor only (through `gateway-port`). Reach games and second instances with `pinwright_cli.py`.
+- The MCP `call` tool reaches the primary editor (through `gateway-port`) unless it is given `instance` (`{pid|name|port}`, see `editor_instance_list`); `pinwright_cli.py call --name` is the same path.
 
 ## Which methods answer in a game
 

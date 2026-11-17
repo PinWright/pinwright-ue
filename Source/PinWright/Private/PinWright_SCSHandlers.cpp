@@ -1258,6 +1258,137 @@ FSCSHandlers::ReparentSCSComponent(const FString &BlueprintPath,
   return Result;
 }
 
+// Carries an in-place template write over to the template's archetype instances (placed
+// and spawned components, and inheriting component templates), with the editor's rule
+// (FPropertyNode::PropagatePropertyChange; FComponentEditorUtils::PropagateDefaultValueChange
+// for viewport transforms): an instance whose value still equals the OLD default takes the
+// new one, an instance that overrode it keeps its own.
+//
+// Construct it on the template BEFORE the write, call Propagate() after the write and
+// BEFORE FinalizeBlueprintSCSChange compiles. The reinstancing that compile does keeps each
+// SCS component's values through FActorComponentInstanceData, which serializes the old
+// component as a delta against its archetype - and the archetype already holds the new
+// default. Unpropagated, the old default reads as a per-instance override and survives on
+// the rebuilt actor with nothing in actor.describe to show it diverged.
+//
+// The old values are held as raw property storage laid out like the template, not as a
+// duplicated UObject: a duplicate keeps the template's RF_ArchetypeObject /
+// RF_InheritableComponentTemplate identity under a foreign outer, and constructing one from
+// an inherited override template dereferences Cast<UClass>(Outer) in
+// FDeferredObjInitializationHelper::DeferObjectInitializerIfNeeded.
+class FSCSTemplateDefaultsSnapshot {
+public:
+  explicit FSCSTemplateDefaultsSnapshot(UObject *InTemplate) : Template(InTemplate) {
+    if (!Template) {
+      return;
+    }
+    const UClass *Class = Template->GetClass();
+    Values = static_cast<uint8 *>(
+        FMemory::Malloc(Class->GetPropertiesSize(), Class->GetMinAlignment()));
+    FMemory::Memzero(Values, Class->GetPropertiesSize());
+    for (TFieldIterator<FProperty> PropIt(Class); PropIt; ++PropIt) {
+      const FProperty *Property = *PropIt;
+      // Transient state is not a default. Instanced subobjects are per-owner copies, so a
+      // pointer comparison against the template's says nothing about an instance.
+      // Delegates are bindings, not defaults, and a sparse delegate's storage is keyed by
+      // its owning object's address, which this buffer is not.
+      if (Property->HasAnyPropertyFlags(CPF_Transient | CPF_InstancedReference |
+                                        CPF_ContainsInstancedReference) ||
+          Property->IsA<FDelegateProperty>() || Property->IsA<FMulticastDelegateProperty>()) {
+        continue;
+      }
+      Property->InitializeValue_InContainer(Values);
+      Property->CopyCompleteValue_InContainer(Values, Template);
+      Properties.Add(Property);
+    }
+  }
+
+  ~FSCSTemplateDefaultsSnapshot() {
+    if (!Values) {
+      return;
+    }
+    for (const FProperty *Property : Properties) {
+      Property->DestroyValue_InContainer(Values);
+    }
+    FMemory::Free(Values);
+  }
+
+  UE_NONCOPYABLE(FSCSTemplateDefaultsSnapshot);
+
+  // Returns the number of instances changed.
+  int32 Propagate() const {
+    if (!Values) {
+      return 0;
+    }
+    TArray<const FProperty *> ChangedProperties;
+    for (const FProperty *Property : Properties) {
+      if (!Identical(Property, Template, Values)) {
+        ChangedProperties.Add(Property);
+      }
+    }
+    if (ChangedProperties.Num() == 0) {
+      return 0;
+    }
+
+    int32 InstancesUpdated = 0;
+    TArray<UObject *> Instances;
+    Template->GetArchetypeInstances(Instances);
+    for (UObject *Instance : Instances) {
+      UActorComponent *Component = Cast<UActorComponent>(Instance);
+      AActor *Owner = Component ? Component->GetOwner() : nullptr;
+      // An actor's root keeps its relative transform: that is the actor's placement, which
+      // reinstancing restores from the actor (FComponentPropertyWriter skips the same three).
+      const bool bIsOwnerRoot = Owner && Owner->GetRootComponent() == Component;
+      bool bUpdated = false;
+      for (const FProperty *Property : ChangedProperties) {
+        if (bIsOwnerRoot &&
+            (Property->GetFName() == USceneComponent::GetRelativeLocationPropertyName() ||
+             Property->GetFName() == USceneComponent::GetRelativeRotationPropertyName() ||
+             Property->GetFName() == USceneComponent::GetRelativeScale3DPropertyName())) {
+          continue;
+        }
+        if (!Identical(Property, Instance, Values)) {
+          continue;
+        }
+        if (!bUpdated) {
+          // Same transaction bookkeeping as ApplyDefaultValueChange: script-created
+          // components are rebuilt from the template on undo, so only their owner records.
+          if (!Component || !Component->IsCreatedByConstructionScript()) {
+            Instance->SetFlags(RF_Transactional);
+            Instance->Modify();
+          }
+          if (Owner) {
+            Owner->Modify();
+          }
+        }
+        Property->CopyCompleteValue_InContainer(Instance, Template);
+        bUpdated = true;
+      }
+      if (bUpdated) {
+        ++InstancesUpdated;
+        if (Component && Component->IsRegistered()) {
+          Component->ReregisterComponent();
+        }
+      }
+    }
+    return InstancesUpdated;
+  }
+
+private:
+  static bool Identical(const FProperty *Property, const void *A, const void *B) {
+    for (int32 Index = 0; Index < Property->ArrayDim; ++Index) {
+      if (!Property->Identical_InContainer(A, B, Index)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  UObject *Template = nullptr;
+  uint8 *Values = nullptr;
+  TArray<const FProperty *> Properties;
+};
+
 // Set component transform in SCS
 TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentTransform(
     const FString &BlueprintPath, const FString &ComponentName,
@@ -1351,7 +1482,9 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentTransform(
 
   if (USceneComponent *SceneComp =
           Cast<USceneComponent>(ComponentNode->ComponentTemplate)) {
+    const FSCSTemplateDefaultsSnapshot OldDefaults(SceneComp);
     SceneComp->SetRelativeTransform(NewTransform);
+    const int32 InstancesUpdated = OldDefaults.Propagate();
 
     bool bCompiled = false;
     bool bSaved = false;
@@ -1362,6 +1495,7 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentTransform(
         TEXT("message"),
         FString::Printf(TEXT("Transform set for component '%s'"),
                         *ComponentName));
+    Result->SetNumberField(TEXT("instancesUpdated"), InstancesUpdated);
     Result->SetBoolField(TEXT("compiled"), bCompiled);
     Result->SetBoolField(TEXT("saved"), bSaved);
     AddAssetVerification(Result, Blueprint);
@@ -1507,6 +1641,7 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentProperty(
   }
 
   bool bCollisionRouted = false;
+  int32 InstancesUpdated = 0;
   if (PropertyValue.IsValid()) {
     void *ContainerPtr = nullptr;
     FString ResolveError;
@@ -1596,11 +1731,13 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentProperty(
           return Result;
         }
 
+        const FSCSTemplateDefaultsSnapshot OldDefaults(OverrideTemplate);
         if (ApplySCSTemplatePropertyValue(OverrideTemplate, OverrideContainerPtr,
                                           OverrideTargetProp, PropertyName,
                                           PropertyValue, bCollisionRouted,
                                           FailureMessage)) {
           bAppliedValue = true;
+          InstancesUpdated = OldDefaults.Propagate();
         } else {
           FailureCode = TEXT("SCS_PROPERTY_APPLY_FAILED");
           if (bCreatedOverride) {
@@ -1612,10 +1749,12 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentProperty(
         }
       }
     } else {
+      const FSCSTemplateDefaultsSnapshot OldDefaults(ComponentTemplate);
       if (ApplySCSTemplatePropertyValue(ComponentTemplate, ContainerPtr, TargetProp,
                                         PropertyName, PropertyValue,
                                         bCollisionRouted, FailureMessage)) {
         bAppliedValue = true;
+        InstancesUpdated = OldDefaults.Propagate();
       } else {
         FailureCode = TEXT("SCS_PROPERTY_APPLY_FAILED");
       }
@@ -1651,6 +1790,7 @@ TSharedPtr<FJsonObject> FSCSHandlers::SetSCSComponentProperty(
       FString::Printf(TEXT("Property '%s' set on component '%s'"),
                       *PropertyName, *ComponentName));
   Result->SetStringField(TEXT("source"), LookupSource);
+  Result->SetNumberField(TEXT("instancesUpdated"), InstancesUpdated);
   Result->SetBoolField(TEXT("compiled"), bCompiled);
   Result->SetBoolField(TEXT("saved"), bSaved);
   if (bCollisionRouted) {

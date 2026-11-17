@@ -502,3 +502,130 @@ bool FDriveOsInputActiveEnoughTest::RunTest(const FString& Parameters)
         FDriveOsInput::IsActiveEnough(false, 0, 0x10, false));
     return true;
 }
+
+// ---- Keyboard: drive.type / drive.key os_input (#460) ----
+
+// The focus gate every os_input key press passes first: keys go to whatever window holds the
+// keyboard focus, and a raw xdotool script once typed into another session's editor that had
+// raised itself. Only a real window owned by this process lets a key through.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveOsInputKeyboardFocusGateTest,
+    "PinWright.drive.os_input.KeyboardFocusGate",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDriveOsInputKeyboardFocusGateTest::RunTest(const FString& Parameters)
+{
+    constexpr uint32 Self = 1000;
+    TestTrue(TEXT("focus on this editor's window: keys may go"), FDriveOsInput::IsKeyboardFocusOwn(0x4a00007, Self, Self));
+    TestFalse(TEXT("focus on a peer editor's window: refused"), FDriveOsInput::IsKeyboardFocusOwn(0x5c00007, 2000, Self));
+    TestFalse(TEXT("focus on a window naming no pid (a WM frame): refused"), FDriveOsInput::IsKeyboardFocusOwn(0x5c00007, 0, Self));
+    TestFalse(TEXT("focus None: refused"), FDriveOsInput::IsKeyboardFocusOwn(0, Self, Self));
+    TestFalse(TEXT("focus PointerRoot: refused"), FDriveOsInput::IsKeyboardFocusOwn(1, Self, Self));
+
+    FDriveInjectFailure Failure;
+    FDriveOsInput::FailKeyboardFocus(0x5c00007, 2000, TEXT("Peer Editor"), /*bKeyboardGrabbed*/ false,
+        TEXT("hel"), TEXT("lo"), Failure);
+    TestEqual(TEXT("focus elsewhere is TARGET_NOT_FOCUSED"), Failure.Code, FString(TEXT("TARGET_NOT_FOCUSED")));
+    TestTrue(TEXT("the message names the focused window and its pid"),
+        Failure.Message.Contains(TEXT("Peer Editor")) && Failure.Message.Contains(TEXT("2000")));
+    TestTrue(TEXT("the message says where typing stopped"), Failure.Message.Contains(TEXT("Typed 3 of 5")));
+    if (TestTrue(TEXT("the refusal carries details"), Failure.Details.IsValid()))
+    {
+        TestEqual(TEXT("details.typed is what went out"), Failure.Details->GetStringField(TEXT("typed")), FString(TEXT("hel")));
+        TestEqual(TEXT("details.not_typed is the rest"), Failure.Details->GetStringField(TEXT("not_typed")), FString(TEXT("lo")));
+        TestEqual(TEXT("details.focus_pid"), static_cast<uint32>(Failure.Details->GetNumberField(TEXT("focus_pid"))), 2000u);
+        TestTrue(TEXT("details.focus_window_id"), Failure.Details->GetNumberField(TEXT("focus_window_id")) == static_cast<double>(0x5c00007));
+        TestFalse(TEXT("details.keyboard_grabbed"), Failure.Details->GetBoolField(TEXT("keyboard_grabbed")));
+        TestTrue(TEXT("details.recovery is set"), !Failure.Details->GetStringField(TEXT("recovery")).IsEmpty());
+    }
+
+    FDriveInjectFailure Grabbed;
+    FDriveOsInput::FailKeyboardFocus(0x4a00007, Self, TEXT("Editor"), /*bKeyboardGrabbed*/ true, FString(), FString(), Grabbed);
+    TestEqual(TEXT("a foreign keyboard grab is TARGET_NOT_FOCUSED too"), Grabbed.Code, FString(TEXT("TARGET_NOT_FOCUSED")));
+    TestTrue(TEXT("... naming the grab"), Grabbed.Message.Contains(TEXT("keyboard grab")));
+    return true;
+}
+
+// Text and keys are found by keysym in every XKB group, so Cyrillic types under a Latin layout and
+// ctrl+A selects all under a Cyrillic one, without touching the keymap. A synthetic us,ru keymap:
+// group 0 us, group 1 ru, as XkbKeycodeToKeysym reports it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveOsInputXkbKeysymLookupTest,
+    "PinWright.drive.os_input.XkbKeysymLookup",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDriveOsInputXkbKeysymLookupTest::RunTest(const FString& Parameters)
+{
+    constexpr int32 MinKeycode = 8;
+    constexpr int32 PerKey = FDriveOsInput::XkbGroups * FDriveOsInput::XkbLevels;
+    TArray<uint32> Keymap;
+    Keymap.SetNumZeroed((255 - MinKeycode + 1) * PerKey);
+    const auto Set = [&Keymap](int32 Keycode, int32 Group, int32 Level, uint32 Keysym)
+    {
+        Keymap[(Keycode - MinKeycode) * PerKey + Group * FDriveOsInput::XkbLevels + Level] = Keysym;
+    };
+    Set(10, 0, 0, '1'); Set(10, 0, 1, '!'); Set(10, 1, 0, '1'); Set(10, 1, 1, '!');
+    Set(24, 0, 0, 'q'); Set(24, 0, 1, 'Q'); Set(24, 0, 2, '@');
+    Set(38, 0, 0, 'a'); Set(38, 0, 1, 'A'); Set(38, 1, 0, 0x6c6); Set(38, 1, 1, 0x6e6);   // Cyrillic_ef / EF
+    Set(51, 1, 0, 0x1000451);                                                             // U+0451 as a Unicode keysym
+    Set(55, 0, 0, 'v'); Set(55, 0, 1, 'V'); Set(55, 1, 0, 0x6cd); Set(55, 1, 1, 0x6ed);   // Cyrillic_em / EM
+
+    FDriveOsInput::FXkbKey Key;
+    // U+043C CYRILLIC SMALL LETTER EM, the issue's first character.
+    TestTrue(TEXT("'м' is found under the us group"),
+        FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, FDriveOsInput::CodePointToKeysym(0x043C), Key));
+    TestEqual(TEXT("... on the V key"), Key.Keycode, 55);
+    TestEqual(TEXT("... in the ru group"), Key.Group, 1);
+    TestEqual(TEXT("... unshifted"), Key.Level, 0);
+
+    TestTrue(TEXT("'М' is found"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, FDriveOsInput::CodePointToKeysym(0x041C), Key));
+    TestTrue(TEXT("... on the shifted V key of the ru group"), Key.Keycode == 55 && Key.Group == 1 && Key.Level == 1);
+
+    TestTrue(TEXT("'a' is found under the ru group"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 1, 4, 'a', Key));
+    TestTrue(TEXT("... on the A key of the us group (ctrl+A is Slate's select-all)"), Key.Keycode == 38 && Key.Group == 0 && Key.Level == 0);
+
+    TestTrue(TEXT("'1' is found"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 1, 4, '1', Key));
+    TestEqual(TEXT("... in the active group, so no group is switched"), Key.Group, 1);
+
+    TestTrue(TEXT("a Unicode-keysym entry matches its legacy keysym (Cyrillic_io 0x6a3)"),
+        FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, 0x6a3, Key) && Key.Keycode == 51);
+
+    TestTrue(TEXT("'@' sits on level 3 (AltGr)"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, '@', Key) && Key.Level == 2);
+    TestFalse(TEXT("... and is untypable without an ISO_Level3_Shift key"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 2, '@', Key));
+    TestFalse(TEXT("a character on no group is untypable"),
+        FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, FDriveOsInput::CodePointToKeysym(0x0436), Key));
+    TestFalse(TEXT("keysym 0 is never typed"), FDriveOsInput::FindKeysym(Keymap, MinKeycode, 0, 4, 0, Key));
+
+    TestEqual(TEXT("Cyrillic_em is U+043C"), FDriveOsInput::KeysymToCodePoint(0x6cd), 0x043Cu);
+    TestEqual(TEXT("Cyrillic_YU is U+042E"), FDriveOsInput::KeysymToCodePoint(0x6e0), 0x042Eu);
+    TestEqual(TEXT("numerosign is U+2116"), FDriveOsInput::KeysymToCodePoint(0x6b0), 0x2116u);
+    TestEqual(TEXT("a Latin-1 keysym is itself"), FDriveOsInput::KeysymToCodePoint(0xe9), 0xe9u);
+    TestEqual(TEXT("a Unicode keysym is its code point"), FDriveOsInput::KeysymToCodePoint(0x100263a), 0x263Au);
+    TestEqual(TEXT("KP_1 types no text (never a keypad key for '1')"), FDriveOsInput::KeysymToCodePoint(0xffb1), 0u);
+    TestEqual(TEXT("'\\n' presses Return"), FDriveOsInput::CodePointToKeysym('\n'), 0xff0du);
+    TestEqual(TEXT("'\\t' presses Tab"), FDriveOsInput::CodePointToKeysym('\t'), 0xff09u);
+    TestEqual(TEXT("another control character has no key"), FDriveOsInput::CodePointToKeysym(0x07), 0u);
+    TestEqual(TEXT("Cyrillic is asked for by its Unicode keysym"), FDriveOsInput::CodePointToKeysym(0x043C), 0x100043Cu);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDriveOsInputKeyToOsKeyTest,
+    "PinWright.drive.os_input.KeyToOsKey",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDriveOsInputKeyToOsKeyTest::RunTest(const FString& Parameters)
+{
+    uint32 Keysym = 0;
+    uint32 Vk = 0;
+    bool bShift = true;
+    TestTrue(TEXT("A is a keyboard key"), FDriveOsInput::KeyToOsKey(EKeys::A, Keysym, Vk, bShift));
+    TestTrue(TEXT("... keysym 'a', VK_A, no Shift"), Keysym == 'a' && Vk == 'A' && !bShift);
+    TestTrue(TEXT("Zero"), FDriveOsInput::KeyToOsKey(EKeys::Zero, Keysym, Vk, bShift) && Keysym == '0' && Vk == '0');
+    TestTrue(TEXT("NumPadThree is KP_3 / VK_NUMPAD3"), FDriveOsInput::KeyToOsKey(EKeys::NumPadThree, Keysym, Vk, bShift) && Keysym == 0xffb3 && Vk == 0x63);
+    TestTrue(TEXT("F12 is F12 / VK_F12"), FDriveOsInput::KeyToOsKey(EKeys::F12, Keysym, Vk, bShift) && Keysym == 0xffc9 && Vk == 0x7b);
+    TestTrue(TEXT("Enter is Return / VK_RETURN"), FDriveOsInput::KeyToOsKey(EKeys::Enter, Keysym, Vk, bShift) && Keysym == 0xff0d && Vk == 0x0d);
+    TestTrue(TEXT("LeftControl is Control_L / VK_LCONTROL"), FDriveOsInput::KeyToOsKey(EKeys::LeftControl, Keysym, Vk, bShift) && Keysym == 0xffe3 && Vk == 0xa2);
+    TestTrue(TEXT("Underscore is '_', Shift + VK_OEM_MINUS on Windows"),
+        FDriveOsInput::KeyToOsKey(EKeys::Underscore, Keysym, Vk, bShift) && Keysym == '_' && Vk == 0xbd && bShift);
+    TestFalse(TEXT("a mouse button is no keyboard key"), FDriveOsInput::KeyToOsKey(EKeys::LeftMouseButton, Keysym, Vk, bShift));
+    TestFalse(TEXT("a gamepad button is no keyboard key"), FDriveOsInput::KeyToOsKey(EKeys::Gamepad_FaceButton_Bottom, Keysym, Vk, bShift));
+    return true;
+}

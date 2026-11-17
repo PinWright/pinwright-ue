@@ -71,10 +71,28 @@ public:
     // copied into the success response.
     // bPress false (drive.hover) skips os_input's wait for the target to be the active window and
     // its activation: X delivers motion to an inactive window, and only a press needs focus.
+    // bKeyboard (drive.type / drive.key) keeps that wait and the occlusion checks but skips the
+    // pointer steps (PlanOsGate): the injection sends keys, which a pointer grab does not divert.
     static void RunAction(FHandlerContext& Ctx, const FString& Handle, const FInject& Inject,
-        const TCHAR* InputPath = nullptr, const TSharedPtr<FJsonObject>& InjectFields = nullptr, bool bPress = true);
+        const TCHAR* InputPath = nullptr, const TSharedPtr<FJsonObject>& InjectFields = nullptr, bool bPress = true,
+        bool bKeyboard = false);
     static void RunAction(FHandlerContext& Ctx, const FString& Handle, const FInjectOnTarget& Inject,
-        const TCHAR* InputPath = nullptr, const TSharedPtr<FJsonObject>& InjectFields = nullptr, bool bPress = true);
+        const TCHAR* InputPath = nullptr, const TSharedPtr<FJsonObject>& InjectFields = nullptr, bool bPress = true,
+        bool bKeyboard = false);
+
+    // Which steps os_input's gate runs before injecting into a target with an X window (#460).
+    // A pointer action refuses POINTER_GRABBED while another client holds the pointer, and moves
+    // the real pointer onto the target and waits for the editor to see it there. A keyboard action
+    // does neither: a pointer grab (a PIE viewport's mouse capture) does not divert keys, and it
+    // must not move the user's pointer; its keyboard-focus gate covers routing. A press (keys
+    // included) waits for the target's window to be active; a hover does not. Pure.
+    struct FOsGatePlan
+    {
+        bool bCheckPointerGrab = true;
+        bool bRequireActive = true;
+        bool bMovePointer = true;
+    };
+    static FOsGatePlan PlanOsGate(bool bPress, bool bKeyboard);
 
     // Whether a freshly re-resolved element may still be acted on: it must be drawn, enabled,
     // and carry a rect Slate measured this frame. The geometry term matters on its own - a

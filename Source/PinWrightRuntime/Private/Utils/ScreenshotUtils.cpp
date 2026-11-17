@@ -595,21 +595,17 @@ namespace
             *OutMetadata = FGameViewportCaptureMetadata();
         }
 
-        if (!GEngine || !GEngine->GameViewport)
-        {
-            OutErrorCode = TEXT("NO_VIEWPORT");
-            return false;
-        }
-        UGameViewportClient* GameViewportClient = GEngine->GameViewport;
-        FViewport* Viewport = GameViewportClient->Viewport;
+        const FGameViewportCaptureOptions DefaultOptions;
+        const FGameViewportCaptureOptions& CaptureOptions = Options ? *Options : DefaultOptions;
+        UGameViewportClient* GameViewportClient = CaptureOptions.GameViewport
+            ? CaptureOptions.GameViewport
+            : (GEngine ? GEngine->GameViewport.Get() : nullptr);
+        FViewport* Viewport = GameViewportClient ? GameViewportClient->Viewport : nullptr;
         if (!Viewport)
         {
             OutErrorCode = TEXT("NO_VIEWPORT");
             return false;
         }
-
-        const FGameViewportCaptureOptions DefaultOptions;
-        const FGameViewportCaptureOptions& CaptureOptions = Options ? *Options : DefaultOptions;
         const bool bFixedSizeRequested = CaptureOptions.OutputSize != FIntPoint::ZeroValue;
         const int64 RequestedPixels = static_cast<int64>(CaptureOptions.OutputSize.X)
             * static_cast<int64>(CaptureOptions.OutputSize.Y);

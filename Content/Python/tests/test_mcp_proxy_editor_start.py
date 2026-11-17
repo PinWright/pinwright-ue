@@ -1961,7 +1961,8 @@ class ProxyEditorRunTestsTest(unittest.TestCase):
         self.assertEqual(
             [tool["name"] for tool in response["result"]["tools"]],
             ["call", "editor_start", "editor_restart", "editor_run_tests",
-             "editor_test_status", "editor_list", "editor_build", "editor_build_status"],
+             "editor_test_status", "editor_list", "editor_build", "editor_build_status",
+             "editor_instance_list", "editor_instance_start", "editor_instance_stop"],
         )
         self.assertFalse(hasattr(mcp_proxy, "EDITOR_PREPARE_TESTS_TOOL"))
 

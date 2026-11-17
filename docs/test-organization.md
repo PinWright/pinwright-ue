@@ -340,7 +340,8 @@ triggers the escalation must `AddExpectedError` it, because inside a *running* t
 capture would fail it.
 
 **Outside — the capped supervisor, `Content/Python/pinwright_supervisor.py`.** Stdlib-only, Win64 and
-Linux, internal to the stdio proxy (no CLI: the proxy starts it as `pinwright_supervisor.py
+Linux, internal to the stdio proxy (no CLI of its own; `pinwright_cli.py tool <name>` reaches it
+through the same proxy code. The proxy starts it as `pinwright_supervisor.py
 --supervise <spec.json>`, on Windows through WMI `Win32_Process.Create` so it is outside the MCP
 client's process tree and job); its module docstring is canonical for the mechanisms below. It
 runs the process at 0.60 of physical RAM and `BelowNormal` priority, so killing the MCP client
@@ -373,8 +374,9 @@ inherit it; on Linux the nice value is inherited. `BelowNormal` and not `Idle`: 
 starved whenever anything else on the box wants CPU, which inflates wall time, while BelowNormal
 yields to interactive work without starving. **The capped supervisor is how builds, suite runs and
 any automated/unattended editor launch are started; a `mode: "visible"` editor session the user is
-working in stays uncapped and at normal priority.** Outside MCP there is no supported capped CLI: a
-commandlet sweep runs through the MCP tools or as a plain, uncapped shell command. The one exception
+working in stays uncapped and at normal priority.** Outside an MCP client the capped route is
+`pinwright_cli.py tool editor_start|editor_run_tests|editor_build '<json>'` (CLI and MCP have full
+parity); a commandlet sweep runs through those tools or as a plain, uncapped shell command. The one exception
 is multi-engine tooling (the `mcp-version-matrix` skill): other engines' hosts, which the proxy tools
 cannot target, go through the internal `pinwright_supervisor.py --spawn <request.json>`
 (`spawn_request`).

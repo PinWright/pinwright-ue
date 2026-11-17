@@ -907,7 +907,8 @@ bool FAssetDumpWriterEnsureDumpRootScaffoldTest::RunTest(const FString& Paramete
 // platform LINE_TERMINATOR (CRLF on Windows). The writer must normalize CRLF to LF
 // so the mirror's bytes do not depend on the OS that ran the sweep, and the diff
 // path must not report a CRLF baseline against an LF re-dump as a change. Binary
-// sidecars are bytes, never text, and stay untouched.
+// sidecars are bytes, never text, and stay untouched. This covers NEW files; an
+// existing CRLF file keeps CRLF (ExistingCrlfSidecarsKeepCrlf).
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetDumpWriterTextSidecarsAreWrittenLfTest,
@@ -958,6 +959,72 @@ bool FAssetDumpWriterTextSidecarsAreWrittenLfTest::RunTest(const FString& Parame
     FString DiffMeta;
     FFileHelper::LoadFileToString(DiffMeta, *(DiffDir / TEXT("meta.json")));
     TestEqual(TEXT("Diff-mode meta.json is LF-only too"), DiffMeta, ExpectedLf);
+
+    FM.DeleteDirectory(*DumpRoot, /*RequireExists=*/false, /*Tree=*/true);
+    return true;
+}
+
+// ============================================================================
+// AssetDumpWriter.ExistingCrlfSidecarsKeepCrlf
+// B-asset-dump-linux-rewrites-crlf: a mirror committed with CRLF sidecars (`* -text`)
+// must not get whole-file LF rewrites. An existing text sidecar whose first line ends
+// in CRLF is compared and written as CRLF; new files stay LF; binary bytes are never
+// converted.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetDumpWriterExistingCrlfSidecarsKeepCrlfTest,
+    "PinWright.utils.asset_dump_writer.ExistingCrlfSidecarsKeepCrlf",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAssetDumpWriterExistingCrlfSidecarsKeepCrlfTest::RunTest(const FString& Parameters)
+{
+    const FString TestRoot = FPaths::ConvertRelativePathToFull(FPaths::ProjectIntermediateDir()) / TEXT("AssetDumpTests");
+    const FString DumpRoot = TestRoot / FGuid::NewGuid().ToString();
+    const FString DumpDir = DumpRoot / TEXT("MyAsset");
+    IFileManager& FM = IFileManager::Get();
+    FM.MakeDirectory(*DumpDir, /*Tree=*/true);
+
+    auto Utf8 = [](const FString& Text)
+    {
+        const FTCHARToUTF8 Converted(*Text, Text.Len());
+        return TArray<uint8>(reinterpret_cast<const uint8*>(Converted.Get()), Converted.Length());
+    };
+    auto Load = [](const FString& Path)
+    {
+        TArray<uint8> Bytes;
+        FFileHelper::LoadFileToArray(Bytes, *Path);
+        return Bytes;
+    };
+
+    const FString SamePath = DumpDir / TEXT("meta.json");
+    const FString ChangedPath = DumpDir / TEXT("properties.json");
+    const FString BinaryPath = DumpDir / TEXT("preview.png");
+    const TArray<uint8> SameCrlf = Utf8(TEXT("{\r\n\t\"a\": 1\r\n}\r\n"));
+    FFileHelper::SaveArrayToFile(SameCrlf, *SamePath);
+    FFileHelper::SaveArrayToFile(Utf8(TEXT("{\r\n\t\"b\": 1\r\n}\r\n")), *ChangedPath);
+    FFileHelper::SaveArrayToFile(TArray<uint8>({0x0d, 0x0a, 0x01}), *BinaryPath);
+    const FDateTime StableTimestamp(2002, 3, 4, 5, 6, 8);
+    FM.SetTimeStamp(*SamePath, StableTimestamp);
+
+    TArray<AssetDumpWriter::FDumpFile> Files;
+    Files.Add({TEXT("meta.json"), TEXT("{\n\t\"a\": 1\n}\n")});
+    Files.Add({TEXT("properties.json"), TEXT("{\n\t\"b\": 2\n}\n")});
+    Files.Add({TEXT("new.json"), TEXT("{\n\t\"c\": 3\n}\n")});
+    TMap<FString, TArray<uint8>> BinaryFiles;
+    const TArray<uint8> NewBinary = {0x0a, 0x02};
+    BinaryFiles.Add(TEXT("preview.png"), NewBinary);
+
+    FString OutError;
+    AssetDumpWriter::WriteAssetDump(DumpDir, DumpRoot, Files, BinaryFiles, OutError);
+    TestTrue(TEXT("No error"), OutError.IsEmpty());
+
+    TestTrue(TEXT("Equal content leaves the CRLF file's bytes as they were"), Load(SamePath) == SameCrlf);
+    TestEqual(TEXT("Equal content is not rewritten"), FM.GetTimeStamp(*SamePath), StableTimestamp);
+    TestTrue(TEXT("Changed content is written CRLF"),
+        Load(ChangedPath) == Utf8(TEXT("{\r\n\t\"b\": 2\r\n}\r\n")));
+    TestTrue(TEXT("A new file is written LF"),
+        Load(DumpDir / TEXT("new.json")) == Utf8(TEXT("{\n\t\"c\": 3\n}\n")));
+    TestTrue(TEXT("Binary bytes are never converted"), Load(BinaryPath) == NewBinary);
 
     FM.DeleteDirectory(*DumpRoot, /*RequireExists=*/false, /*Tree=*/true);
     return true;

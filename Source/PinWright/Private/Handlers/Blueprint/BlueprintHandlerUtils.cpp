@@ -3198,14 +3198,55 @@ FBlueprintOrphanDeltaCleanupResult CleanupNewBlueprintOrphans(
         return Result;
     }
 
+    // The orphan model marks a whole downstream exec chain unreachable once one mid-chain
+    // node goes, and judges a feeder of a kept standalone-pure node orphaned. Neither is
+    // garbage the caller created, so exec nodes are only reported, never deleted, and a pure
+    // node is deleted only when every data consumer it still has is deleted with it.
+    TSet<UEdGraphNode*> NodesToDelete;
     for (const FBlueprintOrphanNodeInfo& Info : Result.NewOrphans)
     {
-        if (!Info.WeakNodePtr.IsValid())
+        if (!Info.bHasExecPins && Info.WeakNodePtr.IsValid())
+        {
+            NodesToDelete.Add(Info.WeakNodePtr.Get());
+        }
+    }
+
+    bool bDroppedAny = true;
+    while (bDroppedAny)
+    {
+        bDroppedAny = false;
+        for (auto It = NodesToDelete.CreateIterator(); It; ++It)
+        {
+            bool bFeedsKeptNode = false;
+            for (const UEdGraphPin* Pin : (*It)->Pins)
+            {
+                if (!Pin || Pin->Direction != EGPD_Output) continue;
+                for (const UEdGraphPin* LinkedPin : Pin->LinkedTo)
+                {
+                    if (LinkedPin && !NodesToDelete.Contains(LinkedPin->GetOwningNode()))
+                    {
+                        bFeedsKeptNode = true;
+                        break;
+                    }
+                }
+                if (bFeedsKeptNode) break;
+            }
+            if (bFeedsKeptNode)
+            {
+                It.RemoveCurrent();
+                bDroppedAny = true;
+            }
+        }
+    }
+
+    for (const FBlueprintOrphanNodeInfo& Info : Result.NewOrphans)
+    {
+        UEdGraphNode* Node = Info.WeakNodePtr.Get();
+        if (!Node || !NodesToDelete.Contains(Node))
         {
             continue;
         }
 
-        UEdGraphNode* Node = Info.WeakNodePtr.Get();
         if (UEdGraph* Graph = Node->GetGraph())
         {
             Graph->Modify();

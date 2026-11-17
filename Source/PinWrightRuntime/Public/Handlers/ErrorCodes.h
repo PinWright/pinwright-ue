@@ -285,6 +285,9 @@ namespace ErrorCodes
     inline constexpr TCHAR ERR_CALL_FAILED[]                                = TEXT("CALL_FAILED");
     inline constexpr TCHAR ERR_CAMERA_LOAD_FAILED[]                         = TEXT("CAMERA_LOAD_FAILED");
     inline constexpr TCHAR ERR_CAMERA_NOT_BOUND[]                           = TEXT("CAMERA_NOT_BOUND");
+    // system.run_tests isolateGroups: the job was cancelled through system.job_cancel and its
+    // child process tree terminated.
+    inline constexpr TCHAR ERR_CANCELLED[]                                  = TEXT("CANCELLED");
     // The candidate id WAS issued by this session's generated-candidate registry, and the
     // registry then reclaimed it to stay inside its byte/count budget. Distinct from
     // CANDIDATE_NOT_FOUND because the remedies diverge and an agent branches on the code
@@ -572,6 +575,8 @@ namespace ErrorCodes
     // refused SetForegroundWindow (the foreground lock), so the button was not pressed.
     // Payload: foreground_window, foreground_pid.
     inline constexpr TCHAR ERR_FOREGROUND_LOCKED[]                          = TEXT("FOREGROUND_LOCKED");
+    // A ticketed performance capture finished without a measured frame time.
+    inline constexpr TCHAR ERR_FRAME_TIME_NOT_MEASURED[]                    = TEXT("FRAME_TIME_NOT_MEASURED");
     inline constexpr TCHAR ERR_FUNCTION_NOT_FOUND[]                         = TEXT("FUNCTION_NOT_FOUND");
     inline constexpr TCHAR ERR_GAME_FEATURES_NOT_AVAILABLE[]                = TEXT("GAME_FEATURES_NOT_AVAILABLE");
     inline constexpr TCHAR ERR_GAME_INSTANCE_NOT_FOUND[]                    = TEXT("GAME_INSTANCE_NOT_FOUND");
@@ -801,6 +806,8 @@ namespace ErrorCodes
     // Both carry the recovery: re-run niagara.list_stack_issues for current ids.
     inline constexpr TCHAR ERR_ISSUE_AMBIGUOUS[]                            = TEXT("ISSUE_AMBIGUOUS");
     inline constexpr TCHAR ERR_ISSUE_NOT_FOUND[]                            = TEXT("ISSUE_NOT_FOUND");
+    // Final reply of a streamed job that was cancelled while the caller waited on it.
+    inline constexpr TCHAR ERR_JOB_CANCELLED[]                              = TEXT("JOB_CANCELLED");
     // system.job_cancel was asked to stop a job whose verb registered no cancel callback, so
     // NOTHING can stop the work. Deliberately an error and not a success-with-a-flag: cancelling
     // is what an agent does in response to a hang, and a success result there is read as "the
@@ -808,6 +815,9 @@ namespace ErrorCodes
     // JOB_NOT_CANCELLABLE-style states below: the ticket is alive and running, the request is
     // well-formed, and the only thing missing is the capability.
     inline constexpr TCHAR ERR_JOB_CANCEL_UNSUPPORTED[]                     = TEXT("JOB_CANCEL_UNSUPPORTED");
+    // Final reply of a streamed job that failed with no registered code; the job's own error
+    // text is the message.
+    inline constexpr TCHAR ERR_JOB_FAILED[]                                 = TEXT("JOB_FAILED");
     // The ticket exists but has already reached a terminal state (completed / failed / cancelled),
     // so there is nothing left to cancel. Distinct from TICKET_NOT_FOUND (no such ticket, or it
     // was evicted) because the recoveries differ: here system.job_status still has the result.
@@ -882,6 +892,8 @@ namespace ErrorCodes
     // a layer no material declares (B-create-procedural-terrain-paints-nothing).
     inline constexpr TCHAR ERR_LAYER_NOT_FOUND[]                            = TEXT("LAYER_NOT_FOUND");
     inline constexpr TCHAR ERR_LEVEL_ALREADY_EXISTS[]                       = TEXT("LEVEL_ALREADY_EXISTS");
+    // A level job's target level was unloaded or destroyed before the job finished.
+    inline constexpr TCHAR ERR_LEVEL_GONE[]                                 = TEXT("LEVEL_GONE");
     inline constexpr TCHAR ERR_LEVEL_LOCKED[]                               = TEXT("LEVEL_LOCKED");
     inline constexpr TCHAR ERR_LEVEL_NOT_FOUND[]                            = TEXT("LEVEL_NOT_FOUND");
     inline constexpr TCHAR ERR_LEVEL_NOT_LOADED[]                           = TEXT("LEVEL_NOT_LOADED");
@@ -1105,6 +1117,8 @@ namespace ErrorCodes
     inline constexpr TCHAR ERR_MRQ_SUBSYSTEM_UNAVAILABLE[]                  = TEXT("MRQ_SUBSYSTEM_UNAVAILABLE");
     inline constexpr TCHAR ERR_MSIR_DECOMPILE_FAILED[]                      = TEXT("MSIR_DECOMPILE_FAILED");
     inline constexpr TCHAR ERR_MUTE_FAILED[]                                = TEXT("MUTE_FAILED");
+    // A navigation build lost its navigation system while the job was running.
+    inline constexpr TCHAR ERR_NAV_SYSTEM_GONE[]                            = TEXT("NAV_SYSTEM_GONE");
     // niagara.add_emitter / remove_emitter: the system's compiled data-interface count differs from
     // its resolved count. The next tick asserts inside the VectorVM (DataSetIdx < DataSets.Num())
     // on a concurrent worker - an appError that kills the editor - so the write path refuses
@@ -1250,6 +1264,8 @@ namespace ErrorCodes
     inline constexpr TCHAR ERR_NO_LOD_MODELS[]                              = TEXT("NO_LOD_MODELS");
     inline constexpr TCHAR ERR_NO_NAVMESH[]                                 = TEXT("NO_NAVMESH");
     inline constexpr TCHAR ERR_NO_NAV_SYS[]                                 = TEXT("NO_NAV_SYS");
+    // A navigation build job found no navigation system in the world.
+    inline constexpr TCHAR ERR_NO_NAV_SYSTEM[]                              = TEXT("NO_NAV_SYSTEM");
     // pcg.set_node_property: the resolved UPCGNode carries no UPCGSettings object, so there is
     // nothing to write a reflected property on.
     inline constexpr TCHAR ERR_NO_NODE_SETTINGS[]                           = TEXT("NO_NODE_SETTINGS");
@@ -1755,11 +1771,17 @@ namespace ErrorCodes
     // parsing the message.
     inline constexpr TCHAR ERR_WIDGET_BINDING_IS_MULTICAST_EVENT[]          = TEXT("WIDGET_BINDING_IS_MULTICAST_EVENT");
     inline constexpr TCHAR ERR_WIDGET_NOT_FOUND[]                           = TEXT("WIDGET_NOT_FOUND");
+    // editor.close_window: the selected window is (or contains) the main editor frame or a game/PIE
+    // viewport window, whose close would quit the editor or end the play session. Nothing was closed.
+    inline constexpr TCHAR ERR_WINDOW_CLOSE_REFUSED[]                       = TEXT("WINDOW_CLOSE_REFUSED");
     inline constexpr TCHAR ERR_WINDOW_MAXIMIZED[]                           = TEXT("WINDOW_MAXIMIZED");
     // editor.set_window_state: refuses to minimize a window while an automation session is
     // running (GIsAutomationTesting). A minimized window stops rendering, so every profiling and
     // render number taken afterwards is a frozen last value that reads as a scene regression.
     inline constexpr TCHAR ERR_WINDOW_MINIMIZE_REFUSED[]                    = TEXT("WINDOW_MINIMIZE_REFUSED");
+    // editor.close_window: the close was requested but the window is still in Slate's window tree
+    // (its owner declined, e.g. a tab that refuses to close). Distinct from WINDOW_CLOSE_REFUSED.
+    inline constexpr TCHAR ERR_WINDOW_NOT_CLOSED[]                          = TEXT("WINDOW_NOT_CLOSED");
     inline constexpr TCHAR ERR_WINDOW_NOT_FOUND[]                           = TEXT("WINDOW_NOT_FOUND");
     // editor.set_window_state: the selector DID match a window, but it carries no native platform
     // window, so SWindow::Restore/Maximize/Minimize are no-ops on it. Distinct from NO_WINDOWS /

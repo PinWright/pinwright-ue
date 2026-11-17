@@ -9,7 +9,7 @@
                        "5.7",
                        "5.8"
                    ],
-    "operations":  1309,
+    "operations":  1312,
     "operationsRounded":  "1,300+",
     "namespaceCount":  68,
     "namespacesRounded":  "60+",
@@ -92,7 +92,7 @@
                        {
                            "slug":  "editor",
                            "tier":  "core",
-                           "methods":  45
+                           "methods":  46
                        },
                        {
                            "slug":  "effect",
@@ -277,7 +277,7 @@
                        {
                            "slug":  "sequencer",
                            "tier":  "core",
-                           "methods":  56
+                           "methods":  57
                        },
                        {
                            "slug":  "session",
@@ -322,7 +322,7 @@
                        {
                            "slug":  "texture",
                            "tier":  "core",
-                           "methods":  27
+                           "methods":  28
                        },
                        {
                            "slug":  "ui",
@@ -355,8 +355,8 @@
                            "methods":  4
                        }
                    ],
-    "tests":  5839,
-    "testsRounded":  "5,800+",
+    "tests":  5946,
+    "testsRounded":  "5,900+",
     "clientsOneClick":  [
                             "Claude Code",
                             "Codex CLI",

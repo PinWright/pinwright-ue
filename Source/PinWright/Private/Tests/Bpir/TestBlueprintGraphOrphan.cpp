@@ -23,6 +23,7 @@
 #include "EdGraphSchema_K2.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
+#include "Kismet/KismetStringLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "UObject/Package.h"
 
@@ -689,6 +690,136 @@ bool FDeleteNodeCleansNewOrphanDeltaTest::RunTest(const FString& Parameters)
         BpirGraphTestHelpers::FindNodeByGuid(EventGraph, NewlyOrphanedGuid) == nullptr);
     TestTrue(TEXT("Pre-existing orphan VariableGet remains"),
         BpirGraphTestHelpers::FindNodeByGuid(EventGraph, PreExistingOrphanGuid) != nullptr);
+    return true;
+}
+
+// ============================================================================
+// Test: delete_node cleanup reports, but never deletes, a downstream exec chain that
+// the deletion cut off from its entry.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeleteNodeKeepsDownstreamExecChainTest,
+    "PinWright.blueprint.graph.delete_node.KeepsDownstreamExecChain",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDeleteNodeKeepsDownstreamExecChainTest::RunTest(const FString& Parameters)
+{
+    // Counterfactual: deleting every new orphan removes Second and Third, which the
+    // caller never named and which still carry their own exec link.
+    UBlueprint* BP = BpirGraphTestHelpers::CreateOrphanTestBlueprint();
+    if (!BP) { AddError(TEXT("Failed to create test Blueprint")); return false; }
+
+    UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
+    if (!EventGraph) { AddError(TEXT("No EventGraph")); return false; }
+
+    UK2Node_Event* BeginPlayNode = BpirGraphTestHelpers::EnsureBeginPlayNode(EventGraph);
+    UK2Node_CallFunction* First = AddWiredPrintString(EventGraph, BeginPlayNode);
+    UK2Node_CallFunction* Second = AddWiredPrintString(EventGraph, First);
+    UK2Node_CallFunction* Third = AddWiredPrintString(EventGraph, Second);
+    const FGuid SecondGuid = Second->NodeGuid;
+    const FGuid ThirdGuid = Third->NodeGuid;
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("assetPath"), BP->GetPathName());
+    Payload->SetStringField(TEXT("nodeId"), First->NodeGuid.ToString());
+
+    FTestResponseCapture Capture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.delete_node"), Payload, Capture);
+    TestTrue(TEXT("Handler succeeded"), Capture.bSuccess);
+
+    if (Capture.Result.IsValid())
+    {
+        TestEqual(TEXT("Cut-off exec nodes are reported as new orphans"),
+            Capture.Result->GetNumberField(TEXT("newOrphanedCount")), 2.0);
+        TestEqual(TEXT("No exec node is deleted by cleanup"),
+            Capture.Result->GetNumberField(TEXT("deletedNewOrphanCount")), 0.0);
+    }
+    else
+    {
+        AddError(TEXT("No result JSON returned"));
+    }
+
+    UEdGraphNode* SecondAfter = BpirGraphTestHelpers::FindNodeByGuid(EventGraph, SecondGuid);
+    UEdGraphNode* ThirdAfter = BpirGraphTestHelpers::FindNodeByGuid(EventGraph, ThirdGuid);
+    TestTrue(TEXT("Downstream exec nodes survive"), SecondAfter && ThirdAfter);
+    if (SecondAfter && ThirdAfter)
+    {
+        const UEdGraphPin* ThenPin = SecondAfter->FindPin(UEdGraphSchema_K2::PN_Then, EGPD_Output);
+        const UEdGraphPin* ExecPin = ThirdAfter->FindPin(UEdGraphSchema_K2::PN_Execute, EGPD_Input);
+        TestTrue(TEXT("Downstream exec link is intact"),
+            ThenPin && ExecPin && ThenPin->LinkedTo.Contains(ExecPin));
+    }
+    return true;
+}
+
+// ============================================================================
+// Test: delete_node cleanup keeps a getter that still feeds a surviving pure node.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDeleteNodeKeepsFeederOfKeptPureNodeTest,
+    "PinWright.blueprint.graph.delete_node.KeepsFeederOfKeptPureNode",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FDeleteNodeKeepsFeederOfKeptPureNodeTest::RunTest(const FString& Parameters)
+{
+    // Counterfactual: the orphan model keeps Concat as a standalone pure node but flags the
+    // getter feeding it; deleting that getter leaves Concat.A silently unlinked.
+    UBlueprint* BP = BpirGraphTestHelpers::CreateOrphanTestBlueprint();
+    if (!BP) { AddError(TEXT("Failed to create test Blueprint")); return false; }
+
+    UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
+    if (!EventGraph) { AddError(TEXT("No EventGraph")); return false; }
+
+    FEdGraphPinType PinType;
+    PinType.PinCategory = UEdGraphSchema_K2::PC_String;
+    FBlueprintEditorUtils::AddMemberVariable(BP, TEXT("FeederMessage"), PinType);
+
+    UK2Node_Event* BeginPlayNode = BpirGraphTestHelpers::EnsureBeginPlayNode(EventGraph);
+    UK2Node_CallFunction* PrintNode = AddWiredPrintString(EventGraph, BeginPlayNode);
+
+    UK2Node_CallFunction* ConcatNode = BpirGraphTestHelpers::AddNodeToGraph<UK2Node_CallFunction>(EventGraph);
+    ConcatNode->FunctionReference.SetExternalMember(
+        GET_FUNCTION_NAME_CHECKED(UKismetStringLibrary, Concat_StrStr),
+        UKismetStringLibrary::StaticClass());
+    ConcatNode->ReconstructNode();
+
+    UK2Node_VariableGet* FeederGet = BpirGraphTestHelpers::AddNodeToGraph<UK2Node_VariableGet>(EventGraph);
+    FeederGet->VariableReference.SetSelfMember(FName(TEXT("FeederMessage")));
+    FeederGet->ReconstructNode();
+
+    UEdGraphPin* ConcatA = ConcatNode->FindPin(TEXT("A"), EGPD_Input);
+    WireData(FindFirstDataPin(FeederGet, EGPD_Output), ConcatA);
+    WireData(
+        ConcatNode->FindPin(UEdGraphSchema_K2::PN_ReturnValue, EGPD_Output),
+        PrintNode->FindPin(TEXT("InString"), EGPD_Input));
+    TestTrue(TEXT("Fixture: getter feeds Concat.A"), ConcatA && ConcatA->LinkedTo.Num() == 1);
+
+    const FGuid ConcatGuid = ConcatNode->NodeGuid;
+    const FGuid FeederGuid = FeederGet->NodeGuid;
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("assetPath"), BP->GetPathName());
+    Payload->SetStringField(TEXT("nodeId"), PrintNode->NodeGuid.ToString());
+
+    FTestResponseCapture Capture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.delete_node"), Payload, Capture);
+    TestTrue(TEXT("Handler succeeded"), Capture.bSuccess);
+
+    if (Capture.Result.IsValid())
+    {
+        TestEqual(TEXT("Nothing still feeding a kept node is deleted"),
+            Capture.Result->GetNumberField(TEXT("deletedNewOrphanCount")), 0.0);
+    }
+    else
+    {
+        AddError(TEXT("No result JSON returned"));
+    }
+
+    TestTrue(TEXT("Standalone pure Concat survives"),
+        BpirGraphTestHelpers::FindNodeByGuid(EventGraph, ConcatGuid) != nullptr);
+    TestTrue(TEXT("Getter feeding the kept Concat survives"),
+        BpirGraphTestHelpers::FindNodeByGuid(EventGraph, FeederGuid) != nullptr);
+    TestTrue(TEXT("Concat.A is still linked"), ConcatA && ConcatA->LinkedTo.Num() == 1);
     return true;
 }
 

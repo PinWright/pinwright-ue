@@ -3,6 +3,7 @@
 #include "State/JobRegistry.h"
 
 #include "Compat/EngineVersionCompat.h"
+#include "Handlers/ErrorCodes.h"
 #include "Utils/JobMonitorLog.h"
 #include "Misc/Guid.h"
 #include "HAL/PlatformTime.h"
@@ -26,6 +27,35 @@ namespace
             }
         }
         Log->AppendEvent(Line);
+    }
+
+    // The registered codes jobs pass to Complete() as their error. A streamed failure puts its
+    // job's error on the wire as the code only when it is listed here; any other string, an
+    // unlisted UPPER_SNAKE one included, travels as the message under JOB_FAILED, so an
+    // unregistered code cannot reach a caller. A job that starts failing with a new code
+    // registers it in ErrorCodes.h and adds it here; PinWright.state.job_registry.
+    // CompletionSiteCodesAreListed fails on a literal completion-site code missing here.
+    bool IsJobCompletionCode(const FString& Error)
+    {
+        static const TSet<FString> Codes = {
+            ErrorCodes::ERR_ASSET_NOT_FOUND, ErrorCodes::ERR_AUTOMATION_ERROR,
+            ErrorCodes::ERR_AUTOMATION_NOT_READY, ErrorCodes::ERR_AUTOMATION_RUN_IN_PROGRESS,
+            ErrorCodes::ERR_CANCELLED, ErrorCodes::ERR_CAPTURE_NOT_READY,
+            ErrorCodes::ERR_EDITOR_EXITING, ErrorCodes::ERR_FRAME_TIME_NOT_MEASURED,
+            ErrorCodes::ERR_LEVEL_GONE, ErrorCodes::ERR_MRQ_EXECUTOR_FAILED,
+            ErrorCodes::ERR_NAV_SYSTEM_GONE, ErrorCodes::ERR_NO_NAV_SYSTEM,
+            ErrorCodes::ERR_NO_TESTS_MATCHED, ErrorCodes::ERR_NO_VIEWPORT,
+            ErrorCodes::ERR_PCG_COMPONENT_GONE, ErrorCodes::ERR_PCG_GENERATION_CANCELLED,
+            ErrorCodes::ERR_PCG_GENERATION_ENDED_WITHOUT_OUTPUT,
+            ErrorCodes::ERR_PCG_GENERATION_NOT_SCHEDULED, ErrorCodes::ERR_PCG_GENERATION_TIMEOUT,
+            ErrorCodes::ERR_QUERY_FAILED, ErrorCodes::ERR_RENDER_NO_OUTPUT,
+            ErrorCodes::ERR_RENDER_UNRENDERABLE_FRAMES, ErrorCodes::ERR_SAVE_FAILED,
+            ErrorCodes::ERR_SAVE_VERIFICATION_FAILED, ErrorCodes::ERR_TEST_DISCOVERY_TIMEOUT,
+            ErrorCodes::ERR_TEST_RUN_INCOMPLETE, ErrorCodes::ERR_TEST_RUN_TIMEOUT,
+            ErrorCodes::ERR_TESTS_FAILED, ErrorCodes::ERR_TESTS_SKIPPED, ErrorCodes::ERR_TIMEOUT,
+            ErrorCodes::ERR_WRITE_FAILED,
+        };
+        return Codes.Contains(Error);
     }
 }
 
@@ -191,11 +221,54 @@ void FJobRegistry::Complete(const FString& TicketId, bool bSuccess,
     if (!Error.IsEmpty()) Extra->SetStringField(TEXT("error"), Error);
     EmitEvent(MonitorLog, TicketId, Method,
               bSuccess ? TEXT("completed") : TEXT("failed"), Extra);
-    // Terminal result travels in the fourth arg on success only; on failure the
-    // error string is already in the payload (Extra's "error" field).
+    // The result travels in the fourth arg on failure too: a failed job's result is its
+    // evidence (which tests failed, what was written), and the error string is in Extra.
     OnJobEventDelegate.Broadcast(TicketId,
-        bSuccess ? TEXT("completed") : TEXT("failed"),
-        Extra, bSuccess ? Result : TSharedPtr<FJsonObject>());
+        bSuccess ? TEXT("completed") : TEXT("failed"), Extra, Result);
+}
+
+FJobRegistry::FTerminalResponse FJobRegistry::MakeTerminalResponse(
+    const FString& TicketId, const FString& Event,
+    const TSharedPtr<FJsonObject>& Payload, const TSharedPtr<FJsonObject>& ResultOrNull)
+{
+    FTerminalResponse Out;
+    Out.bSuccess = Event == TEXT("completed");
+    Out.Message = Event;
+    // A copy, so the ticket's stored result never gains the transport's ticket_id.
+    Out.Result = MakeShared<FJsonObject>();
+    if (ResultOrNull.IsValid())
+    {
+        Out.Result->Values = ResultOrNull->Values;
+    }
+    Out.Result->SetStringField(TEXT("ticket_id"), TicketId);
+    if (Out.bSuccess)
+    {
+        return Out;
+    }
+    if (Event == TEXT("cancelled"))
+    {
+        Out.ErrorCode = ErrorCodes::ERR_JOB_CANCELLED;
+        return Out;
+    }
+
+    FString Error;
+    if (Payload.IsValid())
+    {
+        Payload->TryGetStringField(TEXT("error"), Error);
+    }
+    const bool bErrorIsCode = IsJobCompletionCode(Error);
+    Out.ErrorCode = bErrorIsCode ? Error : FString(ErrorCodes::ERR_JOB_FAILED);
+    if (!bErrorIsCode && !Error.IsEmpty())
+    {
+        Out.Message = FString::Printf(TEXT("job %s failed: %s"), *TicketId, *Error);
+    }
+    else if (!ResultOrNull.IsValid() || !ResultOrNull->TryGetStringField(TEXT("message"), Out.Message) ||
+             Out.Message.IsEmpty())
+    {
+        Out.Message = FString::Printf(TEXT("job %s failed; the result and system.job_status carry its details"),
+                                      *TicketId);
+    }
+    return Out;
 }
 
 EJobCancelResult FJobRegistry::Cancel(const FString& TicketId)

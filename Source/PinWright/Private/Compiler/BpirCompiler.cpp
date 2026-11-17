@@ -3228,6 +3228,10 @@ FCompileResult FBpirCompiler::Compile(const FString& Code, EBpirCompileMode Mode
     if (bPhase0Ran)
     {
         TSet<UEdGraphNode*> NodesToDelete;
+        // InputKey nodes whose Pressed or Released body this pass wipes. A node with both
+        // pins wired keeps itself out of each per-pin wipe, so it is removed after the
+        // RemoveNode loop once neither pin is still wired.
+        TSet<UK2Node_InputKey*> WipedInputKeyNodes;
         TArray<UEdGraph*> FunctionGraphsToRemove;
         // Tracks UFunction names wiped in this pass so CascadeRemoveStaleCreateDelegates
         // can clean up UK2Node_CreateDelegate nodes that reference them from outside the
@@ -3309,6 +3313,7 @@ FCompileResult FBpirCompiler::Compile(const FString& Code, EBpirCompileMode Mode
                             {
                                 NodesToDelete.Append(
                                     CollectInputKeySubgraphNodesForEntry(InputKeyNode, bInputKeyReleased));
+                                WipedInputKeyNodes.Add(InputKeyNode);
                             }
                             continue;
                         }
@@ -3473,6 +3478,16 @@ FCompileResult FBpirCompiler::Compile(const FString& Code, EBpirCompileMode Mode
         {
             if (!Node) continue;
             FBlueprintEditorUtils::RemoveNode(TargetBlueprint, Node, /*bDontRecompile=*/true);
+        }
+
+        for (UK2Node_InputKey* InputKeyNode : WipedInputKeyNodes)
+        {
+            if (!NodesToDelete.Contains(InputKeyNode)
+                && !FBpirInputKeyHelpers::IsInputKeyExecPinActive(InputKeyNode, /*bReleased=*/false)
+                && !FBpirInputKeyHelpers::IsInputKeyExecPinActive(InputKeyNode, /*bReleased=*/true))
+            {
+                FBlueprintEditorUtils::RemoveNode(TargetBlueprint, InputKeyNode, /*bDontRecompile=*/true);
+            }
         }
 
         for (UEdGraph* Graph : FunctionGraphsToRemove)

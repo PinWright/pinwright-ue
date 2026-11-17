@@ -116,6 +116,8 @@ namespace PinWrightSceneCaptureProbe
         TArray<FString> ViewModeShowFlagMismatches;
         bool bExposurePinned = false;
         float ExposureEv100Applied = 0.0f;
+        // Why a requested pin did not govern the frame; empty when it did or none was requested.
+        FString ExposurePinBlockedReason;
     };
 
     // True when Source needs a single-channel float target (scene depth) rather than an

@@ -913,6 +913,10 @@ void FDriveWebHandlers::TypeWeb(FHandlerContext& Ctx)
             TEXT("drive.type on surface=web requires a 'handle' from a drive.observe element."));
         return;
     }
+    if (RefuseOsInput(Ctx))
+    {
+        return;
+    }
     const FString Text = Ctx.GetString(TEXT("text"));
     FWebActionParams Params;
     UWebBrowser* Browser = ReadWebAction(Ctx, TEXT("dom"), Params);
@@ -1003,6 +1007,10 @@ void FDriveWebHandlers::KeyWeb(FHandlerContext& Ctx)
         Ctx.SendError(ErrorCodes::ERR_MISSING_PARAM,
             TEXT("drive.key on surface=web requires a 'key' (a DOM key name, e.g. Enter, "
                  "Escape, ArrowDown, a)."));
+        return;
+    }
+    if (RefuseOsInput(Ctx))
+    {
         return;
     }
     FKey Key;

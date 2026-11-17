@@ -185,7 +185,7 @@ REGISTER_RPC_HANDLER("widget.remove_widget", "widget", "Delete a child widget fr
         RPC_PARAM_OPT("slotName", "string", "Alias for widgetName"),
         RPC_PARAM_OPT("widget_name", "string", "Alias for widgetName"),
         RPC_PARAM_OPT("targetName", "string", "Alias for widgetName"),
-        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete graph nodes that become orphaned by this deletion (default: true)", "true")
+        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete data-only graph nodes left with no consumers by this deletion; exec nodes are only reported (default: true)", "true")
     ))
 {
     FString WidgetPath = Ctx.GetStringFirstOf(WidgetAssetPathParamNames());

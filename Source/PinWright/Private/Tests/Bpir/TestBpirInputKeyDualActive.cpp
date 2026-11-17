@@ -4,6 +4,8 @@
 // both Pressed and Released wired decompiled as a single `entry key_released` block: the
 // Pressed body had no entry and vanished from the BPIR without a warning. Each active exec
 // pin is now its own entry.
+// B-bpir-replace-dual-active-inputkey-leaves-bare-node: a Replace compile naming both entries
+// of such a node wiped both bodies but left the node itself, still bound to the key.
 
 #include "Misc/AutomationTest.h"
 #include "CompilerTestUtils.h"
@@ -45,10 +47,11 @@ namespace TestBpirInputKeyDualActiveHelpers
         return End == INDEX_NONE ? FString() : Text.Mid(Start, End - Start);
     }
 
-    bool Compile(FAutomationTestBase& Test, UBlueprint* BP, const FString& Code)
+    bool Compile(FAutomationTestBase& Test, UBlueprint* BP, const FString& Code,
+        const EBpirCompileMode Mode = EBpirCompileMode::Default)
     {
         FBpirCompiler Compiler(BP);
-        const FCompileResult Result = Compiler.Compile(Code, EBpirCompileMode::Default);
+        const FCompileResult Result = Compiler.Compile(Code, Mode);
         for (const FCompileError& Err : Result.Errors)
         {
             Test.AddError(FString::Printf(TEXT("Compile L%d: %s"), Err.Line, *Err.Message));
@@ -63,6 +66,51 @@ namespace TestBpirInputKeyDualActiveHelpers
         Test.TestTrue(TEXT("Decompile succeeded"), Result.bSuccess);
         return Result.BpirText;
     }
+
+    // One SpaceBar InputKey node with both Pressed ("pressed body") and Released
+    // ("released body") wired, or null after reporting why.
+    UBlueprint* MakeDualActiveFixture(FAutomationTestBase& Test, const TCHAR* Name)
+    {
+        UBlueprint* BP = CompilerTestUtils::CreateTransientTestBP(Name);
+        if (!Test.TestNotNull(TEXT("Blueprint was created"), BP)) return nullptr;
+
+        // The compiler authors one node per entry; fold the released body onto the pressed
+        // node to get the legacy single-node shape the editor allows.
+        if (!Compile(Test, BP,
+            TEXT("entry key_pressed SpaceBar() {\n    call PrintString(InString: \"pressed body\")\n}\n")
+            TEXT("entry key_released SpaceBar() {\n    call PrintString(InString: \"released body\")\n}")))
+        {
+            return nullptr;
+        }
+        TArray<UK2Node_InputKey*> Nodes = FindInputKeyNodes(BP);
+        if (!Test.TestEqual(TEXT("Compile authored two InputKey nodes"), Nodes.Num(), 2)) return nullptr;
+        const bool bFirstIsPressed = FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/false);
+        UK2Node_InputKey* Keeper = bFirstIsPressed ? Nodes[0] : Nodes[1];
+        UK2Node_InputKey* Donor = bFirstIsPressed ? Nodes[1] : Nodes[0];
+        UEdGraphPin* DonorReleased = FBpirInputKeyHelpers::FindInputKeyExecPin(Donor, /*bReleased=*/true);
+        UEdGraphPin* KeeperReleased = FBpirInputKeyHelpers::FindInputKeyExecPin(Keeper, /*bReleased=*/true);
+        if (!Test.TestNotNull(TEXT("Donor Released pin"), DonorReleased)
+            || !Test.TestNotNull(TEXT("Keeper Released pin"), KeeperReleased)
+            || !Test.TestEqual(TEXT("Donor Released is wired"), DonorReleased->LinkedTo.Num(), 1))
+        {
+            return nullptr;
+        }
+        UEdGraphPin* ReleasedBodyExec = DonorReleased->LinkedTo[0];
+        DonorReleased->BreakAllPinLinks();
+        KeeperReleased->MakeLinkTo(ReleasedBodyExec);
+        Donor->GetGraph()->RemoveNode(Donor);
+
+        Nodes = FindInputKeyNodes(BP);
+        if (!Test.TestEqual(TEXT("Fixture has one InputKey node"), Nodes.Num(), 1)) return nullptr;
+        if (!Test.TestTrue(TEXT("Fixture node has Pressed wired"),
+                FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/false))
+            || !Test.TestTrue(TEXT("Fixture node has Released wired"),
+                FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/true)))
+        {
+            return nullptr;
+        }
+        return BP;
+    }
 }
 
 // Fails unfixed: the dual-active node decompiled as one `entry key_released SpaceBar()`
@@ -75,44 +123,8 @@ bool FBpirInputKeyDualActiveDecompileTest::RunTest(const FString& Parameters)
 {
     using namespace TestBpirInputKeyDualActiveHelpers;
 
-    UBlueprint* BP = CompilerTestUtils::CreateTransientTestBP(TEXT("InputKeyDualActiveBP"));
-    if (!TestNotNull(TEXT("Blueprint was created"), BP)) return false;
-
-    // The compiler authors one node per entry; fold the released body onto the pressed
-    // node to get the legacy single-node shape the editor allows.
-    if (!Compile(*this, BP,
-        TEXT("entry key_pressed SpaceBar() {\n    call PrintString(InString: \"pressed body\")\n}\n")
-        TEXT("entry key_released SpaceBar() {\n    call PrintString(InString: \"released body\")\n}")))
-    {
-        return false;
-    }
-    TArray<UK2Node_InputKey*> Nodes = FindInputKeyNodes(BP);
-    if (!TestEqual(TEXT("Compile authored two InputKey nodes"), Nodes.Num(), 2)) return false;
-    const bool bFirstIsPressed = FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/false);
-    UK2Node_InputKey* Keeper = bFirstIsPressed ? Nodes[0] : Nodes[1];
-    UK2Node_InputKey* Donor = bFirstIsPressed ? Nodes[1] : Nodes[0];
-    UEdGraphPin* DonorReleased = FBpirInputKeyHelpers::FindInputKeyExecPin(Donor, /*bReleased=*/true);
-    UEdGraphPin* KeeperReleased = FBpirInputKeyHelpers::FindInputKeyExecPin(Keeper, /*bReleased=*/true);
-    if (!TestNotNull(TEXT("Donor Released pin"), DonorReleased)
-        || !TestNotNull(TEXT("Keeper Released pin"), KeeperReleased)
-        || !TestEqual(TEXT("Donor Released is wired"), DonorReleased->LinkedTo.Num(), 1))
-    {
-        return false;
-    }
-    UEdGraphPin* ReleasedBodyExec = DonorReleased->LinkedTo[0];
-    DonorReleased->BreakAllPinLinks();
-    KeeperReleased->MakeLinkTo(ReleasedBodyExec);
-    Donor->GetGraph()->RemoveNode(Donor);
-
-    Nodes = FindInputKeyNodes(BP);
-    if (!TestEqual(TEXT("Fixture has one InputKey node"), Nodes.Num(), 1)) return false;
-    if (!TestTrue(TEXT("Fixture node has Pressed wired"),
-            FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/false))
-        || !TestTrue(TEXT("Fixture node has Released wired"),
-            FBpirInputKeyHelpers::IsInputKeyExecPinActive(Nodes[0], /*bReleased=*/true)))
-    {
-        return false;
-    }
+    UBlueprint* BP = MakeDualActiveFixture(*this, TEXT("InputKeyDualActiveBP"));
+    if (!BP) return false;
 
     const FString First = Decompile(*this, BP);
     const FString PressedBlock = GetEntryBlockText(First, TEXT("entry key_pressed SpaceBar()"));
@@ -134,5 +146,45 @@ bool FBpirInputKeyDualActiveDecompileTest::RunTest(const FString& Parameters)
     if (!Compile(*this, RoundTripBP, First)) return false;
     TestEqual(TEXT("Round trip authors one node per entry"), FindInputKeyNodes(RoundTripBP).Num(), 2);
     TestEqual(TEXT("Round-trip decompile is byte-identical"), Decompile(*this, RoundTripBP), First);
+    return true;
+}
+
+// Fails unfixed: each per-pin wipe saw the other pin still wired, so the original node
+// survived bare next to the two new ones (three InputKey nodes, one with no pin wired).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBpirInputKeyDualActiveReplaceTest,
+    "PinWright.bpir.input_key_dual_active.ReplaceBothEntriesLeavesNoBareNode",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FBpirInputKeyDualActiveReplaceTest::RunTest(const FString& Parameters)
+{
+    using namespace TestBpirInputKeyDualActiveHelpers;
+
+    UBlueprint* BP = MakeDualActiveFixture(*this, TEXT("InputKeyDualActiveReplaceBP"));
+    if (!BP) return false;
+
+    if (!Compile(*this, BP,
+        TEXT("entry key_pressed SpaceBar() {\n    call PrintString(InString: \"new pressed\")\n}\n")
+        TEXT("entry key_released SpaceBar() {\n    call PrintString(InString: \"new released\")\n}"),
+        EBpirCompileMode::Replace))
+    {
+        return false;
+    }
+
+    const TArray<UK2Node_InputKey*> Nodes = FindInputKeyNodes(BP);
+    TestEqual(TEXT("Replace leaves exactly the two authored InputKey nodes"), Nodes.Num(), 2);
+    for (UK2Node_InputKey* Node : Nodes)
+    {
+        const bool bPressed = FBpirInputKeyHelpers::IsInputKeyExecPinActive(Node, /*bReleased=*/false);
+        const bool bReleased = FBpirInputKeyHelpers::IsInputKeyExecPinActive(Node, /*bReleased=*/true);
+        TestTrue(TEXT("Every InputKey node has exactly one exec pin wired"), bPressed != bReleased);
+    }
+
+    const FString Text = Decompile(*this, BP);
+    TestTrue(FString::Printf(TEXT("Pressed entry carries the new body (text:\n%s)"), *Text),
+        GetEntryBlockText(Text, TEXT("entry key_pressed SpaceBar()")).Contains(TEXT("\"new pressed\"")));
+    TestTrue(TEXT("Released entry carries the new body"),
+        GetEntryBlockText(Text, TEXT("entry key_released SpaceBar()")).Contains(TEXT("\"new released\"")));
+    TestFalse(TEXT("Old bodies are gone"),
+        Text.Contains(TEXT("\"pressed body\"")) || Text.Contains(TEXT("\"released body\"")));
     return true;
 }

@@ -479,7 +479,7 @@ REGISTER_RPC_HANDLER("blueprint.remove_event", "blueprint", "Remove an event fro
         RPC_PARAM_REQ("eventName", "string", "Name of the event to remove. InputKey events take the BPIR entry spelling: `key_pressed J(ctrl)` for Ctrl J; a key without modifiers (`J`, `key_pressed J`) matches only the unmodified key."),
         RPC_PARAM_OPT("componentName", "string", "Optional: when a blueprint has multiple events bound to different components sharing the same delegate signature, pass the owning component's property name (e.g. `BT_MyTracks`) to target just that one."),
         RPC_PARAM_OPT("nodeId", "string", "Optional: a specific K2Node_ComponentBoundEvent node GUID to target unambiguously. Takes precedence over componentName."),
-        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete nodes that become orphaned by this deletion (default: true)", "true")
+        RPC_PARAM_DEF("cleanupNewOrphans", "boolean", "Delete data-only nodes left with no consumers by this deletion; exec nodes are only reported (default: true)", "true")
     ))
 {
     FString Path = ResolveBlueprintPath(Ctx);

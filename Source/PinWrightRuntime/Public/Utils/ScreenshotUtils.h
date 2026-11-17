@@ -6,6 +6,7 @@
 
 struct FPostProcessSettings;
 class SWidget;
+class UGameViewportClient;
 
 namespace PinWrightScreenshotUtils
 {
@@ -26,6 +27,10 @@ namespace PinWrightScreenshotUtils
         // SetupViewPoint). Unset halves keep the player camera's value. Nothing persistent moves.
         TOptional<FVector> AimLocation;
         TOptional<FRotator> AimRotation;
+        // The game viewport to capture. Null means GEngine->GameViewport, which in multi-instance
+        // PIE is whichever instance ticked or was clicked last; a verb with a `world` selector
+        // passes the selected PIE world's own viewport.
+        UGameViewportClient* GameViewport = nullptr;
     };
 
     struct FGameViewportCaptureMetadata

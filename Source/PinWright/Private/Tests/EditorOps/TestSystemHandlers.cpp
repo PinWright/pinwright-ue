@@ -7,6 +7,7 @@
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/System/RunTestsSupport.h"
+#include "AutomationControllerSettings.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "HAL/IConsoleManager.h"
@@ -256,38 +257,110 @@ bool FSystemRunTestsConcurrentJobLeaseTest::RunTest(const FString& Parameters)
     return true;
 }
 
-// A filter job completed only on OnTestsComplete and stayed "running" forever after
-// its queue drained. The job now polls the controller state; the poll must report
-// Drained once a run it saw start has stopped, and must not wait forever on a run
-// that never starts (a filter that matches nothing never calls RunTests).
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSystemRunTestsFilterRunPollTest,
-    "PinWright.system.run_tests.FilterRunPollReachesTerminal",
+// A filter run used to hand `Automation RunTests <filter>` to the console and answer with
+// {has_errors} alone: no ticket evidence of which tests ran, no counts, and "0 matched" read
+// the same as "all passed". The filter now resolves to names and runs through the exact-name
+// job, which binds both controller delegates and returns the full result. Held, so the
+// controller never runs anything.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSystemRunTestsFilterUsesNameJobTest,
+    "PinWright.system.run_tests.FilterRunsThroughNameResolution",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
-bool FSystemRunTestsFilterRunPollTest::RunTest(const FString& Parameters)
+bool FSystemRunTestsFilterUsesNameJobTest::RunTest(const FString& Parameters)
 {
-    using PinWrightRunTests::EFilterRunPollResult;
-    using PinWrightRunTests::PollFilterRun;
-    constexpr double Timeout = 90.0;
+    PinWrightRunTests::FScopedControllerJobHold HeldControllerJob;
+    const PinWrightRunTests::FControllerDelegateStats Before =
+        PinWrightRunTests::GetControllerDelegateStats();
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("filter"), TEXT("PinWright.system.run_tests.ValidParamsNoCrash"));
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("handler found"), InvokeHandlerWithCapture(TEXT("system.run_tests"), Payload, Capture));
+    FString TicketId;
+    if (!Capture.bSuccess || !Capture.Result.IsValid() ||
+        !Capture.Result->TryGetStringField(TEXT("ticket_id"), TicketId))
+    {
+        AddError(FString::Printf(TEXT("filter job did not start (%s)"), *Capture.ErrorCode));
+        return true;
+    }
+    TestEqual(TEXT("filter job binds the name job's two controller delegates"),
+        PinWrightRunTests::GetControllerDelegateStats().Bound - Before.Bound, 2);
 
-    bool bSawRunning = false;
-    TestTrue(TEXT("idle before the run starts keeps waiting"),
-        PollFilterRun(false, bSawRunning, 1.0, Timeout) == EFilterRunPollResult::Waiting);
-    TestTrue(TEXT("running keeps waiting"),
-        PollFilterRun(true, bSawRunning, 2.0, Timeout) == EFilterRunPollResult::Waiting);
-    TestTrue(TEXT("running is remembered"), bSawRunning);
-    TestTrue(TEXT("a long run past the start timeout keeps waiting"),
-        PollFilterRun(true, bSawRunning, 5000.0, Timeout) == EFilterRunPollResult::Waiting);
-    TestTrue(TEXT("controller leaving Running after a run is a drain"),
-        PollFilterRun(false, bSawRunning, 5001.0, Timeout) == EFilterRunPollResult::Drained);
+    TestTrue(TEXT("held job completes"), HeldControllerJob.CompleteHeldJob());
+    FJobTicket Ticket;
+    if (!TestTrue(TEXT("ticket queryable"), FPluginState::Get().GetJobRegistry().Get(TicketId, Ticket)))
+    {
+        return true;
+    }
+    TestEqual(TEXT("ticket completes"), Ticket.Status, FString(TEXT("completed")));
+    for (const TCHAR* Key : {TEXT("resolvedTests"), TEXT("testResults"), TEXT("succeeded"),
+                             TEXT("failed"), TEXT("notRun")})
+    {
+        TestTrue(FString::Printf(TEXT("filter result carries %s"), Key),
+            Ticket.Result.IsValid() && Ticket.Result->HasField(Key));
+    }
+    TestEqual(TEXT("no controller delegates remain active"),
+        PinWrightRunTests::GetControllerDelegateStats().Active, Before.Active);
 
-    bool bNeverRan = false;
-    TestTrue(TEXT("a run that never starts is terminal at the timeout"),
-        PollFilterRun(false, bNeverRan, Timeout, Timeout) == EFilterRunPollResult::NeverStarted);
+    FTestResponseCapture EmptyCapture;
+    Payload->SetStringField(TEXT("filter"), TEXT("+ +"));
+    InvokeHandlerWithCapture(TEXT("system.run_tests"), Payload, EmptyCapture);
+    TestEqual(TEXT("a filter of separators only is refused up front"),
+        EmptyCapture.ErrorCode, FString(TEXT("INVALID_PARAMS")));
     return true;
 }
 
-// The filter job's OnTestsComplete lambda held the only reference to the job, and
+// The console command's grammar (AutomationCommandline.cpp GenerateTestNamesFromCommandLine),
+// parsed into the engine's own FAutomatedTestFilter values that its matcher then applies.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSystemRunTestsFilterExpansionTest,
+    "PinWright.system.run_tests.FilterExpansionMatchesConsoleGrammar",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSystemRunTestsFilterExpansionTest::RunTest(const FString& Parameters)
+{
+    auto Describe = [this](const TCHAR* Filter)
+    {
+        TArray<FAutomatedTestFilter> Filters;
+        FString Error;
+        TestTrue(FString::Printf(TEXT("'%s' parses"), Filter),
+            PinWrightRunTests::ParseRunTestsFilter(Filter, Filters, Error));
+        TArray<FString> Parts;
+        for (const FAutomatedTestFilter& Entry : Filters)
+        {
+            Parts.Add(FString::Printf(TEXT("%s%s%s"), Entry.MatchFromStart ? TEXT("^") : TEXT(""),
+                *Entry.Contains, Entry.MatchFromEnd ? TEXT("$") : TEXT("")));
+        }
+        return FString::Join(Parts, TEXT("|"));
+    };
+
+    TestEqual(TEXT("'+' separates trimmed substring patterns; blanks are dropped"),
+        Describe(TEXT("Alpha.Hud + Score+ +Net")), FString(TEXT("Alpha.Hud|Score|Net")));
+    TestEqual(TEXT("'^' and '$' anchor"), Describe(TEXT("^Alpha.Hud+Hud$+^Exact$")),
+        FString(TEXT("^Alpha.Hud|Hud$|^Exact$")));
+    TestEqual(TEXT("StartsWith: matches names under the prefix"),
+        Describe(TEXT("StartsWith:Beta+StartsWith: Gamma.")), FString(TEXT("^Beta.|^Gamma.")));
+
+    // Group: reads the project's automation groups, as the console command does.
+    UAutomationControllerSettings* Settings = GetMutableDefault<UAutomationControllerSettings>();
+    FAutomatedTestGroup Group;
+    Group.Name = TEXT("PwRunTestsFilterGroup");
+    Group.Filters.Add(FAutomatedTestFilter(TEXT("Delta."), true, false));
+    Group.Filters.Add(FAutomatedTestFilter(TEXT("Epsilon")));
+    const int32 GroupIndex = Settings->Groups.Add(Group);
+    const FString Grouped = Describe(TEXT("Alpha+Group:PwRunTestsFilterGroup"));
+    Settings->Groups.RemoveAt(GroupIndex);
+    TestEqual(TEXT("Group: expands to the group's filters"), Grouped, FString(TEXT("Alpha|^Delta.|Epsilon")));
+
+    TArray<FAutomatedTestFilter> Filters;
+    FString Error;
+    TestFalse(TEXT("an unknown group mixed with other patterns is refused"),
+        PinWrightRunTests::ParseRunTestsFilter(TEXT("Alpha+Group:PwRunTestsNoSuchGroup"), Filters, Error));
+    TestTrue(TEXT("the refusal names the group"), Error.Contains(TEXT("PwRunTestsNoSuchGroup")));
+    TestFalse(TEXT("a filter of separators only is refused"),
+        PinWrightRunTests::ParseRunTestsFilter(TEXT("+ +"), Filters, Error));
+    return true;
+}
+
+// The run_tests job's controller lambdas held the only reference to the job, and
 // Finish() removes that binding mid-broadcast. Pins the engine behaviour that made it a
 // use-after-free (removal destroys the executing lambda's captures at once) and the
 // stack keep-alive the job now takes. Observed only through state outside the object,
@@ -613,9 +686,9 @@ bool FSystemRunTestsEmptyTestsRejectedTest::RunTest(const FString& Parameters)
 }
 
 // The registration summary is the generated wiki line an agent reads to learn the payload.
-// It promised "pass/fail counts" that only isolateGroups returns. Pins the exact key set of
-// the exact-name and filter results, and requires the summary to name every one of them, so
-// a key gained or lost on either path fails here until the summary is updated with it.
+// It once promised counts no in-process path returned. Pins the exact key set of the
+// in-process result (exact names, filter and RunAll share it), and requires the summary to
+// name every key, so a key gained or lost fails here until the summary is updated with it.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSystemRunTestsSummaryNamesResultKeysTest,
     "PinWright.system.run_tests.SummaryNamesResultKeys",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -647,15 +720,17 @@ bool FSystemRunTestsSummaryNamesResultKeysTest::RunTest(const FString& Parameter
         }
     };
 
-    CheckKeys(TEXT("exact-name"),
-        PinWrightRunTests::MakeRunTestsResult({TEXT("A")}, {TEXT("A")}, {}, false),
-        {TEXT("has_errors"), TEXT("requestedTests"), TEXT("resolvedTests"), TEXT("missingTests")});
-    CheckKeys(TEXT("filter"), PinWrightRunTests::MakeFilterRunResult(false), {TEXT("has_errors")});
-    CheckKeys(TEXT("never-started filter"), PinWrightRunTests::MakeFilterRunResult(true, true),
-        {TEXT("has_errors"), TEXT("reason")});
-
-    TestFalse(TEXT("summary no longer promises counts on every path"),
-        Summary.Contains(TEXT("report pass/fail counts")));
+    const TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
+        {}, {TEXT("A"), TEXT("B"), TEXT("C")}, {}, true,
+        {{TEXT("A"), TEXT("success")}, {TEXT("B"), TEXT("fail")}, {TEXT("C"), TEXT("inProcess")}});
+    CheckKeys(TEXT("in-process"), Result,
+        {TEXT("has_errors"), TEXT("requestedTests"), TEXT("resolvedTests"), TEXT("missingTests"),
+         TEXT("succeeded"), TEXT("failed"), TEXT("skipped"), TEXT("notRun"), TEXT("testResults")});
+    TestEqual(TEXT("succeeded tally"), Result->GetNumberField(TEXT("succeeded")), 1.0);
+    TestEqual(TEXT("failed tally"), Result->GetNumberField(TEXT("failed")), 1.0);
+    TestEqual(TEXT("an unfinished test counts as notRun"), Result->GetNumberField(TEXT("notRun")), 1.0);
+    TestEqual(TEXT("one testResults entry per outcome"),
+        Result->GetArrayField(TEXT("testResults")).Num(), 3);
     return true;
 }
 

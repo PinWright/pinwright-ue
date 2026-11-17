@@ -4,6 +4,7 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/System/RunTestsSupport.h"
+#include "Compat/EngineVersionCompat.h"
 #include "PinWrightSubsystem.h"
 #include "PinWrightHelpers.h"
 #include "Dom/JsonObject.h"
@@ -22,6 +23,8 @@
 #include "Misc/AutomationTest.h"
 #include "IAutomationControllerModule.h"
 #include "IAutomationControllerManager.h"
+#include "AutomationControllerSettings.h"
+#include "AutomationGroupFilter.h"
 #include "Modules/ModuleManager.h"
 #include "Engine/Engine.h"
 #if __has_include("Subsystems/UnrealEditorSubsystem.h")
@@ -161,7 +164,32 @@ namespace
                 TEXT("isolateGroups requires filter mode; it cannot be used with test/tests or RunAll"));
             return false;
         }
+        // A filter of separators only would otherwise read as "match nothing" (or, to the
+        // engine, "match everything"); refuse it up front.
+        TArray<FAutomatedTestFilter> Filters;
+        FString FilterError;
+        if (!Out.Filter.IsEmpty() &&
+            !PinWrightRunTests::ParseRunTestsFilter(Out.Filter, Filters, FilterError))
+        {
+            Ctx.SendError(TEXT("INVALID_PARAMS"), FilterError);
+            return false;
+        }
         return true;
+    }
+
+    const TCHAR* AutomationStateName(const IAutomationReport& Report, int32 PassIndex)
+    {
+        // Cluster 0 is the editor itself. Switching on the call keeps this independent of the
+        // enum's spelling, which moved modules across the supported engines; Skipped is the
+        // one remaining state.
+        switch (Report.GetState(0, PassIndex))
+        {
+        case EAutomationState::Success:   return TEXT("success");
+        case EAutomationState::Fail:      return TEXT("fail");
+        case EAutomationState::NotRun:    return TEXT("notRun");
+        case EAutomationState::InProcess: return TEXT("inProcess");
+        default:                          return TEXT("skipped");
+        }
     }
 
     enum class ERunTestsByNameState : uint8
@@ -172,14 +200,19 @@ namespace
         Complete
     };
 
+    // Every in-process selection mode: exact names, a filter expanded against the
+    // controller's test list, or RunAll. Each resolves to explicit names before RunTests,
+    // so every terminal result names the tests and their states.
     class FRunAutomationTestsByNameJob
     {
     public:
-        FRunAutomationTestsByNameJob(TArray<FString> InRequestedTests,
+        FRunAutomationTestsByNameJob(const FRunTestsRequest& InRequest,
                                      TSharedRef<FString, ESPMode::ThreadSafe> InTicketIdRef,
                                      uint64 InLeaseGeneration,
                                      FJobOnComplete InOnComplete)
-            : RequestedTests(MoveTemp(InRequestedTests))
+            : RequestedTests(InRequest.Tests)
+            , Filter(InRequest.Filter)
+            , bRunAll(InRequest.bRunAll)
             , TicketIdRef(MoveTemp(InTicketIdRef))
             , LeaseGeneration(InLeaseGeneration)
             , OnComplete(MoveTemp(InOnComplete))
@@ -203,17 +236,27 @@ namespace
 #endif
             {
                 Controller->Init();
+                if (bRunAll)
+                {
+                    // What the console's `Automation RunAll` requests; Init() reset it to the
+                    // Smoke|Engine|Product|Perf default.
+                    Controller->SetRequestedTestFlags(MCP_AUTOMATION_FILTER_MASK);
+                }
             }
+            // Both handlers can reach Finish(), which removes the binding being broadcast and
+            // with it the captured Self; the stack copy keeps the job alive until it returns.
             TestsRefreshedHandle = Controller->OnTestsRefreshed().AddLambda(
                 [Self]()
                 {
-                    Self->HandleTestsRefreshed();
+                    const TSharedRef<FRunAutomationTestsByNameJob> KeepAlive = Self;
+                    KeepAlive->HandleTestsRefreshed();
                 });
             PinWrightRunTests::NoteControllerDelegateBound();
             TestsCompleteHandle = Controller->OnTestsComplete().AddLambda(
                 [Self]()
                 {
-                    Self->HandleTestsComplete();
+                    const TSharedRef<FRunAutomationTestsByNameJob> KeepAlive = Self;
+                    KeepAlive->HandleTestsComplete();
                 });
             PinWrightRunTests::NoteControllerDelegateBound();
 #if WITH_DEV_AUTOMATION_TESTS
@@ -226,7 +269,8 @@ namespace
                             Self->RequestedTests,
                             Self->RequestedTests,
                             TArray<FString>(),
-                            /*bHasErrors=*/false);
+                            /*bHasErrors=*/false,
+                            {});
                         Self->Finish(true, Result, FString());
                     });
                 return;
@@ -267,7 +311,7 @@ namespace
                 else if (ElapsedSeconds >= RunTestsReadyTimeoutSeconds)
                 {
                     TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
-                        RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true);
+                        RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true, {});
                     Finish(false, Result, TEXT("AUTOMATION_NOT_READY"));
                     return false;
                 }
@@ -276,7 +320,7 @@ namespace
                      ElapsedSeconds >= RunTestsDiscoveryTimeoutSeconds)
             {
                 TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
-                    RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true);
+                    RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true, {});
                 Finish(false, Result, TEXT("TEST_DISCOVERY_TIMEOUT"));
                 return false;
             }
@@ -301,24 +345,40 @@ namespace
             TArray<FString> AvailableTests;
             Controller->GetEnabledTestNames(AvailableTests);
 
-            TSet<FString> AvailableSet;
-            AvailableSet.Reserve(AvailableTests.Num());
-            for (const FString& AvailableTest : AvailableTests)
-            {
-                AvailableSet.Add(AvailableTest);
-            }
-
             ResolvedTests.Reset();
             MissingTests.Reset();
-            for (const FString& RequestedTest : RequestedTests)
+            if (bRunAll)
             {
-                if (AvailableSet.Contains(RequestedTest))
+                ResolvedTests = AvailableTests;
+            }
+            else if (!Filter.IsEmpty())
+            {
+                // The engine's own matcher, as the console command applies it. An empty
+                // FAutomationGroupFilter passes every test, so a filter whose groups expanded to
+                // nothing resolves to no tests instead.
+                TArray<FAutomatedTestFilter> Filters;
+                FString FilterError;
+                PinWrightRunTests::ParseRunTestsFilter(Filter, Filters, FilterError);
+                if (!Filters.IsEmpty())
                 {
-                    ResolvedTests.Add(RequestedTest);
+                    AutomationFilters->Add(MakeShareable(new FAutomationGroupFilter(Filters)));
+                    Controller->SetFilter(AutomationFilters);
+                    Controller->GetFilteredTestNames(ResolvedTests);
                 }
-                else
+            }
+            else
+            {
+                const TSet<FString> AvailableSet(AvailableTests);
+                for (const FString& RequestedTest : RequestedTests)
                 {
-                    MissingTests.Add(RequestedTest);
+                    if (AvailableSet.Contains(RequestedTest))
+                    {
+                        ResolvedTests.Add(RequestedTest);
+                    }
+                    else
+                    {
+                        MissingTests.Add(RequestedTest);
+                    }
                 }
             }
 
@@ -326,7 +386,7 @@ namespace
             {
                 Controller->SetEnabledTests(ResolvedTests);
                 TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
-                    RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true);
+                    RequestedTests, ResolvedTests, MissingTests, /*bHasErrors=*/true, {});
                 Finish(false, Result, TEXT("NO_TESTS_MATCHED"));
                 return;
             }
@@ -365,8 +425,17 @@ namespace
             }
 
             const bool bHasErrors = Controller->ReportsHaveErrors();
+            TArray<PinWrightRunTests::FTestOutcome> Outcomes;
+            const int32 PassIndex = FMath::Max(0, Controller->GetNumPasses() - 1);
+            for (const TSharedPtr<IAutomationReport>& Report : Controller->GetEnabledReports())
+            {
+                if (Report.IsValid())
+                {
+                    Outcomes.Add({Report->GetFullTestPath(), AutomationStateName(*Report, PassIndex)});
+                }
+            }
             TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
-                RequestedTests, ResolvedTests, MissingTests, bHasErrors);
+                RequestedTests, ResolvedTests, MissingTests, bHasErrors, Outcomes);
             Finish(!bHasErrors, Result, bHasErrors ? TEXT("TESTS_FAILED") : FString());
         }
 
@@ -402,6 +471,8 @@ namespace
 
         IAutomationControllerManagerPtr Controller;
         TArray<FString> RequestedTests;
+        FString Filter;
+        bool bRunAll = false;
         TArray<FString> ResolvedTests;
         TArray<FString> MissingTests;
         // Job ticket for progress events; owned as a shared string because the
@@ -415,152 +486,6 @@ namespace
         FTSTicker::FDelegateHandle TickerHandle;
         ERunTestsByNameState State = ERunTestsByNameState::Initializing;
         double ElapsedSeconds = 0.0;
-    };
-
-    class FRunAutomationTestsByFilterJob
-    {
-    public:
-        FRunAutomationTestsByFilterJob(
-            FString InCommand,
-            uint64 InLeaseGeneration,
-            FJobOnComplete InOnComplete)
-            : Command(MoveTemp(InCommand))
-            , LeaseGeneration(InLeaseGeneration)
-            , OnComplete(MoveTemp(InOnComplete))
-        {
-            IAutomationControllerModule& Module =
-                FModuleManager::LoadModuleChecked<IAutomationControllerModule>(TEXT("AutomationController"));
-            Controller = Module.GetAutomationController();
-        }
-
-        void Start(TSharedRef<FRunAutomationTestsByFilterJob> Self)
-        {
-            if (!PinWrightRunTests::GetProcessRunLeaseState().IsOwner(LeaseGeneration))
-            {
-                Finish(false, nullptr, TEXT("AUTOMATION_RUN_IN_PROGRESS"));
-                return;
-            }
-
-            // Finish() removes this binding while it is being broadcast, which destroys
-            // the lambda and its captured Self. Without the stack copy that was the last
-            // reference: the job was freed mid-Finish, the completion never reached the
-            // registry (ticket stuck "running", lease never released) and Finish went on
-            // writing to freed heap.
-            TestsCompleteHandle = Controller->OnTestsComplete().AddLambda(
-                [Self]()
-                {
-                    const TSharedRef<FRunAutomationTestsByFilterJob> KeepAlive = Self;
-                    KeepAlive->HandleTestsComplete();
-                });
-            PinWrightRunTests::NoteControllerDelegateBound();
-
-#if WITH_DEV_AUTOMATION_TESTS
-            if (PinWrightRunTests::ShouldHoldControllerJobForTests())
-            {
-                PinWrightRunTests::RegisterHeldControllerJobCompletionForTests(
-                    [Self]()
-                    {
-                        Self->Finish(true, PinWrightRunTests::MakeFilterRunResult(false), FString());
-                    });
-                return;
-            }
-#endif
-
-            if (!GEngine)
-            {
-                Finish(false, nullptr, TEXT("AUTOMATION_ERROR"));
-                return;
-            }
-            GEngine->Exec(nullptr, *Command);
-
-            // A filter that matches nothing never calls RunTests, so OnTestsComplete
-            // never fires; poll the controller state as well (PollFilterRun).
-            TickerHandle = FTSTicker::GetCoreTicker().AddTicker(
-                FTickerDelegate::CreateLambda(
-                    [Self](float DeltaTime)
-                    {
-                        return Self->Tick(DeltaTime);
-                    }));
-        }
-
-    private:
-        bool Tick(float DeltaTime)
-        {
-            if (bComplete)
-            {
-                return false;
-            }
-            ElapsedSeconds += DeltaTime;
-            const PinWrightRunTests::EFilterRunPollResult Poll = PinWrightRunTests::PollFilterRun(
-                Controller->GetTestState() == EAutomationControllerModuleState::Running,
-                bSawRunning,
-                ElapsedSeconds,
-                RunTestsReadyTimeoutSeconds + RunTestsDiscoveryTimeoutSeconds);
-            if (Poll == PinWrightRunTests::EFilterRunPollResult::Drained)
-            {
-                HandleTestsComplete();
-                return false;
-            }
-            if (Poll == PinWrightRunTests::EFilterRunPollResult::NeverStarted)
-            {
-                Finish(false, PinWrightRunTests::MakeFilterRunResult(true, /*bNeverStarted=*/true),
-                    TEXT("NO_TESTS_MATCHED"));
-                return false;
-            }
-            return true;
-        }
-
-        void HandleTestsComplete()
-        {
-            if (bComplete)
-            {
-                return;
-            }
-            if (!PinWrightRunTests::GetProcessRunLeaseState().IsOwner(LeaseGeneration))
-            {
-                Finish(false, nullptr, TEXT("AUTOMATION_RUN_IN_PROGRESS"));
-                return;
-            }
-
-            const bool bHasErrors = Controller->ReportsHaveErrors();
-            Finish(!bHasErrors, PinWrightRunTests::MakeFilterRunResult(bHasErrors),
-                bHasErrors ? TEXT("TESTS_FAILED") : FString());
-        }
-
-        void Finish(bool bSuccess, TSharedPtr<FJsonObject> Result, const FString& Error)
-        {
-            if (bComplete)
-            {
-                return;
-            }
-            bComplete = true;
-
-            if (TestsCompleteHandle.IsValid())
-            {
-                Controller->OnTestsComplete().Remove(TestsCompleteHandle);
-                TestsCompleteHandle.Reset();
-                PinWrightRunTests::NoteControllerDelegateUnbound();
-            }
-            if (TickerHandle.IsValid())
-            {
-                FTSTicker::GetCoreTicker().RemoveTicker(TickerHandle);
-                TickerHandle.Reset();
-            }
-
-            FJobOnComplete Completion = MoveTemp(OnComplete);
-            Completion(bSuccess, Result, Error);
-            PinWrightRunTests::GetProcessRunLeaseState().Release(LeaseGeneration);
-        }
-
-        FString Command;
-        uint64 LeaseGeneration = 0;
-        FJobOnComplete OnComplete;
-        IAutomationControllerManagerPtr Controller;
-        FDelegateHandle TestsCompleteHandle;
-        FTSTicker::FDelegateHandle TickerHandle;
-        double ElapsedSeconds = 0.0;
-        bool bSawRunning = false;
-        bool bComplete = false;
     };
 
     class FRunAutomationGroupsIsolatedJob
@@ -856,9 +781,9 @@ namespace
 }
 
 // ---- system.run_tests ----
-REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Long-running; runs as a job. Pass exact test name(s) via test/tests or a broad filter pattern. Every result carries has_errors; exact names add requestedTests, resolvedTests and missingTests, and a filter run that never started adds reason. Neither path reports pass/fail counts (read them from the editor log). Set isolateGroups for a fail-closed process boundary per '+'-separated filter group; only that mode returns counts, per completed group in groups[] (found, started, succeeded, failed, skipped, performed); a timed-out group carries timedOut instead of counts.",
+REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Long-running; runs as a job. Select exact test name(s) via test/tests, a filter pattern, or neither to run all tests. Every in-process run resolves its test names first and returns has_errors, requestedTests, resolvedTests, missingTests (exact names only), the counts succeeded, failed, skipped and notRun, and testResults[] with each test's name and state; a selection that resolves no test fails with NO_TESTS_MATCHED. Set isolateGroups for a fail-closed process boundary per '+'-separated filter group; that mode returns counts per completed group in groups[] (found, started, succeeded, failed, skipped, performed); a timed-out group carries timedOut instead of counts.",
     RPC_PARAMS(
-        RPC_PARAM_OPT("filter", "string", "Substring filter applied to test names. Use 'PinWright' / 'EditorTests' to scope to project tests."),
+        RPC_PARAM_OPT("filter", "string", "Test-name filter with the console 'Automation RunTests' grammar: '+'-separated case-insensitive substrings, '^'/'$' anchors, 'StartsWith:Prefix', 'Group:Name'. Use 'PinWright' / 'EditorTests' to scope to project tests."),
         RPC_PARAM_OPT("test", "string", "Exact name of a single automation test to run. Mutually exclusive with filter."),
         RPC_PARAM_OPT("tests", "array", "Exact names of automation tests to run. Mutually exclusive with filter; test is a single-name alias."),
         RPC_PARAM_DEF("isolateGroups", "boolean", "When true in filter mode, split '+'-joined groups and run each sequentially in its own editor process. Every child log must carry a real terminal queue-drain marker and reconciled counts.", "false"),
@@ -891,10 +816,6 @@ REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Lon
             TEXT("Another system.run_tests job owns the automation controller; wait for its terminal status"));
         return true;
     }
-
-    const FString Cmd = Request.Filter.IsEmpty()
-        ? TEXT("Automation RunAll")
-        : FString::Printf(TEXT("Automation RunTests %s"), *Request.Filter);
 
     FJobBindArgs Args;
     Args.Method = TEXT("system.run_tests");
@@ -931,32 +852,24 @@ REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Lon
             IsolatedJob->Start(IsolatedJob.ToSharedRef(), MoveTemp(OnComplete));
         };
     }
-    else if (Request.bUsesExactTests)
+    else
     {
-        Args.StartedPayload->SetStringField(TEXT("selectionMode"), TEXT("tests"));
-        Args.StartedPayload->SetArrayField(TEXT("requestedTests"), PinWrightRunTests::MakeStringJsonArray(Request.Tests));
-        TArray<FString> Tests = Request.Tests;
+        if (Request.bUsesExactTests)
+        {
+            Args.StartedPayload->SetStringField(TEXT("selectionMode"), TEXT("tests"));
+            Args.StartedPayload->SetArrayField(TEXT("requestedTests"), PinWrightRunTests::MakeStringJsonArray(Request.Tests));
+        }
+        else
+        {
+            Args.StartedPayload->SetStringField(TEXT("selectionMode"), Request.bRunAll ? TEXT("all") : TEXT("filter"));
+            Args.StartedPayload->SetStringField(TEXT("filter"), Request.Filter);
+        }
         Args.BindNativeDelegate =
-            [Tests = MoveTemp(Tests), TicketIdRef, LeaseGeneration](FJobOnComplete OnComplete) mutable
+            [Request, TicketIdRef, LeaseGeneration](FJobOnComplete OnComplete)
         {
             TSharedRef<FRunAutomationTestsByNameJob> Job =
                 MakeShared<FRunAutomationTestsByNameJob>(
-                    MoveTemp(Tests), TicketIdRef, LeaseGeneration, MoveTemp(OnComplete));
-            Job->Start(Job);
-        };
-    }
-    else
-    {
-        Args.StartedPayload->SetStringField(TEXT("selectionMode"), Request.bRunAll ? TEXT("all") : TEXT("filter"));
-        Args.StartedPayload->SetStringField(TEXT("filter"), Request.Filter);
-        Args.StartedPayload->SetStringField(TEXT("command"), Cmd);
-
-        Args.BindNativeDelegate =
-            [Cmd, LeaseGeneration](FJobOnComplete OnComplete)
-        {
-            TSharedRef<FRunAutomationTestsByFilterJob> Job =
-                MakeShared<FRunAutomationTestsByFilterJob>(
-                    Cmd, LeaseGeneration, MoveTemp(OnComplete));
+                    Request, TicketIdRef, LeaseGeneration, MoveTemp(OnComplete));
             Job->Start(Job);
         };
     }

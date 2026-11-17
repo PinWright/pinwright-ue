@@ -6,6 +6,8 @@
 #include "HAL/CriticalSection.h"
 #include "Dom/JsonObject.h"
 
+struct FAutomatedTestFilter;
+
 namespace PinWrightRunTests
 {
     inline constexpr double DefaultIsolatedChildTimeoutSeconds = 3600.0;
@@ -42,25 +44,16 @@ namespace PinWrightRunTests
         double NowSeconds,
         bool bHasExited);
 
-    // Filter/RunAll completion. The job issues `Automation RunTests|RunAll` and
-    // FAutomationExecCmd drives the controller. OnTestsComplete fires only when a
-    // run the controller started drains; a filter that matches nothing never calls
-    // RunTests, so it never broadcasts. The job therefore also polls the controller
-    // state FAutomationExecCmd polls for its "Test Queue Empty" marker: Drained once
-    // the controller has been Running and no longer is, NeverStarted if it has not
-    // entered Running within StartTimeoutSeconds.
-    enum class EFilterRunPollResult : uint8
-    {
-        Waiting,
-        Drained,
-        NeverStarted
-    };
-
-    EFilterRunPollResult PollFilterRun(
-        bool bControllerRunning,
-        bool& bInOutSawRunning,
-        double ElapsedSeconds,
-        double StartTimeoutSeconds);
+    // Parses `filter` into the engine's own test filters exactly as the console's
+    // `Automation RunTests` does (AutomationCommandline.cpp, GenerateTestNamesFromCommandLine):
+    // '+' separates patterns; each is a case-insensitive substring of the full test name, '^'
+    // anchors it at the start and '$' at the end, 'StartsWith:X' matches names under "X.", and
+    // 'Group:Name' expands to that group's filters from the automation-controller settings (an
+    // empty group contributes none). Matching is left to the engine (FAutomationGroupFilter
+    // through IAutomationControllerManager::SetFilter). False + OutError when the filter holds no
+    // pattern at all or names a group that does not exist.
+    bool ParseRunTestsFilter(const FString& Filter, TArray<FAutomatedTestFilter>& OutFilters,
+                             FString& OutError);
 
     struct FControllerDelegateStats
     {
@@ -122,14 +115,21 @@ namespace PinWrightRunTests
         const FString& GroupFilter,
         const FString& LogPath);
 
-    // Terminal results of the exact-name and filter paths. Their keys are named in the
-    // system.run_tests registration summary; PinWright.system.run_tests.SummaryNamesResultKeys
-    // pins the two together.
+    // One enabled test's controller state after the run: "success", "fail", "skipped",
+    // "notRun" or "inProcess" (EAutomationState).
+    struct FTestOutcome
+    {
+        FString Name;
+        FString State;
+    };
+
+    // Terminal result of every in-process run (exact names, filter, RunAll). Its keys are named
+    // in the system.run_tests registration summary; PinWright.system.run_tests.SummaryNamesResultKeys
+    // pins the two together. Counts are tallied from Outcomes: notRun includes inProcess.
     TArray<TSharedPtr<FJsonValue>> MakeStringJsonArray(const TArray<FString>& Values);
     TSharedPtr<FJsonObject> MakeRunTestsResult(const TArray<FString>& RequestedTests,
                                                const TArray<FString>& ResolvedTests,
                                                const TArray<FString>& MissingTests,
-                                               bool bHasErrors);
-    // bNeverStarted adds `reason` (the filter matched nothing or worker discovery failed).
-    TSharedPtr<FJsonObject> MakeFilterRunResult(bool bHasErrors, bool bNeverStarted = false);
+                                               bool bHasErrors,
+                                               const TArray<FTestOutcome>& Outcomes);
 }

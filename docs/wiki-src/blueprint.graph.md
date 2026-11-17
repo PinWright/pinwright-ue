@@ -383,6 +383,10 @@ so a context-changing retarget still runs.
 - For surgical creation, see [`blueprint.graph.create_node`](blueprint.graph.create_node.md) (same node vocabulary).
 - For pure removal with orphan cleanup, see [`blueprint.graph.delete_node`](blueprint.graph.delete_node.md).
 
+### blueprint.graph.delete_node
+
+`cleanupNewOrphans` (default true) compares the orphan set before and after the delete. Every node that became orphaned is listed in `newOrphanedNodes`, but only data leftovers are deleted (`deletedNewOrphans`): a node with exec pins is never deleted, so the exec chain downstream of a deleted mid-chain node stays in place, unwired, for you to reconnect or delete. A pure node is deleted only when every node it still feeds is deleted too, so a getter feeding a surviving pure node keeps its wire. The same rule applies to the orphan cleanup of `replace_node`, `blueprint.remove_event`, and `widget.remove_widget`. Pass `cleanupNewOrphans:false` to only report.
+
 ### blueprint.graph.get_graph_details
 
 Returns the graph's `nodeCount` plus a per-node array. **The default (omit `includeNodeDetails`) is a light inline inventory** — each node is `{nodeId, nodeName, nodeTitle}` — so use it for counts and entry nodes. `includeNodeDetails:true` adds full pins and adjacency, reliably exceeding the inline budget and spilling to `HttpResponses/<uuid>.json` even for a small (~12-node) graph; use it only when pin detail is needed.

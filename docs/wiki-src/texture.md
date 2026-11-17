@@ -68,8 +68,10 @@ name.
 ## Linear textures: sRGB off
 
 Masks, noise, packed channels and other data textures must have sRGB off; a material that samples one
-with `SAMPLERTYPE_Masks` refuses to compile while it is on. The noise, gradient, pattern, pixel and
-text creators make sRGB textures (noise and gradient are linear only with `hdr: true`), so turn it off with `texture.set_srgb`
+with `SAMPLERTYPE_Masks` refuses to compile while it is on. `create_noise_texture` and
+`create_gradient_texture` make data textures, so they are created linear (sRGB off, with or without
+`hdr`); use `texture.set_srgb` (`srgb: true`) for a colour gradient. The pattern, pixel and text
+creators make sRGB textures, so turn it off with `texture.set_srgb`
 (`srgb: false`), or set a linear compression: `set_compression_settings` to `TC_Masks`, `TC_Normalmap`,
 `TC_Alpha` or an HDR mode turns sRGB off as well, as the texture editor does. Both verbs return the
 stored `srgb`. Those compression modes and the `ColorLookupTable` texture group keep sRGB off, so
@@ -139,7 +141,7 @@ rather than padded or truncated. `width`/`height` are 1..4096, but the practical
 body limit (`HttpMaxRequestBodyBytes`, 1 MiB by default): about 440x440 RGBA8 or 880x880 Gray8 per
 call. For a file already on disk use `asset.import` instead.
 
-Bytes are stored as given — no colour-space conversion; the texture is sRGB like the other creators.
+Bytes are stored as given — no colour-space conversion; the texture is sRGB like the pattern and text creators.
 An existing asset at `<path>/<name>` is refused with `ASSET_ALREADY_EXISTS`, never replaced in place.
 The response carries `pixelStats` (the [`texture.get_pixel_stats`](texture.get_pixel_stats.md) block
 read back from the written source mip), so `hash` / `mean` confirm what landed.
@@ -167,7 +169,8 @@ into the same plain white image reported as a success. Above 1 the amplitudes gr
 off, and enough of that overflows the accumulation to infinity, which normalises to the same NaN.
 
 `hdr: true` produces a linear `RGBA16F` source written as half-floats, with `SRGB` off and `TC_HDR`
-compression; `hdr: false` (the default) produces the sRGB `BGRA8` byte texture. The format the pixels
+compression; `hdr: false` (the default) produces a `BGRA8` byte texture, also linear (sRGB off: noise is
+data, not colour; `texture.set_srgb` turns it on). The format the pixels
 were actually written in comes back on the response as `hdr` — read off the source, not echoed from
 the request.
 

@@ -14,7 +14,7 @@
 //
 //  - OccludedTargetIsRefused (failure direction): a second window covers the target button, so the
 //    click is refused with TARGET_OCCLUDED naming a window other than the target's, and the
-//    button's OnClicked never fires.
+//    button's OnClicked never fires. The refusal's recovery names editor.close_window.
 //  - UncoveredTargetIsClicked (counterfactual): the same fixture without the cover is clicked
 //    exactly once, so the routing gate does not refuse a reachable target.
 //  - StackedSameRectByIndexIsRefused (failure direction): the target is addressed by window_index
@@ -357,6 +357,18 @@ bool FDriveClickOccludedTargetIsRefusedTest::RunTest(const FString& Parameters)
         if (Capture.Result.IsValid() && Capture.Result->TryGetStringField(TEXT("occluding_window"), Occluder))
         {
             TestNotEqual(TEXT("the occluding window is not the target's own"), Occluder, Fixture->TargetTitle);
+        }
+
+        // E-no-verb-close-move-editor: the recovery names the verb that closes the occluder (it said
+        // "close it" with no verb). A toast's recovery is editor.dismiss_notifications instead.
+        FString OccluderType;
+        FString Recovery;
+        if (Capture.Result.IsValid() && Capture.Result->TryGetStringField(TEXT("occluding_window_type"), OccluderType)
+            && OccluderType != TEXT("Notification"))
+        {
+            TestTrue(TEXT("the refusal carries a recovery"), Capture.Result->TryGetStringField(TEXT("recovery"), Recovery));
+            TestTrue(TEXT("the recovery names editor.close_window"), Recovery.Contains(TEXT("editor.close_window {")));
+            TestTrue(TEXT("the message names editor.close_window"), Capture.Message.Contains(TEXT("editor.close_window")));
         }
         return true;
     }));

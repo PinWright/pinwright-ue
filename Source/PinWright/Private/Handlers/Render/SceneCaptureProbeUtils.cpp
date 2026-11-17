@@ -61,12 +61,14 @@ namespace PinWrightSceneCaptureProbe
         // per-frame cost bolted onto the editor by a read-only analysis call.
         Component->bCaptureEveryFrame = false;
         Component->bCaptureOnMovement = false;
-        // Deliberately NOT bAlwaysPersistRenderingState. Without a persistent view state the
-        // capture has no temporal history, which forces FSceneView::SetupAntiAliasingMethod
-        // down to AAM_None and leaves no TAA/TSR jitter. That is exactly what this probe
-        // wants: two captures of the same world state differ ONLY by the parameter the
-        // caller perturbed, with no temporal noise underneath. Turning it on would allocate
-        // a view state per component and reintroduce the jitter.
+        // Deliberately NOT bAlwaysPersistRenderingState by default. Without a persistent view
+        // state the capture has no temporal history, which forces
+        // FSceneView::SetupAntiAliasingMethod down to AAM_None and leaves no TAA/TSR jitter.
+        // That is exactly what this probe wants: two captures of the same world state differ
+        // ONLY by the parameter the caller perturbed, with no temporal noise underneath.
+        // The one exception is a CaptureColor shot with a pinned exposure: the renderer only
+        // applies a manual exposure through a view state, so that shot gets one, freshly
+        // allocated and freed again per shot so repeats stay bit-exact (see CaptureColor).
         Component->bAlwaysPersistRenderingState = false;
         Component->ProjectionType = ECameraProjectionMode::Perspective;
         // DM_Low is the lowest detail mode, so IsCulledByDetailMode() can never be true.
@@ -361,10 +363,19 @@ namespace PinWrightSceneCaptureProbe
         {
             Component->ShowOnlyActors.Reset();
             Component->PrimitiveRenderMode = ESceneCapturePrimitiveRenderMode::PRM_RenderScenePrimitives;
+            // GetViewState frees the state once the flag is off. Freed HERE, not at the next
+            // capture: a reused state advances its frame index and history, and two identical
+            // pinned draws then differed in ~2000 channels by up to 28 levels (measured), where
+            // a fresh state per shot reproduces bit-exactly.
+            Component->bAlwaysPersistRenderingState = false;
+            Component->GetViewState(0);
         };
-        // No view state and no AA show flag: this path reports AAM_None and produces one
-        // deterministic spatial sample rather than carrying temporal history between shots.
-        Component->bAlwaysPersistRenderingState = false;
+        // No AA show flag: this path reports AAM_None and produces one deterministic spatial
+        // sample. A view state ONLY for a pinned exposure: without one the renderer skips eye
+        // adaptation and tonemaps at a constant gain of 1.0 whatever AEM_Manual says (see
+        // DescribeExposurePinBlockedByRenderer), which left pinned EV -1 and EV 6 frames
+        // byte-identical. The unpinned path keeps none.
+        Component->bAlwaysPersistRenderingState = Request.bFixedExposure;
         Component->ProjectionType = Request.bOrthographic
             ? ECameraProjectionMode::Orthographic : ECameraProjectionMode::Perspective;
         Component->FOVAngle = Request.Fov;
@@ -398,20 +409,44 @@ namespace PinWrightSceneCaptureProbe
             PinWrightScreenshotUtils::ApplyFixedEv100ToPostProcessSettings(
                 Component->PostProcessSettings, Request.ExposureEv100);
             Component->PostProcessBlendWeight = 1.0f;
+        }
+
+        Component->SetWorldLocationAndRotation(Request.Location, Request.Rotation);
+        Component->CaptureScene();
+        ++RenderCount;
+
+        // The verdict is read off the component AFTER the render, including whether it really
+        // carried a view state, so a pin the renderer ignored reports pinned:false with a reason.
+        if (Request.bFixedExposure)
+        {
             const FPostProcessSettings& Settings = Component->PostProcessSettings;
             OutMetadata.ExposureEv100Applied =
                 PinWrightOrthoTiles::PhysicalCameraEv100(
                     Settings.DepthOfFieldFstop,
                     Settings.CameraShutterSpeed,
                     Settings.CameraISO);
-            OutMetadata.bExposurePinned = FMath::IsNearlyEqual(
-                OutMetadata.ExposureEv100Applied, Request.ExposureEv100, 1.0e-3f)
-                && Component->ShowFlags.Lighting && Component->ShowFlags.PostProcessing;
+            if (!FMath::IsNearlyEqual(OutMetadata.ExposureEv100Applied, Request.ExposureEv100, 1.0e-3f))
+            {
+                OutMetadata.ExposurePinBlockedReason = FString::Printf(
+                    TEXT("the physical-camera settings evaluate to EV100 %.4f, not the requested "
+                         "%.4f. PinWright wrote those settings itself, so this is a PinWright "
+                         "fault: report it"),
+                    OutMetadata.ExposureEv100Applied, Request.ExposureEv100);
+            }
+            else if (!Component->ShowFlags.Lighting || !Component->ShowFlags.PostProcessing)
+            {
+                OutMetadata.ExposurePinBlockedReason =
+                    PinWrightOrthoTiles::DescribeExposureBlockedByShowFlags(
+                        Component->ShowFlags.Lighting != 0, Component->ShowFlags.PostProcessing != 0,
+                        Request.bViewModeRequested ? Request.ViewModeKey : FString());
+            }
+            else
+            {
+                OutMetadata.ExposurePinBlockedReason =
+                    PinWrightOrthoTiles::DescribeExposurePinBlockedByRenderer(*Component);
+            }
+            OutMetadata.bExposurePinned = OutMetadata.ExposurePinBlockedReason.IsEmpty();
         }
-
-        Component->SetWorldLocationAndRotation(Request.Location, Request.Rotation);
-        Component->CaptureScene();
-        ++RenderCount;
 
         FTextureRenderTargetResource* Resource =
             RenderTarget->GameThread_GetRenderTargetResource();

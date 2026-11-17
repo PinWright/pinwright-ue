@@ -426,9 +426,14 @@ RedirectorFixupPolicy::FResult RedirectorFixupPolicy::FixupReferencers(
         {
             if (UObjectRedirector* PackagedRedirector = Cast<UObjectRedirector>(Object))
             {
-                PackagedRedirector->RemoveFromRoot();
-                ObjectsToDelete.AddUnique(PackagedRedirector);
-                DeleteCandidates.Add({ PackagedRedirector, RedirectorPackage->GetName() });
+                // A package holding two fixed redirectors is visited once per redirector;
+                // list each one once so the measured count below is not doubled.
+                if (!ObjectsToDelete.Contains(PackagedRedirector))
+                {
+                    PackagedRedirector->RemoveFromRoot();
+                    ObjectsToDelete.Add(PackagedRedirector);
+                    DeleteCandidates.Add({ PackagedRedirector, RedirectorPackage->GetName() });
+                }
             }
             else
             {
@@ -447,16 +452,23 @@ RedirectorFixupPolicy::FResult RedirectorFixupPolicy::FixupReferencers(
     {
         // bShowConfirmation=false. DeleteObjects still runs its own in-memory reference
         // check, whose refusal notice is an FMessageDialog - suppressed to its default
-        // by the scope above, and a refusal simply lowers the returned count.
-        Result.RedirectorsDeleted = ObjectTools::DeleteObjects(ObjectsToDelete, false);
+        // by the scope above, and a refusal simply leaves that object resolvable.
+        // Its return counts objects, and an ordinary redirector package contributes two
+        // (the redirector and the UPackage), so it is not the redirector count
+        // (B-fixup-redirectors-double-counts-deleted: "Fixed 16 of 8 redirectors").
+        ObjectTools::DeleteObjects(ObjectsToDelete, false);
 
-        // Name what went. A refused object stays resolvable, so the weak pointer sorts
-        // the two apart without trusting the request or the count.
+        // Count and name what went. A refused object stays resolvable, so the weak
+        // pointer sorts the two apart without trusting the request or the engine count.
         for (const FDeleteCandidate& Candidate : DeleteCandidates)
         {
-            if (!Candidate.Redirector.IsValid() && !Candidate.PackageName.IsEmpty())
+            if (!Candidate.Redirector.IsValid())
             {
-                Result.DeletedRedirectorPackages.AddUnique(Candidate.PackageName);
+                ++Result.RedirectorsDeleted;
+                if (!Candidate.PackageName.IsEmpty())
+                {
+                    Result.DeletedRedirectorPackages.AddUnique(Candidate.PackageName);
+                }
             }
         }
     }

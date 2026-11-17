@@ -11,6 +11,7 @@
 #include "PinWrightGlobals.h"
 #include "PinWrightHelpers.h"
 #include "PinWrightRuntimeSubsystem.h"
+#include "Utils/ActorUtils.h"
 #include "Utils/AssetResolveUtils.h"
 
 #include "EngineUtils.h"
@@ -30,10 +31,44 @@
 // ---------------------------------------------------------------------------
 
 
-// The editor world in the editor (these verbs never targeted PIE), the game world in a game process.
-static UWorld* ResolveAudioWorld()
+// The actor/component-creating verbs (create_ambient_sound, create_audio_component): the editor
+// world in the editor, the game world in a game process.
+static UWorld* ResolveEditorAudioWorld()
 {
     return PinWright::IsGameProcess() ? PinWright::GetTargetWorld() : PinWright::GetEditorWorldOrNull();
+}
+
+// The runtime play/mix/fade verbs take an optional `world` and act on the world the session hears:
+// 'auto' (default) is the PIE world while PIE runs, else the editor world (McpActorUtils::ResolveQueryWorld).
+// Sends the error itself and returns nullptr on an unknown value or a named world that does not exist,
+// so a play never reports success into a world the caller did not mean.
+static UWorld* ResolveAudioWorld(const FHandlerContext& Ctx, FString& OutMode)
+{
+    const FString Requested = Ctx.GetString(TEXT("world"));
+    if (!Requested.IsEmpty() && !Requested.Equals(TEXT("auto"), ESearchCase::IgnoreCase) &&
+        !Requested.Equals(TEXT("editor"), ESearchCase::IgnoreCase) && !Requested.Equals(TEXT("pie"), ESearchCase::IgnoreCase))
+    {
+        Ctx.SendError(TEXT("INVALID_ARGUMENT"), FString::Printf(
+            TEXT("Unknown world '%s'; expected 'auto', 'editor' or 'pie'."), *Requested));
+        return nullptr;
+    }
+    UWorld* World = McpActorUtils::ResolveQueryWorld(Requested, OutMode);
+    if (!World)
+    {
+        Ctx.SendError(TEXT("NO_WORLD"), FString::Printf(TEXT("No %s world is available."), *OutMode));
+    }
+    return World;
+}
+
+static FParamSpec AudioWorldParam()
+{
+    return RPC_PARAM_DEF("world", "string", "World to act on: 'auto' (default; the PIE world while PIE runs, else the editor world), 'editor', or 'pie'. Any other value is INVALID_ARGUMENT; a named world that does not exist is NO_WORLD. Echoed as world (the mode) and worldPath.", "auto");
+}
+
+static void AddAudioWorld(const TSharedPtr<FJsonObject>& Resp, const FString& Mode, const UWorld* World)
+{
+    Resp->SetStringField(TEXT("world"), Mode);
+    Resp->SetStringField(TEXT("worldPath"), World->GetPathName());
 }
 
 static AActor* FindAudioActorByName(const FString& ActorName, UWorld* World)
@@ -200,7 +235,7 @@ static USoundClass* ResolveSoundClass(const FString& ClassPath)
 // ---------------------------------------------------------------------------
 // audio.play_sound_at_location
 // ---------------------------------------------------------------------------
-REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized one-shot playback of a USoundBase (cue/wave) at a world position; spawns a transient AudioComponent that auto-destroys when finished. Runtime op (works in PIE/editor world); not for asset authoring.",
+REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized fire-and-forget playback of a USoundBase (cue/wave) at a world position. Creates no AudioComponent: the sound exists only in the audio device (audio.list_active_sounds shows it with a null audioComponentPath); use audio.spawn_sound_at_location for a component you can control. Plays into the world named by `world` (default 'auto': PIE while it runs, else the editor world), echoed as world/worldPath. Not for asset authoring.",
     RPC_PARAMS(
         RPC_PARAM_REQ("soundPath", "path", "Asset path or name of the sound to play"),
         RPC_PARAM_OPT("location", "array", "World location [X,Y,Z]"),
@@ -209,11 +244,16 @@ REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized one-s
         RPC_PARAM_OPT("pitch", "number", "Pitch multiplier (default 1.0)"),
         RPC_PARAM_OPT("startTime", "number", "Start time offset in seconds"),
         RPC_PARAM_OPT("attenuationPath", "path", "Path to SoundAttenuation asset"),
-        RPC_PARAM_OPT("concurrencyPath", "path", "Path to SoundConcurrency asset")
+        RPC_PARAM_OPT("concurrencyPath", "path", "Path to SoundConcurrency asset"),
+        AudioWorldParam()
     ))
 {
     FString SoundPath;
     if (!Ctx.RequireString(TEXT("soundPath"), SoundPath)) return true;
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     USoundBase* Sound = ResolveSoundAsset(SoundPath);
     if (!Sound)
@@ -255,13 +295,6 @@ REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized one-s
         Concurrency = LoadObject<USoundConcurrency>(nullptr, *ConcPath);
     }
 
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No world context available"));
-        return true;
-    }
-
     UGameplayStatics::PlaySoundAtLocation(
         World, Sound, Location, Rotation, (float)Volume, (float)Pitch,
         (float)StartTime, Attenuation, Concurrency);
@@ -274,6 +307,7 @@ REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized one-s
     LocObj->SetNumberField(TEXT("y"), Location.Y);
     LocObj->SetNumberField(TEXT("z"), Location.Z);
     Resp->SetObjectField(TEXT("location"), LocObj);
+    AddAudioWorld(Resp, WorldMode, World);
 
     Ctx.SendSuccess(Resp);
     return true;
@@ -282,16 +316,21 @@ REGISTER_RPC_HANDLER("audio.play_sound_at_location", "audio", "Spatialized one-s
 // ---------------------------------------------------------------------------
 // audio.play_sound_2d
 // ---------------------------------------------------------------------------
-REGISTER_RPC_HANDLER("audio.play_sound_2d", "audio", "Non-spatialized one-shot playback of a USoundBase routed to the master submix (UI/HUD audio shape). Bypasses 3D positioning, attenuation, and concurrency. Runtime op only.",
+REGISTER_RPC_HANDLER("audio.play_sound_2d", "audio", "Non-spatialized fire-and-forget playback of a USoundBase routed to the master submix (UI/HUD audio shape). Bypasses 3D positioning, attenuation, and concurrency; creates no AudioComponent. Plays into the world named by `world` (default 'auto': PIE while it runs, else the editor world). Runtime op only.",
     RPC_PARAMS(
         RPC_PARAM_REQ("soundPath", "path", "Asset path or name of the sound to play"),
         RPC_PARAM_OPT("volume", "number", "Volume multiplier (default 1.0)"),
         RPC_PARAM_OPT("pitch", "number", "Pitch multiplier (default 1.0)"),
-        RPC_PARAM_OPT("startTime", "number", "Start time offset in seconds")
+        RPC_PARAM_OPT("startTime", "number", "Start time offset in seconds"),
+        AudioWorldParam()
     ))
 {
     FString SoundPath;
     if (!Ctx.RequireString(TEXT("soundPath"), SoundPath)) return true;
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     USoundBase* Sound = ResolveSoundAsset(SoundPath);
     if (!Sound)
@@ -304,13 +343,6 @@ REGISTER_RPC_HANDLER("audio.play_sound_2d", "audio", "Non-spatialized one-shot p
     double Pitch = Ctx.GetNumber(TEXT("pitch"), 1.0);
     double StartTime = Ctx.GetNumber(TEXT("startTime"), 0.0);
 
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        return true;
-    }
-
     UGameplayStatics::PlaySound2D(World, Sound, (float)Volume, (float)Pitch, (float)StartTime);
 
     TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
@@ -318,6 +350,7 @@ REGISTER_RPC_HANDLER("audio.play_sound_2d", "audio", "Non-spatialized one-shot p
     Resp->SetStringField(TEXT("soundPath"), SoundPath);
     Resp->SetNumberField(TEXT("volume"), Volume);
     Resp->SetNumberField(TEXT("pitch"), Pitch);
+    AddAudioWorld(Resp, WorldMode, World);
     AddAssetVerification(Resp, Sound);
     Ctx.SendSuccess(Resp);
     return true;
@@ -329,29 +362,27 @@ REGISTER_RPC_HANDLER("audio.play_sound_2d", "audio", "Non-spatialized one-shot p
 // ---------------------------------------------------------------------------
 REGISTER_RPC_HANDLER("audio.push_sound_mix", "audio", "Activate a USoundMix on the global mix stack so its class adjusters take effect (volume/pitch tweaks per SoundClass). Pair with audio.pop_sound_mix to deactivate; mixes can be stacked.",
     RPC_PARAMS(
-        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix to push")
+        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix to push"),
+        AudioWorldParam()
     ))
 {
     FString MixName;
     if (!Ctx.RequireString(TEXT("mixName"), MixName)) return true;
 
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
+
     USoundMix* Mix = ResolveSoundMix(MixName);
     if (Mix)
     {
-        if (ResolveAudioWorld())
-        {
-            UGameplayStatics::PushSoundMixModifier(
-                ResolveAudioWorld(), Mix);
-            TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
-            Resp->SetBoolField(TEXT("success"), true);
-            Resp->SetStringField(TEXT("mixName"), MixName);
-            AddAssetVerification(Resp, Mix);
-            Ctx.SendSuccess(Resp);
-        }
-        else
-        {
-            Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        }
+        UGameplayStatics::PushSoundMixModifier(World, Mix);
+        TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+        Resp->SetBoolField(TEXT("success"), true);
+        Resp->SetStringField(TEXT("mixName"), MixName);
+        AddAudioWorld(Resp, WorldMode, World);
+        AddAssetVerification(Resp, Mix);
+        Ctx.SendSuccess(Resp);
     }
     else
     {
@@ -365,29 +396,27 @@ REGISTER_RPC_HANDLER("audio.push_sound_mix", "audio", "Activate a USoundMix on t
 // ---------------------------------------------------------------------------
 REGISTER_RPC_HANDLER("audio.pop_sound_mix", "audio", "Pop a SoundMix modifier from the audio stack",
     RPC_PARAMS(
-        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix to pop")
+        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix to pop"),
+        AudioWorldParam()
     ))
 {
     FString MixName;
     if (!Ctx.RequireString(TEXT("mixName"), MixName)) return true;
 
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
+
     USoundMix* Mix = ResolveSoundMix(MixName);
     if (Mix)
     {
-        if (ResolveAudioWorld())
-        {
-            UGameplayStatics::PopSoundMixModifier(
-                ResolveAudioWorld(), Mix);
-            TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
-            Resp->SetBoolField(TEXT("success"), true);
-            Resp->SetStringField(TEXT("mixName"), MixName);
-            AddAssetVerification(Resp, Mix);
-            Ctx.SendSuccess(Resp);
-        }
-        else
-        {
-            Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        }
+        UGameplayStatics::PopSoundMixModifier(World, Mix);
+        TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+        Resp->SetBoolField(TEXT("success"), true);
+        Resp->SetStringField(TEXT("mixName"), MixName);
+        AddAudioWorld(Resp, WorldMode, World);
+        AddAssetVerification(Resp, Mix);
+        Ctx.SendSuccess(Resp);
     }
     else
     {
@@ -406,11 +435,16 @@ REGISTER_RPC_HANDLER("audio.set_sound_mix_class_override", "audio", "Set a Sound
         RPC_PARAM_OPT("volume", "number", "Volume override (default 1.0)"),
         RPC_PARAM_OPT("pitch", "number", "Pitch override (default 1.0)"),
         RPC_PARAM_OPT("fadeInTime", "number", "Fade in time in seconds (default 1.0)"),
-        RPC_PARAM_OPT("applyToChildren", "boolean", "Apply override to child classes (default true)")
+        RPC_PARAM_OPT("applyToChildren", "boolean", "Apply override to child classes (default true)"),
+        AudioWorldParam()
     ))
 {
     FString MixName = Ctx.GetString(TEXT("mixName"));
     FString ClassName = Ctx.GetString(TEXT("soundClassName"));
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     USoundMix* Mix = ResolveSoundMix(MixName);
     USoundClass* Class = ResolveSoundClass(ClassName);
@@ -426,21 +460,15 @@ REGISTER_RPC_HANDLER("audio.set_sound_mix_class_override", "audio", "Set a Sound
     double FadeTime = Ctx.GetNumber(TEXT("fadeInTime"), 1.0);
     bool bApply = Ctx.GetBool(TEXT("applyToChildren"), true);
 
-    if (ResolveAudioWorld())
-    {
-        UGameplayStatics::SetSoundMixClassOverride(
-            ResolveAudioWorld(), Mix, Class, (float)Volume,
-            (float)Pitch, (float)FadeTime, bApply);
-        TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
-        Resp->SetBoolField(TEXT("success"), true);
-        Resp->SetStringField(TEXT("mixName"), MixName);
-        Resp->SetStringField(TEXT("className"), ClassName);
-        Ctx.SendSuccess(Resp);
-    }
-    else
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-    }
+    UGameplayStatics::SetSoundMixClassOverride(
+        World, Mix, Class, (float)Volume,
+        (float)Pitch, (float)FadeTime, bApply);
+    TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+    Resp->SetBoolField(TEXT("success"), true);
+    Resp->SetStringField(TEXT("mixName"), MixName);
+    Resp->SetStringField(TEXT("className"), ClassName);
+    AddAudioWorld(Resp, WorldMode, World);
+    Ctx.SendSuccess(Resp);
     return true;
 }
 
@@ -451,24 +479,22 @@ REGISTER_RPC_HANDLER("audio.play_sound_attached", "audio", "Play a sound from an
     RPC_PARAMS(
         RPC_PARAM_REQ("soundPath", "path", "Asset path of the USoundBase (Cue or Wave)."),
         RPC_PARAM_REQ("actorName", "string", "Display label or name of the actor to attach the AudioComponent to."),
-        RPC_PARAM_OPT("attachPointName", "string", "Optional socket or component name on the actor; when omitted attaches to the root.")
+        RPC_PARAM_OPT("attachPointName", "string", "Optional socket or component name on the actor; when omitted attaches to the root."),
+        AudioWorldParam()
     ))
 {
     FString SoundPath = Ctx.GetString(TEXT("soundPath"));
     FString ActorName = Ctx.GetString(TEXT("actorName"));
     FString AttachPoint = Ctx.GetString(TEXT("attachPointName"));
 
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
+
     USoundBase* Sound = ResolveSoundAsset(SoundPath);
     if (!Sound)
     {
         Ctx.SendError(TEXT("ASSET_NOT_FOUND"), TEXT("Sound not found"));
-        return true;
-    }
-
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
         return true;
     }
 
@@ -506,6 +532,7 @@ REGISTER_RPC_HANDLER("audio.play_sound_attached", "audio", "Play a sound from an
     if (AudioComp)
     {
         Resp->SetStringField(TEXT("componentName"), AudioComp->GetName());
+        AddAudioWorld(Resp, WorldMode, World);
         AddAssetVerification(Resp, Sound);
         AddComponentVerification(Resp, AudioComp);
         Ctx.SendSuccess(Resp);
@@ -524,19 +551,17 @@ REGISTER_RPC_HANDLER("audio.fade_sound_out", "audio", "Linearly ramp the volume 
     RPC_PARAMS(
         RPC_PARAM_REQ("actorName", "string", "Display label or name of the actor whose AudioComponent should fade."),
         RPC_PARAM_OPT("fadeTime", "number", "Duration of the fade in seconds; defaults to 1.0."),
-        RPC_PARAM_OPT("targetVolume", "number", "Final volume multiplier at the end of the fade; defaults to 0.0 (silence).")
+        RPC_PARAM_OPT("targetVolume", "number", "Final volume multiplier at the end of the fade; defaults to 0.0 (silence)."),
+        AudioWorldParam()
     ))
 {
     FString ActorName = Ctx.GetString(TEXT("actorName"));
     double FadeTime = Ctx.GetNumber(TEXT("fadeTime"), 1.0);
     double TargetVol = Ctx.GetNumber(TEXT("targetVolume"), 0.0);
 
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        return true;
-    }
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     AActor* TargetActor = FindAudioActorByName(ActorName, World);
     if (TargetActor)
@@ -550,6 +575,7 @@ REGISTER_RPC_HANDLER("audio.fade_sound_out", "audio", "Linearly ramp the volume 
             Resp->SetBoolField(TEXT("success"), true);
             Resp->SetStringField(TEXT("actorName"), ActorName);
             Resp->SetStringField(TEXT("action"), TEXT("fade_sound_out"));
+            AddAudioWorld(Resp, WorldMode, World);
             AddActorVerification(Resp, TargetActor);
             Ctx.SendSuccess(Resp);
             return true;
@@ -566,19 +592,17 @@ REGISTER_RPC_HANDLER("audio.fade_sound_in", "audio", "Fade in a sound on an acto
     RPC_PARAMS(
         RPC_PARAM_REQ("actorName", "string", "Name or path of the actor with the audio component"),
         RPC_PARAM_OPT("fadeTime", "number", "Fade duration in seconds (default 1.0)"),
-        RPC_PARAM_OPT("targetVolume", "number", "Target volume (default 1.0)")
+        RPC_PARAM_OPT("targetVolume", "number", "Target volume (default 1.0)"),
+        AudioWorldParam()
     ))
 {
     FString ActorName = Ctx.GetString(TEXT("actorName"));
     double FadeTime = Ctx.GetNumber(TEXT("fadeTime"), 1.0);
     double TargetVol = Ctx.GetNumber(TEXT("targetVolume"), 1.0);
 
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        return true;
-    }
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     AActor* TargetActor = FindAudioActorByName(ActorName, World);
     if (TargetActor)
@@ -592,6 +616,7 @@ REGISTER_RPC_HANDLER("audio.fade_sound_in", "audio", "Fade in a sound on an acto
             Resp->SetBoolField(TEXT("success"), true);
             Resp->SetStringField(TEXT("actorName"), ActorName);
             Resp->SetStringField(TEXT("action"), TEXT("fade_sound_in"));
+            AddAudioWorld(Resp, WorldMode, World);
             AddActorVerification(Resp, TargetActor);
             Ctx.SendSuccess(Resp);
             return true;
@@ -651,7 +676,7 @@ REGISTER_RPC_HANDLER("audio.create_ambient_sound", "audio", "Spawn an AAmbientSo
         Concurrency = LoadObject<USoundConcurrency>(nullptr, *ConcPath);
     }
 
-    UWorld* World = ResolveAudioWorld();
+    UWorld* World = ResolveEditorAudioWorld();
     if (!World)
     {
         Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
@@ -715,18 +740,23 @@ REGISTER_RPC_HANDLER("audio.create_ambient_sound", "audio", "Spawn an AAmbientSo
 // ---------------------------------------------------------------------------
 // audio.spawn_sound_at_location
 // ---------------------------------------------------------------------------
-REGISTER_RPC_HANDLER("audio.spawn_sound_at_location", "audio", "Spawn a sound component at a world location",
+REGISTER_RPC_HANDLER("audio.spawn_sound_at_location", "audio", "Spawn a sound component at a world location in the world named by `world` (default 'auto': PIE while it runs, else the editor world)",
     RPC_PARAMS(
         RPC_PARAM_REQ("soundPath", "path", "Asset path or name of the sound"),
         RPC_PARAM_OPT("location", "array", "World location [X,Y,Z]"),
         RPC_PARAM_OPT("rotation", "array", "World rotation [Pitch,Yaw,Roll]"),
         RPC_PARAM_OPT("volume", "number", "Volume multiplier (default 1.0)"),
         RPC_PARAM_OPT("pitch", "number", "Pitch multiplier (default 1.0)"),
-        RPC_PARAM_OPT("startTime", "number", "Start time offset in seconds")
+        RPC_PARAM_OPT("startTime", "number", "Start time offset in seconds"),
+        AudioWorldParam()
     ))
 {
     FString SoundPath;
     if (!Ctx.RequireString(TEXT("soundPath"), SoundPath)) return true;
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     USoundBase* Sound = ResolveSoundAsset(SoundPath);
     if (!Sound)
@@ -754,13 +784,6 @@ REGISTER_RPC_HANDLER("audio.spawn_sound_at_location", "audio", "Spawn a sound co
     double Pitch = Ctx.GetNumber(TEXT("pitch"), 1.0);
     double StartTime = Ctx.GetNumber(TEXT("startTime"), 0.0);
 
-    UWorld* World = ResolveAudioWorld();
-    if (!World)
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-        return true;
-    }
-
     UAudioComponent* AudioComp = UGameplayStatics::SpawnSoundAtLocation(
         World, Sound, Location, Rotation, (float)Volume, (float)Pitch,
         (float)StartTime, nullptr, nullptr, true);
@@ -768,6 +791,7 @@ REGISTER_RPC_HANDLER("audio.spawn_sound_at_location", "audio", "Spawn a sound co
     if (AudioComp)
     {
         TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+        AddAudioWorld(Resp, WorldMode, World);
         AddAssetVerification(Resp, Sound);
         AddComponentVerification(Resp, AudioComp);
         Ctx.SendSuccess(Resp);
@@ -786,11 +810,16 @@ REGISTER_RPC_HANDLER("audio.clear_sound_mix_class_override", "audio", "Clear a S
     RPC_PARAMS(
         RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix"),
         RPC_PARAM_REQ("soundClassName", "path", "Asset path or name of the SoundClass"),
-        RPC_PARAM_OPT("fadeOutTime", "number", "Fade out time in seconds (default 1.0)")
+        RPC_PARAM_OPT("fadeOutTime", "number", "Fade out time in seconds (default 1.0)"),
+        AudioWorldParam()
     ))
 {
     FString MixName = Ctx.GetString(TEXT("mixName"));
     FString ClassName = Ctx.GetString(TEXT("soundClassName"));
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
 
     USoundMix* Mix = ResolveSoundMix(MixName);
     USoundClass* Class = ResolveSoundClass(ClassName);
@@ -803,16 +832,10 @@ REGISTER_RPC_HANDLER("audio.clear_sound_mix_class_override", "audio", "Clear a S
 
     double FadeTime = Ctx.GetNumber(TEXT("fadeOutTime"), 1.0);
 
-    if (ResolveAudioWorld())
-    {
-        UGameplayStatics::ClearSoundMixClassOverride(
-            ResolveAudioWorld(), Mix, Class, (float)FadeTime);
-        Ctx.SendSuccess(TEXT("Sound mix override cleared"));
-    }
-    else
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-    }
+    UGameplayStatics::ClearSoundMixClassOverride(World, Mix, Class, (float)FadeTime);
+    TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+    AddAudioWorld(Resp, WorldMode, World);
+    Ctx.SendSuccess(TEXT("Sound mix override cleared"), Resp);
     return true;
 }
 
@@ -821,26 +844,26 @@ REGISTER_RPC_HANDLER("audio.clear_sound_mix_class_override", "audio", "Clear a S
 // ---------------------------------------------------------------------------
 REGISTER_RPC_HANDLER("audio.set_base_sound_mix", "audio", "Set the base SoundMix for the world",
     RPC_PARAMS(
-        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix")
+        RPC_PARAM_REQ("mixName", "path", "Asset path or name of the SoundMix"),
+        AudioWorldParam()
     ))
 {
     FString MixName = Ctx.GetString(TEXT("mixName"));
+
+    FString WorldMode;
+    UWorld* World = ResolveAudioWorld(Ctx, WorldMode);
+    if (!World) return true;
+
     USoundMix* Mix = ResolveSoundMix(MixName);
     if (!Mix)
     {
         Ctx.SendError(TEXT("ASSET_NOT_FOUND"), TEXT("Mix not found"));
         return true;
     }
-    if (ResolveAudioWorld())
-    {
-        UGameplayStatics::SetBaseSoundMix(
-            ResolveAudioWorld(), Mix);
-        Ctx.SendSuccess(TEXT("Base sound mix set"));
-    }
-    else
-    {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("No World Context"));
-    }
+    UGameplayStatics::SetBaseSoundMix(World, Mix);
+    TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
+    AddAudioWorld(Resp, WorldMode, World);
+    Ctx.SendSuccess(TEXT("Base sound mix set"), Resp);
     return true;
 }
 
@@ -902,7 +925,7 @@ REGISTER_RPC_HANDLER("audio.create_audio_component", "audio", "Create a UAudioCo
     FString AttachTo = Ctx.GetStringFirstOf({TEXT("attachTo"), TEXT("actorName")});
 
     UAudioComponent* AudioComp = nullptr;
-    UWorld* World = ResolveAudioWorld();
+    UWorld* World = ResolveEditorAudioWorld();
 
     if (!World)
     {

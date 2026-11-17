@@ -7,6 +7,7 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/ErrorCodes.h"
+#include "Handlers/Editor/PieWorldSelector.h"
 #include "Handlers/Editor/ScreenshotLevelFallback.h"
 #include "Handlers/Render/CaptureExposure.h"
 #include "Utils/CaptureReadinessGate.h"
@@ -35,14 +36,15 @@ namespace PinWrightScreenshotLevelFallback
 }
 
 // ---- editor.screenshot ----
-REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot into Saved/Screenshots/. Uses the game/PIE viewport when one exists; otherwise falls back to the active level-editor viewport (editor only; a -game process without a game viewport answers NO_VIEWPORT). Optional paired width/height render an exact-size frame; on the game viewport this includes Slate/UMG at the requested UIScaleCurve value. Runs as a synchronously-completed tracked job: the response is sent after the PNG is written and carries the result plus ticket_id. Filename is sanitised against path traversal.",
+REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot into Saved/Screenshots/. Uses the game/PIE viewport when one exists (in multi-instance PIE, the one `world` selects); otherwise falls back to the active level-editor viewport (editor only; a -game process without a game viewport answers NO_VIEWPORT). Optional paired width/height render an exact-size frame; on the game viewport this includes Slate/UMG at the requested UIScaleCurve value. Runs as a synchronously-completed tracked job: the response is sent after the PNG is written and carries the result plus ticket_id. Filename is sanitised against path traversal.",
     RPC_PARAMS(
         RPC_PARAM_OPT("filename", "filepath", "Output filename inside Saved/Screenshots/. Auto-generated as 'Screenshot_<timestamp>.png' when empty. The .png extension is appended if missing."),
         RPC_PARAM_OPT("width", "number", "Exact output width in pixels. Must be supplied together with height; omit both for the live viewport size."),
         RPC_PARAM_OPT("height", "number", "Exact output height in pixels. Must be supplied together with width; omit both for the live viewport size."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC),
         RPC_PARAM_OPT("location", "object", "Camera location {x, y, z} for this shot only. On the game/PIE viewport it replaces the local player's view point for the capture draw (nothing persistent moves); on the Level Editor fallback it is the capture camera, restored afterwards. Omitted: the current camera's location."),
-        RPC_PARAM_OPT("rotation", "object", "Camera rotation {pitch, yaw, roll} for this shot only, with the same scope as location. Omitted: the current camera's rotation.")
+        RPC_PARAM_OPT("rotation", "object", "Camera rotation {pitch, yaw, roll} for this shot only, with the same scope as location. Omitted: the current camera's rotation."),
+        RPC_PARAM_OPT("world", "string", "PIE instance whose game viewport to capture, same grammar as editor.console_command: 'server', 'client', 'client:N' (1-based), 'pie:N' (raw PIEInstance). Omitted: the only PIE world, or the level-editor fallback when PIE is not running; TARGET_AMBIGUOUS when several PIE worlds run (listen server + clients). The response echoes pieInstance and kind.")
     ))
 {
   if (!PinWrightRendering::RequireRenderer(Ctx))
@@ -116,6 +118,37 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
       return true;
   }
 
+  // The `world` selector, resolved like the ui.* runtime verbs (PieWorldSelector::ResolveGameWorld).
+  // GEngine->GameViewport follows whichever PIE instance ticked or was clicked last, so in
+  // multi-instance PIE it is not a choice: the selected world's own viewport is captured instead.
+  const FString WorldSelector = Ctx.GetString(TEXT("world"));
+  const TArray<PieWorldSelector::FPieContextInfo> PieContexts = PieWorldSelector::GatherPieContexts();
+  int32 PieIndex = INDEX_NONE;
+  FString WorldErrorCode;
+  FString WorldErrorMessage;
+  if (!PieWorldSelector::ResolveGameWorld(WorldSelector, PieContexts, PieIndex, WorldErrorCode, WorldErrorMessage))
+  {
+      Ctx.SendError(WorldErrorCode, WorldErrorMessage);
+      return true;
+  }
+  PieWorldSelector::FPieContextInfo Pie;
+  UGameViewportClient* PieGameViewport = nullptr;
+  if (PieIndex != INDEX_NONE)
+  {
+      Pie = PieContexts[PieIndex];
+      const FWorldContext* PieWorldContext = GEngine->GetWorldContextFromWorld(Pie.World);
+      PieGameViewport = PieWorldContext ? PieWorldContext->GameViewport.Get() : nullptr;
+      // An explicitly named instance with no viewport (a dedicated server) must not fall back to
+      // the level editor: that is a different world than the one asked for.
+      if (!PieGameViewport && !WorldSelector.TrimStartAndEnd().IsEmpty())
+      {
+          Ctx.SendError(ErrorCodes::ERR_NO_VIEWPORT, FString::Printf(
+              TEXT("PIE world pie:%d (%s) has no game viewport to capture (a dedicated server renders none)."),
+              Pie.PieInstance, PieWorldSelector::ClassifyNetMode(Pie.NetMode)));
+          return true;
+      }
+  }
+
   FString Filename;
   const FString OutPath = PinWrightScreenshotUtils::MakeScreenshotOutputPath(
       RequestedFilename, TEXT("Screenshot"), FString(), Filename);
@@ -129,7 +162,7 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
   Args.bCompletesInBind = true;
 
   Args.BindNativeDelegate =
-      [OutPath, RequestedFilename, RequestedSize, Exposure, AimLocation, AimRotation](FJobOnComplete OnComplete)
+      [OutPath, RequestedFilename, RequestedSize, Exposure, AimLocation, AimRotation, Pie, PieGameViewport](FJobOnComplete OnComplete)
   {
       // The readback preamble's shared state. Both branches fill it immediately before their own
       // readback -- never at handler entry, where the pose that queues the compiles has not been
@@ -146,7 +179,12 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
           OnComplete(false, Details, ErrorCodes::ERR_CAPTURE_NOT_READY);
       };
 
-      if (!GEngine || !GEngine->GameViewport)
+      // Bound inside this synchronously-completed job (bCompletesInBind), so the viewport resolved
+      // at handler entry is still the live one.
+      UGameViewportClient* const GameViewport = PieGameViewport
+          ? PieGameViewport
+          : (GEngine ? GEngine->GameViewport.Get() : nullptr);
+      if (!GameViewport)
       {
           // No game/PIE viewport: the editor module captures the active level-editor viewport
           // (Handlers/Editor/ScreenshotLevelFallback.h); a game process has none to fall back to.
@@ -176,6 +214,7 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
           Exposure.Mode == PinWrightRenderCapture::EExposureRequestMode::Auto;
       CaptureOptions.AimLocation = AimLocation;
       CaptureOptions.AimRotation = AimRotation;
+      CaptureOptions.GameViewport = GameViewport;
 
       // Before the readback, but sampled at the LIVE pose: an aimed capture (location/rotation)
       // moves the view inside CaptureGameViewportToPngFile, after this drain, so materials first
@@ -198,6 +237,16 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
           R->SetNumberField(TEXT("height"), Height);
           R->SetStringField(TEXT("path"),   OutPath);
           R->SetStringField(TEXT("captureSource"), TEXT("gameViewport"));
+          // The captured viewport's world, so the response never names a different PIE instance.
+          if (const UWorld* CapturedWorld = GameViewport->GetWorld())
+          {
+              R->SetStringField(TEXT("world"), CapturedWorld->GetPathName());
+          }
+          if (Pie.World && PieGameViewport)
+          {
+              R->SetNumberField(TEXT("pieInstance"), Pie.PieInstance);
+              R->SetStringField(TEXT("kind"), PieWorldSelector::ClassifyNetMode(Pie.NetMode));
+          }
           R->SetBoolField(TEXT("fixedSize"), RequestedSize != FIntPoint::ZeroValue);
           R->SetStringField(TEXT("captureMode"), Metadata.bUsedOffscreenComposite
               ? TEXT("fixedSizeScenePlusUmg")

@@ -229,7 +229,8 @@ TArray<uint8> EncodeUtf8(const FString& Content)
 
 // Every text sidecar passes through here, so this is also where line endings are fixed:
 // a CR that ends a line (CRLF, as UE's pretty JSON policy emits on Windows) is trailing
-// line whitespace and is dropped, making the bytes identical on every platform.
+// line whitespace and is dropped, making the bytes identical on every platform. The
+// baseline writer then restores CRLF only for an existing CRLF file (FirstLineEndIsCrlf).
 FString StripTrailingLineWhitespace(const FString& Content)
 {
     FString Result;
@@ -261,6 +262,30 @@ FString StripTrailingLineWhitespace(const FString& Content)
     return Result;
 }
 
+// A text sidecar is emitted LF-only, but an existing file whose first line ends in CRLF
+// (a mirror committed with CRLF, e.g. under `* -text`) keeps CRLF: the new bytes are
+// converted before the compare, so equal content is not rewritten. One file, one rule.
+bool FirstLineEndIsCrlf(const TArray<uint8>& Bytes)
+{
+    const int32 LineEnd = Bytes.Find(static_cast<uint8>('\n'));
+    return LineEnd > 0 && Bytes[LineEnd - 1] == static_cast<uint8>('\r');
+}
+
+TArray<uint8> ConvertLfToCrlf(const TArray<uint8>& Bytes)
+{
+    TArray<uint8> Result;
+    Result.Reserve(Bytes.Num() + Bytes.Num() / 16);
+    for (const uint8 Byte : Bytes)
+    {
+        if (Byte == static_cast<uint8>('\n'))
+        {
+            Result.Add(static_cast<uint8>('\r'));
+        }
+        Result.Add(Byte);
+    }
+    return Result;
+}
+
 struct FPreparedDumpFile
 {
     FString Name;
@@ -268,6 +293,7 @@ struct FPreparedDumpFile
     FString StagedPath;
     FString BackupPath;
     TArray<uint8> Bytes;
+    bool bText = false;
     bool bChanged = false;
     bool bHadPrevious = false;
 };
@@ -387,7 +413,7 @@ FWriteResult WriteAssetDump(
     Prepared.Reserve(Files.Num() + BinaryFiles.Num());
     TSet<FString> SeenPaths;
 
-    auto AddPrepared = [&](const FString& Name, TArray<uint8>&& Bytes) -> bool
+    auto AddPrepared = [&](const FString& Name, TArray<uint8>&& Bytes, bool bText) -> bool
     {
         FString NormalizedName = Name;
         FPaths::NormalizeFilename(NormalizedName);
@@ -412,12 +438,13 @@ FWriteResult WriteAssetDump(
         Entry.Name = MoveTemp(NormalizedName);
         Entry.FinalPath = MoveTemp(FinalPath);
         Entry.Bytes = MoveTemp(Bytes);
+        Entry.bText = bText;
         return true;
     };
 
     for (const FDumpFile& File : Files)
     {
-        if (!AddPrepared(File.Name, EncodeUtf8(StripTrailingLineWhitespace(File.Content))))
+        if (!AddPrepared(File.Name, EncodeUtf8(StripTrailingLineWhitespace(File.Content)), /*bText=*/true))
         {
             return Result;
         }
@@ -425,7 +452,7 @@ FWriteResult WriteAssetDump(
     for (const TPair<FString, TArray<uint8>>& Binary : BinaryFiles)
     {
         TArray<uint8> Bytes = Binary.Value;
-        if (!AddPrepared(Binary.Key, MoveTemp(Bytes)))
+        if (!AddPrepared(Binary.Key, MoveTemp(Bytes), /*bText=*/false))
         {
             return Result;
         }
@@ -480,6 +507,10 @@ FWriteResult WriteAssetDump(
                     FString::Printf(TEXT("Failed to read existing dump file: %s"), *Entry.FinalPath),
                     OutError);
                 return Result;
+            }
+            if (Entry.bText && FirstLineEndIsCrlf(ExistingBytes))
+            {
+                Entry.Bytes = ConvertLfToCrlf(Entry.Bytes);
             }
             Entry.bChanged = ExistingBytes != Entry.Bytes;
         }

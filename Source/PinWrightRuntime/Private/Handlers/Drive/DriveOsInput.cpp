@@ -16,6 +16,7 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/ScopeExit.h"
 #include "Widgets/SWindow.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogPinWrightDriveOsInput, Log, All);
@@ -716,6 +717,247 @@ namespace DriveOsInputLocal
         return Path;
     }
 
+    // ---- Keyboard ----
+
+    // After each character or key: SDL takes a release followed within 2 ms by a press of the
+    // same keycode for X autorepeat, so a doubled letter sent back to back would arrive as one
+    // press and a repeat.
+    constexpr int32 KeyStepMs = 8;
+    constexpr unsigned int XkbUseCoreKbd = 0x0100;
+    constexpr unsigned int LockMask = 1u << 1;
+    constexpr unsigned long ShiftKeysym = 0xffe1;          // Shift_L
+    constexpr unsigned long Level3Keysym = 0xfe03;         // ISO_Level3_Shift (AltGr)
+
+    // XKBlib entry points, resolved once from libX11 (which always carries them) and kept out of
+    // FX11Api so a missing one cannot make the mouse path unavailable.
+    struct FXkbApi
+    {
+        unsigned long (*KeycodeToKeysym)(XDisplay, unsigned int, int, int) = nullptr;
+        int (*LockGroup)(XDisplay, unsigned int, unsigned int) = nullptr;
+        int (*LockModifiers)(XDisplay, unsigned int, unsigned int, unsigned int) = nullptr;
+        int (*GetState)(XDisplay, unsigned int, void*) = nullptr;
+        XDisplay (*OpenDisplay)(const char*) = nullptr;
+        int (*CloseDisplay)(XDisplay) = nullptr;
+        int (*DisplayKeycodes)(XDisplay, int*, int*) = nullptr;
+
+        bool IsValid() const
+        {
+            return KeycodeToKeysym && LockGroup && LockModifiers && GetState && OpenDisplay && CloseDisplay && DisplayKeycodes;
+        }
+    };
+
+    const FXkbApi& GetXkb()
+    {
+        static const FXkbApi Xkb = []()
+        {
+            FXkbApi Out;
+            if (void* Xlib = dlopen("libX11.so.6", RTLD_LAZY | RTLD_LOCAL))
+            {
+                Out.KeycodeToKeysym = reinterpret_cast<decltype(Out.KeycodeToKeysym)>(dlsym(Xlib, "XkbKeycodeToKeysym"));
+                Out.LockGroup = reinterpret_cast<decltype(Out.LockGroup)>(dlsym(Xlib, "XkbLockGroup"));
+                Out.LockModifiers = reinterpret_cast<decltype(Out.LockModifiers)>(dlsym(Xlib, "XkbLockModifiers"));
+                Out.GetState = reinterpret_cast<decltype(Out.GetState)>(dlsym(Xlib, "XkbGetState"));
+                Out.OpenDisplay = reinterpret_cast<decltype(Out.OpenDisplay)>(dlsym(Xlib, "XOpenDisplay"));
+                Out.CloseDisplay = reinterpret_cast<decltype(Out.CloseDisplay)>(dlsym(Xlib, "XCloseDisplay"));
+                Out.DisplayKeycodes = reinterpret_cast<decltype(Out.DisplayKeycodes)>(dlsym(Xlib, "XDisplayKeycodes"));
+            }
+            return Out;
+        }();
+        return Xkb;
+    }
+
+    // One os_input keyboard injection: the live XKB keymap, the user's locked group and Caps Lock,
+    // and the keys it holds down. The destructor releases every held key, then restores the group
+    // and Caps Lock, so no return path leaves the keyboard changed. The caller holds the display
+    // lock and has IgnoreXError installed.
+    struct FXKeyboard
+    {
+        FX11Api& Api;
+        const FXkbApi& Xkb;
+        TArray<uint32> Keymap;
+        int32 MinKeycode = 0;
+        int32 ActiveGroup = 0;
+        int32 MaxLevel = 0;
+        unsigned int ShiftCode = 0;
+        unsigned int Level3Code = 0;
+        unsigned int ControlCode = 0;
+        unsigned int AltCode = 0;
+        unsigned int SuperCode = 0;
+        unsigned int UserLockedMods = 0;
+        bool bValid = false;
+
+        // The focus HasFocus last read, for the refusal.
+        uint64 Focus = 0;
+        uint32 FocusPid = 0;
+        FString FocusTitle;
+
+        explicit FXKeyboard(FX11Api& InApi)
+            : Api(InApi), Xkb(GetXkb())
+        {
+            if (!Xkb.IsValid())
+            {
+                return;
+            }
+            // XkbStateRec (XKBlib.h): group @0, locked_group @1, locked_mods @9; 18 bytes. A round
+            // trip, so it is the server's state now.
+            uint8 State[32] = {};
+            if (Xkb.GetState(Api.Display, XkbUseCoreKbd, State) != 0)
+            {
+                return;
+            }
+            ActiveGroup = State[0];
+            UserGroup = LockedGroup = State[1];
+            UserLockedMods = State[9];
+            // The keymap is read on a fresh connection: Xlib's cached copy on the long-lived one was
+            // seen to keep a group a setxkbmap had removed (the connection reads no events), and the
+            // core keysym-to-keycode cache never refreshes there at all.
+            const XDisplay Fresh = Xkb.OpenDisplay(nullptr);
+            if (!Fresh)
+            {
+                return;
+            }
+            int Min = 0;
+            int Max = 0;
+            Xkb.DisplayKeycodes(Fresh, &Min, &Max);
+            MinKeycode = Min;
+            constexpr int32 PerKey = FDriveOsInput::XkbGroups * FDriveOsInput::XkbLevels;
+            Keymap.SetNumZeroed(FMath::Max(Max - Min + 1, 0) * PerKey);
+            for (int32 Keycode = Min; Keycode <= Max; ++Keycode)
+            {
+                for (int32 Group = 0; Group < FDriveOsInput::XkbGroups; ++Group)
+                {
+                    for (int32 Level = 0; Level < FDriveOsInput::XkbLevels; ++Level)
+                    {
+                        Keymap[(Keycode - Min) * PerKey + Group * FDriveOsInput::XkbLevels + Level] =
+                            static_cast<uint32>(Xkb.KeycodeToKeysym(Fresh, static_cast<unsigned int>(Keycode), Group, Level));
+                    }
+                }
+            }
+            Xkb.CloseDisplay(Fresh);
+            ShiftCode = KeycodeOf(ShiftKeysym);
+            Level3Code = KeycodeOf(Level3Keysym);
+            ControlCode = KeycodeOf(0xffe3);   // Control_L
+            AltCode = KeycodeOf(0xffe9);       // Alt_L
+            SuperCode = KeycodeOf(0xffeb);     // Super_L
+            MaxLevel = ShiftCode == 0 ? 1 : (Level3Code == 0 ? 2 : FDriveOsInput::XkbLevels);
+            bValid = true;
+        }
+
+        ~FXKeyboard()
+        {
+            ReleaseHeld();
+            if (bValid && LockedGroup != UserGroup)
+            {
+                Xkb.LockGroup(Api.Display, XkbUseCoreKbd, static_cast<unsigned int>(UserGroup));
+            }
+            if (bCapsUnlocked)
+            {
+                Xkb.LockModifiers(Api.Display, XkbUseCoreKbd, LockMask, LockMask);
+            }
+            Api.Sync(Api.Display, 0);
+        }
+
+        // The keycode carrying Keysym unshifted in any group, 0 when none does.
+        unsigned int KeycodeOf(uint32 Keysym) const
+        {
+            FDriveOsInput::FXkbKey Key;
+            return FDriveOsInput::FindKeysym(Keymap, MinKeycode, ActiveGroup, 1, Keysym, Key) ? static_cast<unsigned int>(Key.Keycode) : 0;
+        }
+
+        // Caps Lock flips the level of letters, so text is typed with it unlocked.
+        void UnlockCaps()
+        {
+            if ((UserLockedMods & LockMask) != 0 && !bCapsUnlocked)
+            {
+                Xkb.LockModifiers(Api.Display, XkbUseCoreKbd, LockMask, 0);
+                bCapsUnlocked = true;
+            }
+        }
+
+        // Lock Group for the next key; each key event carries the group it was sent in.
+        void UseGroup(int32 Group)
+        {
+            if (Group != LockedGroup)
+            {
+                Xkb.LockGroup(Api.Display, XkbUseCoreKbd, static_cast<unsigned int>(Group));
+                LockedGroup = Group;
+            }
+        }
+
+        // Whether keys go to this editor now: the X input focus is a window stamped with this
+        // process's _NET_WM_PID. Reads the focus into Focus / FocusPid / FocusTitle.
+        bool HasFocus()
+        {
+            Focus = FDriveOsInput::XInputFocus();
+            FocusPid = Focus > 1 ? ReadPid(Api, static_cast<XWindow>(Focus)) : 0;
+            FocusTitle = Focus > 1 ? ReadTitle(Api, static_cast<XWindow>(Focus)) : FString();
+            return FDriveOsInput::IsKeyboardFocusOwn(Focus, FocusPid, FPlatformProcess::GetCurrentProcessId());
+        }
+
+        // Press Keycode, only while HasFocus. False, pressing nothing, otherwise.
+        bool PressGated(unsigned int Keycode)
+        {
+            if (!HasFocus())
+            {
+                return false;
+            }
+            Api.FakeKeyEvent(Api.Display, Keycode, /*is_press*/ 1, 0);
+            Held.Add(Keycode);
+            return true;
+        }
+
+        void Release(unsigned int Keycode)
+        {
+            Api.FakeKeyEvent(Api.Display, Keycode, /*is_press*/ 0, 0);
+        }
+
+        // Release every key PressGated pressed, last first. Ungated: a release types nothing, and
+        // skipping one would leave the key down for every application on the display.
+        void ReleaseHeld()
+        {
+            for (int32 Index = Held.Num() - 1; Index >= 0; --Index)
+            {
+                Release(Held[Index]);
+            }
+            Held.Reset();
+            Api.Flush(Api.Display);
+        }
+
+        // Keep the held keys down past this call (drive.key action:down).
+        void KeepHeld()
+        {
+            Held.Reset();
+        }
+
+        // Shift for level 2, ISO_Level3_Shift for 3, both for 4.
+        TArray<unsigned int> LevelModifiers(int32 Level) const
+        {
+            TArray<unsigned int> Out;
+            if ((Level & 1) != 0)
+            {
+                Out.Add(ShiftCode);
+            }
+            if ((Level & 2) != 0)
+            {
+                Out.Add(Level3Code);
+            }
+            return Out;
+        }
+
+    private:
+        int32 UserGroup = 0;
+        int32 LockedGroup = 0;
+        bool bCapsUnlocked = false;
+        TArray<unsigned int> Held;
+    };
+
+    // The INPUT_FAILED a keyboard injection answers when XKB cannot be read.
+    void FailNoXkb(FDriveInjectFailure& Out)
+    {
+        Fail(Out, ErrorCodes::ERR_INPUT_FAILED,
+            TEXT("The X server's XKB keyboard state or keymap could not be read (XkbGetState failed, a second connection for the keymap could not be opened, or libX11 lacks XKB), so no key was sent. Omit os_input to use the Slate path."));
+    }
+
 #endif // PLATFORM_LINUX
 }
 
@@ -911,6 +1153,288 @@ const TCHAR* FDriveOsInput::InputPathLabel()
 #else
     return TEXT("os_x11");
 #endif
+}
+
+bool FDriveOsInput::FindKeysym(const TArray<uint32>& Keymap, int32 MinKeycode, int32 ActiveGroup, int32 MaxLevel,
+    uint32 Keysym, FXkbKey& Out)
+{
+    if (Keysym == 0)
+    {
+        return false;
+    }
+    const uint32 CodePoint = KeysymToCodePoint(Keysym);
+    constexpr int32 PerKey = XkbGroups * XkbLevels;
+    const int32 Keys = Keymap.Num() / PerKey;
+    const int32 Active = FMath::Clamp(ActiveGroup, 0, XkbGroups - 1);
+    for (int32 Pass = 0; Pass < XkbGroups; ++Pass)
+    {
+        // The active group first, then the others in order.
+        const int32 Group = Pass == 0 ? Active : (Pass <= Active ? Pass - 1 : Pass);
+        for (int32 Level = 0; Level < FMath::Min(MaxLevel, XkbLevels); ++Level)
+        {
+            for (int32 Key = 0; Key < Keys; ++Key)
+            {
+                const uint32 Entry = Keymap[Key * PerKey + Group * XkbLevels + Level];
+                if (Entry != 0 && (Entry == Keysym || (CodePoint != 0 && KeysymToCodePoint(Entry) == CodePoint)))
+                {
+                    Out.Keycode = MinKeycode + Key;
+                    Out.Group = Group;
+                    Out.Level = Level;
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+uint32 FDriveOsInput::KeysymToCodePoint(uint32 Keysym)
+{
+    // keysymdef.h's U+ comments for 0x6a1-0x6ff, in keysym order (the KOI8 layout of the block).
+    static const uint16 Cyrillic[] = {
+        0x0452, 0x0453, 0x0451, 0x0454, 0x0455, 0x0456, 0x0457, 0x0458, 0x0459, 0x045A, 0x045B, 0x045C,
+        0x0491, 0x045E, 0x045F, 0x2116, 0x0402, 0x0403, 0x0401, 0x0404, 0x0405, 0x0406, 0x0407, 0x0408,
+        0x0409, 0x040A, 0x040B, 0x040C, 0x0490, 0x040E, 0x040F, 0x044E, 0x0430, 0x0431, 0x0446, 0x0434,
+        0x0435, 0x0444, 0x0433, 0x0445, 0x0438, 0x0439, 0x043A, 0x043B, 0x043C, 0x043D, 0x043E, 0x043F,
+        0x044F, 0x0440, 0x0441, 0x0442, 0x0443, 0x0436, 0x0432, 0x044C, 0x044B, 0x0437, 0x0448, 0x044D,
+        0x0449, 0x0447, 0x044A, 0x042E, 0x0410, 0x0411, 0x0426, 0x0414, 0x0415, 0x0424, 0x0413, 0x0425,
+        0x0418, 0x0419, 0x041A, 0x041B, 0x041C, 0x041D, 0x041E, 0x041F, 0x042F, 0x0420, 0x0421, 0x0422,
+        0x0423, 0x0416, 0x0412, 0x042C, 0x042B, 0x0417, 0x0428, 0x042D, 0x0429, 0x0427, 0x042A };
+    static_assert(UE_ARRAY_COUNT(Cyrillic) == 0x6ff - 0x6a1 + 1, "one entry per legacy Cyrillic keysym");
+    if ((Keysym >= 0x20 && Keysym <= 0x7e) || (Keysym >= 0xa0 && Keysym <= 0xff))
+    {
+        return Keysym;
+    }
+    if (Keysym >= 0x01000020 && Keysym <= 0x0110ffff)
+    {
+        const uint32 CodePoint = Keysym - 0x01000000;
+        return CodePoint >= 0x7f && CodePoint < 0xa0 ? 0 : CodePoint;
+    }
+    if (Keysym >= 0x6a1 && Keysym <= 0x6ff)
+    {
+        return Cyrillic[Keysym - 0x6a1];
+    }
+    return 0;
+}
+
+uint32 FDriveOsInput::CodePointToKeysym(uint32 CodePoint)
+{
+    if (CodePoint == '\n' || CodePoint == '\r')
+    {
+        return 0xff0d;   // Return
+    }
+    if (CodePoint == '\t')
+    {
+        return 0xff09;   // Tab
+    }
+    if ((CodePoint >= 0x20 && CodePoint <= 0x7e) || (CodePoint >= 0xa0 && CodePoint <= 0xff))
+    {
+        return CodePoint;
+    }
+    if (CodePoint < 0x20 || (CodePoint >= 0x7f && CodePoint < 0xa0) || CodePoint > 0x10ffff)
+    {
+        return 0;
+    }
+    return 0x01000000 | CodePoint;
+}
+
+bool FDriveOsInput::KeyToOsKey(const FKey& Key, uint32& OutKeysym, uint32& OutVk, bool& bOutShift)
+{
+    const FString Name = Key.GetFName().ToString();
+    bOutShift = false;
+    // A..Z, Zero..Nine, NumPadZero..NumPadNine, F1..F12: X keysyms and VKs run in order.
+    if (Name.Len() == 1 && Name[0] >= TEXT('A') && Name[0] <= TEXT('Z'))
+    {
+        OutKeysym = TEXT('a') + (Name[0] - TEXT('A'));
+        OutVk = Name[0];
+        return true;
+    }
+    static const TCHAR* const Digits[] = { TEXT("Zero"), TEXT("One"), TEXT("Two"), TEXT("Three"), TEXT("Four"),
+        TEXT("Five"), TEXT("Six"), TEXT("Seven"), TEXT("Eight"), TEXT("Nine") };
+    for (uint32 Digit = 0; Digit < 10; ++Digit)
+    {
+        if (Name == Digits[Digit])
+        {
+            OutKeysym = TEXT('0') + Digit;
+            OutVk = TEXT('0') + Digit;
+            return true;
+        }
+        if (Name == FString(TEXT("NumPad")) + Digits[Digit])
+        {
+            OutKeysym = 0xffb0 + Digit;   // KP_0
+            OutVk = 0x60 + Digit;         // VK_NUMPAD0
+            return true;
+        }
+    }
+    if (Name.Len() >= 2 && Name.Len() <= 3 && Name[0] == TEXT('F') && Name.RightChop(1).IsNumeric())
+    {
+        const int32 Number = FCString::Atoi(*Name.RightChop(1));
+        if (Number >= 1 && Number <= 12)
+        {
+            OutKeysym = 0xffbe + (Number - 1);   // F1
+            OutVk = 0x70 + (Number - 1);         // VK_F1
+            return true;
+        }
+    }
+
+    struct FRow { const TCHAR* Name; uint32 Keysym; uint32 Vk; bool bShift; };
+    // US positions for the punctuation keys (VK_OEM_*); a shifted symbol is Shift + its base key.
+    static const FRow Rows[] = {
+        { TEXT("BackSpace"), 0xff08, 0x08, false }, { TEXT("Tab"), 0xff09, 0x09, false },
+        { TEXT("Enter"), 0xff0d, 0x0d, false }, { TEXT("Pause"), 0xff13, 0x13, false },
+        { TEXT("CapsLock"), 0xffe5, 0x14, false }, { TEXT("Escape"), 0xff1b, 0x1b, false },
+        { TEXT("SpaceBar"), 0x20, 0x20, false }, { TEXT("PageUp"), 0xff55, 0x21, false },
+        { TEXT("PageDown"), 0xff56, 0x22, false }, { TEXT("End"), 0xff57, 0x23, false },
+        { TEXT("Home"), 0xff50, 0x24, false }, { TEXT("Left"), 0xff51, 0x25, false },
+        { TEXT("Up"), 0xff52, 0x26, false }, { TEXT("Right"), 0xff53, 0x27, false },
+        { TEXT("Down"), 0xff54, 0x28, false }, { TEXT("Insert"), 0xff63, 0x2d, false },
+        { TEXT("Delete"), 0xffff, 0x2e, false }, { TEXT("Multiply"), 0xffaa, 0x6a, false },
+        { TEXT("Add"), 0xffab, 0x6b, false }, { TEXT("Subtract"), 0xffad, 0x6d, false },
+        { TEXT("Decimal"), 0xffae, 0x6e, false }, { TEXT("Divide"), 0xffaf, 0x6f, false },
+        { TEXT("NumLock"), 0xff7f, 0x90, false }, { TEXT("ScrollLock"), 0xff14, 0x91, false },
+        { TEXT("LeftShift"), 0xffe1, 0xa0, false }, { TEXT("RightShift"), 0xffe2, 0xa1, false },
+        { TEXT("LeftControl"), 0xffe3, 0xa2, false }, { TEXT("RightControl"), 0xffe4, 0xa3, false },
+        { TEXT("LeftAlt"), 0xffe9, 0xa4, false }, { TEXT("RightAlt"), 0xffea, 0xa5, false },
+        { TEXT("LeftCommand"), 0xffeb, 0x5b, false }, { TEXT("RightCommand"), 0xffec, 0x5c, false },
+        { TEXT("Semicolon"), ';', 0xba, false }, { TEXT("Equals"), '=', 0xbb, false },
+        { TEXT("Comma"), ',', 0xbc, false }, { TEXT("Hyphen"), '-', 0xbd, false },
+        { TEXT("Period"), '.', 0xbe, false }, { TEXT("Slash"), '/', 0xbf, false },
+        { TEXT("Tilde"), '`', 0xc0, false }, { TEXT("LeftBracket"), '[', 0xdb, false },
+        { TEXT("Backslash"), '\\', 0xdc, false }, { TEXT("RightBracket"), ']', 0xdd, false },
+        { TEXT("Apostrophe"), '\'', 0xde, false },
+        { TEXT("Underscore"), '_', 0xbd, true }, { TEXT("Quote"), '"', 0xde, true },
+        { TEXT("Colon"), ':', 0xba, true }, { TEXT("Exclamation"), '!', '1', true },
+        { TEXT("Dollar"), '$', '4', true }, { TEXT("Caret"), '^', '6', true },
+        { TEXT("Ampersand"), '&', '7', true }, { TEXT("Asterix"), '*', '8', true },
+        { TEXT("LeftParantheses"), '(', '9', true }, { TEXT("RightParantheses"), ')', '0', true },
+    };
+    for (const FRow& Row : Rows)
+    {
+        if (Name == Row.Name)
+        {
+            OutKeysym = Row.Keysym;
+            OutVk = Row.Vk;
+            bOutShift = Row.bShift;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool FDriveOsInput::IsKeyboardFocusOwn(uint64 FocusWindow, uint32 FocusPid, uint32 SelfPid)
+{
+    return FocusWindow > 1 && FocusPid != 0 && FocusPid == SelfPid;
+}
+
+void FDriveOsInput::FailKeyboardFocus(uint64 FocusWindow, uint32 FocusPid, const FString& FocusTitle, bool bKeyboardGrabbed,
+    const FString& Typed, const FString& NotTyped, FDriveInjectFailure& OutFailure)
+{
+#if PLATFORM_WINDOWS
+    const TCHAR* Recovery = TEXT("bring this editor to the foreground (click it or Alt+Tab to it; drive.click os_input:true on the field does it too), then retry (drive.type: with not_typed)");
+#else
+    const TCHAR* Recovery = TEXT("focus this editor (click it, or 'xdotool windowactivate <its window>' on its X display; a drive.click os_input:true on the field activates the field's window while this editor is the focused application), then retry (drive.type: with not_typed)");
+#endif
+    const FString Where = bKeyboardGrabbed
+        ? FString(TEXT("Another X client holds a keyboard grab on this display, so every key goes to it"))
+        : FocusWindow <= 1
+        ? FString::Printf(TEXT("The keyboard focus is %s, not a window of this editor"), FocusWindow == 0 ? TEXT("None") : TEXT("PointerRoot"))
+        : FString::Printf(TEXT("The keyboard focus is on window 0x%llx '%s' (pid %u), not this editor's"), FocusWindow, *FocusTitle, FocusPid);
+    TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+    Details->SetNumberField(TEXT("focus_window_id"), static_cast<double>(FocusWindow));
+    Details->SetStringField(TEXT("focus_window"), FocusTitle);
+    Details->SetNumberField(TEXT("focus_pid"), FocusPid);
+    Details->SetBoolField(TEXT("keyboard_grabbed"), bKeyboardGrabbed);
+    Details->SetStringField(TEXT("typed"), Typed);
+    Details->SetStringField(TEXT("not_typed"), NotTyped);
+    Details->SetStringField(TEXT("recovery"), Recovery);
+    Fail(OutFailure, ErrorCodes::ERR_TARGET_NOT_FOCUSED,
+        FString::Printf(TEXT("%s, so the next key would go there; it was not pressed, and nothing after it. %s Recovery: %s."),
+            *Where,
+            Typed.IsEmpty() && NotTyped.IsEmpty() ? TEXT("")
+                : *FString::Printf(TEXT("Typed %d of %d characters ('%s'); not typed: '%s'."),
+                    Typed.Len(), Typed.Len() + NotTyped.Len(), *Typed, *NotTyped),
+            Recovery),
+        Details);
+}
+
+TArray<FDriveOsInput::FWinKeyEdge> FDriveOsInput::WinCharEdges(const FString& Text, int32 Index, int32& OutLen)
+{
+    TArray<FWinKeyEdge> Edges;
+    OutLen = 1;
+    if (!Text.IsValidIndex(Index))
+    {
+        return Edges;
+    }
+    const TCHAR Char = Text[Index];
+    // "\r\n" is one Return; '\n', '\r' and '\t' press their keys, since a Unicode packet for a
+    // control character is no key a widget acts on.
+    if (Char == TEXT('\r') && Text.IsValidIndex(Index + 1) && Text[Index + 1] == TEXT('\n'))
+    {
+        OutLen = 2;
+    }
+    if (Char == TEXT('\n') || Char == TEXT('\r') || Char == TEXT('\t'))
+    {
+        const uint16 Vk = Char == TEXT('\t') ? 0x09 : 0x0d;   // VK_TAB, VK_RETURN
+        Edges.Add({ Vk, 0, false });
+        Edges.Add({ Vk, 0, true });
+        return Edges;
+    }
+    const uint32 Unit = static_cast<uint32>(Char);
+    if (Unit < 0x20 || (Unit >= 0x7f && Unit < 0xa0))
+    {
+        return Edges;   // another control character: nothing types it
+    }
+    // A surrogate pair is one character: both units down, then both up (SendInput's documented
+    // shape for KEYEVENTF_UNICODE outside the BMP).
+    const bool bPair = Unit >= 0xd800 && Unit < 0xdc00 && Text.IsValidIndex(Index + 1)
+        && static_cast<uint32>(Text[Index + 1]) >= 0xdc00 && static_cast<uint32>(Text[Index + 1]) < 0xe000;
+    if (bPair)
+    {
+        OutLen = 2;
+        const uint16 Low = static_cast<uint16>(Text[Index + 1]);
+        Edges.Add({ 0, static_cast<uint16>(Unit), false });
+        Edges.Add({ 0, Low, false });
+        Edges.Add({ 0, static_cast<uint16>(Unit), true });
+        Edges.Add({ 0, Low, true });
+        return Edges;
+    }
+    if (Unit >= 0xd800 && Unit < 0xe000)
+    {
+        return Edges;   // a lone surrogate is no character
+    }
+    Edges.Add({ 0, static_cast<uint16>(Unit), false });
+    Edges.Add({ 0, static_cast<uint16>(Unit), true });
+    return Edges;
+}
+
+TArray<FDriveOsInput::FWinKeyEdge> FDriveOsInput::WinChordEdges(uint32 Vk, bool bShift, EDriveModifierKeys Modifiers, EDriveKeyAction Action)
+{
+    // VK_LSHIFT, VK_LCONTROL, VK_LMENU, VK_LWIN, in the order FDriveInput::PressKey presses them.
+    TArray<uint16> Held;
+    if (bShift || EnumHasAnyFlags(Modifiers, EDriveModifierKeys::Shift)) { Held.Add(0xa0); }
+    if (EnumHasAnyFlags(Modifiers, EDriveModifierKeys::Ctrl)) { Held.Add(0xa2); }
+    if (EnumHasAnyFlags(Modifiers, EDriveModifierKeys::Alt)) { Held.Add(0xa4); }
+    if (EnumHasAnyFlags(Modifiers, EDriveModifierKeys::Cmd)) { Held.Add(0x5b); }
+    Held.Remove(static_cast<uint16>(Vk));   // the key is its own modifier (drive.key LeftShift)
+
+    TArray<FWinKeyEdge> Edges;
+    if (Action != EDriveKeyAction::Up)
+    {
+        for (const uint16 Modifier : Held)
+        {
+            Edges.Add({ Modifier, 0, false });
+        }
+        Edges.Add({ static_cast<uint16>(Vk), 0, false });
+    }
+    if (Action != EDriveKeyAction::Down)
+    {
+        Edges.Add({ static_cast<uint16>(Vk), 0, true });
+        for (int32 Index = Held.Num() - 1; Index >= 0; --Index)
+        {
+            Edges.Add({ Held[Index], 0, true });
+        }
+    }
+    return Edges;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -1530,5 +2054,247 @@ void FDriveOsInput::SendButton(EDriveMouseButton Button, bool bPress)
 #else
     (void)Button;
     (void)bPress;
+#endif
+}
+
+bool FDriveOsInput::TypeText(const FString& Text, FDriveInjectFailure& OutFailure)
+{
+    // A Slate-path hover hold forces the inactive-input flag; real input must not run under it.
+    FDriveInput::ReleaseHoverHold();
+#if PLATFORM_LINUX
+    const FString LockPath = DisplayLockPath();
+    const FDisplayLock Lock(LockPath, LockTimeoutSeconds);
+    if (!LockHeldOrFail(Lock, LockPath, OutFailure))
+    {
+        return false;
+    }
+    FX11Api& Api = GetApi();
+    if (!Api.IsValid())
+    {
+        Fail(OutFailure, ErrorCodes::ERR_INPUT_FAILED, Api.Error);
+        return false;
+    }
+    // Declared before the keyboard, so its restores still run under the handler.
+    const XErrorHandler Previous = Api.SetErrorHandler(&IgnoreXError);
+    ON_SCOPE_EXIT { Api.SetErrorHandler(Previous); };
+    FXKeyboard Keyboard(Api);
+    if (!Keyboard.bValid)
+    {
+        FailNoXkb(OutFailure);
+        return false;
+    }
+
+    // Every character is placed on a key before the first one is sent, so text with a character
+    // the keymap lacks types nothing rather than a prefix.
+    struct FPlanned { int32 Start; int32 Len; FXkbKey Key; };
+    TArray<FPlanned> Plan;
+    TArray<FString> Untypable;
+    for (int32 Index = 0; Index < Text.Len();)
+    {
+        uint32 CodePoint = static_cast<uint32>(Text[Index]);
+        int32 Len = 1;
+        if (CodePoint == '\r' && Text.IsValidIndex(Index + 1) && Text[Index + 1] == TEXT('\n'))
+        {
+            Len = 2;   // "\r\n" is one Return
+        }
+        else if (CodePoint >= 0xd800 && CodePoint < 0xdc00 && Text.IsValidIndex(Index + 1)
+            && static_cast<uint32>(Text[Index + 1]) >= 0xdc00 && static_cast<uint32>(Text[Index + 1]) < 0xe000)
+        {
+            CodePoint = 0x10000 + ((CodePoint - 0xd800) << 10) + (static_cast<uint32>(Text[Index + 1]) - 0xdc00);
+            Len = 2;
+        }
+        FXkbKey Key;
+        if (!FindKeysym(Keyboard.Keymap, Keyboard.MinKeycode, Keyboard.ActiveGroup, Keyboard.MaxLevel, CodePointToKeysym(CodePoint), Key))
+        {
+            Untypable.AddUnique(Text.Mid(Index, Len));
+        }
+        Plan.Add({ Index, Len, Key });
+        Index += Len;
+    }
+    if (Untypable.Num() > 0)
+    {
+        TArray<TSharedPtr<FJsonValue>> List;
+        for (const FString& Char : Untypable)
+        {
+            List.Add(MakeShared<FJsonValueString>(Char));
+        }
+        TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
+        Details->SetArrayField(TEXT("untypable"), List);
+        Fail(OutFailure, ErrorCodes::ERR_INVALID_ARGUMENT,
+            FString::Printf(TEXT("No key in any layout group of this X display's keymap types '%s', so nothing was typed. Add a layout that has them as another group (setxkbmap -query lists the current ones; e.g. setxkbmap -layout us,ru, which changes the keymap for every application on that display, so prefer a private one from editor_start display:\"xvfb\"), or omit os_input to use the Slate path."),
+                *FString::Join(Untypable, TEXT("', '"))),
+            Details);
+        return false;
+    }
+    if (IsGrabbedByAnother(Api, /*bPointer*/ false))
+    {
+        Keyboard.HasFocus();
+        FailKeyboardFocus(Keyboard.Focus, Keyboard.FocusPid, Keyboard.FocusTitle, /*bKeyboardGrabbed*/ true, FString(), Text, OutFailure);
+        return false;
+    }
+
+    Keyboard.UnlockCaps();
+    for (const FPlanned& Char : Plan)
+    {
+        Keyboard.UseGroup(Char.Key.Group);
+        bool bPressed = true;
+        for (const unsigned int Modifier : Keyboard.LevelModifiers(Char.Key.Level))
+        {
+            bPressed = bPressed && Keyboard.PressGated(Modifier);
+        }
+        bPressed = bPressed && Keyboard.PressGated(static_cast<unsigned int>(Char.Key.Keycode));
+        Keyboard.ReleaseHeld();
+        if (!bPressed)
+        {
+            FailKeyboardFocus(Keyboard.Focus, Keyboard.FocusPid, Keyboard.FocusTitle, /*bKeyboardGrabbed*/ false,
+                Text.Left(Char.Start), Text.Mid(Char.Start), OutFailure);
+            return false;
+        }
+        FlushAndWait(Api, KeyStepMs);
+    }
+    return true;
+#elif PLATFORM_WINDOWS
+    return DriveOsInputWindows::TypeText(Text, OutFailure);
+#else
+    (void)Text;
+    FString Error;
+    IsAvailable(Error);
+    Fail(OutFailure, ErrorCodes::ERR_INPUT_FAILED, Error);
+    return false;
+#endif
+}
+
+bool FDriveOsInput::SendKey(const FKey& Key, EDriveModifierKeys Modifiers, EDriveKeyAction Action, FDriveInjectFailure& OutFailure)
+{
+    // A Slate-path hover hold forces the inactive-input flag; real input must not run under it.
+    FDriveInput::ReleaseHoverHold();
+    uint32 Keysym = 0;
+    uint32 Vk = 0;
+    bool bShift = false;
+    if (!KeyToOsKey(Key, Keysym, Vk, bShift))
+    {
+        Fail(OutFailure, ErrorCodes::ERR_INVALID_KEY,
+            FString::Printf(TEXT("Key '%s' is not a keyboard key os_input can press. Omit os_input to inject it through Slate."), *Key.ToString()));
+        return false;
+    }
+#if PLATFORM_LINUX
+    (void)Vk;
+    (void)bShift;   // X finds the level, and so the Shift, from the keymap
+    const FString LockPath = DisplayLockPath();
+    const FDisplayLock Lock(LockPath, LockTimeoutSeconds);
+    if (!LockHeldOrFail(Lock, LockPath, OutFailure))
+    {
+        return false;
+    }
+    FX11Api& Api = GetApi();
+    if (!Api.IsValid())
+    {
+        Fail(OutFailure, ErrorCodes::ERR_INPUT_FAILED, Api.Error);
+        return false;
+    }
+    const XErrorHandler Previous = Api.SetErrorHandler(&IgnoreXError);
+    ON_SCOPE_EXIT { Api.SetErrorHandler(Previous); };
+    FXKeyboard Keyboard(Api);
+    if (!Keyboard.bValid)
+    {
+        FailNoXkb(OutFailure);
+        return false;
+    }
+    // By keysym in every group: Ctrl+A under a Cyrillic layout presses the A key in the group
+    // that has 'a', which is what Slate's select-all matches.
+    FXkbKey Found;
+    if (!FindKeysym(Keyboard.Keymap, Keyboard.MinKeycode, Keyboard.ActiveGroup, Keyboard.MaxLevel, Keysym, Found))
+    {
+        Fail(OutFailure, ErrorCodes::ERR_INVALID_KEY,
+            FString::Printf(TEXT("No key in any layout group of this X display's keymap carries key '%s' (keysym 0x%x), so nothing was pressed (setxkbmap -query lists the layouts). Omit os_input to inject it through Slate."),
+                *Key.ToString(), Keysym));
+        return false;
+    }
+    TArray<unsigned int> Chord;
+    // Shift, Ctrl, Alt, Super, in FDriveInput::PressKey's order; then the level's own modifiers.
+    const struct { EDriveModifierKeys Flag; unsigned int Code; const TCHAR* Name; } Mods[] = {
+        { EDriveModifierKeys::Shift, Keyboard.ShiftCode, TEXT("Shift_L") },
+        { EDriveModifierKeys::Ctrl, Keyboard.ControlCode, TEXT("Control_L") },
+        { EDriveModifierKeys::Alt, Keyboard.AltCode, TEXT("Alt_L") },
+        { EDriveModifierKeys::Cmd, Keyboard.SuperCode, TEXT("Super_L") },
+    };
+    for (const auto& Mod : Mods)
+    {
+        if (!EnumHasAnyFlags(Modifiers, Mod.Flag))
+        {
+            continue;
+        }
+        if (Mod.Code != 0 && Mod.Code != static_cast<unsigned int>(Found.Keycode))
+        {
+            Chord.AddUnique(Mod.Code);
+        }
+        if (Mod.Code == 0)
+        {
+            Fail(OutFailure, ErrorCodes::ERR_INPUT_FAILED,
+                FString::Printf(TEXT("This X display's keymap has no %s key, so the modifier cannot be held; nothing was pressed."), Mod.Name));
+            return false;
+        }
+    }
+    for (const unsigned int Modifier : Keyboard.LevelModifiers(Found.Level))
+    {
+        if (Modifier != static_cast<unsigned int>(Found.Keycode))
+        {
+            Chord.AddUnique(Modifier);
+        }
+    }
+
+    if (Action != EDriveKeyAction::Up && IsGrabbedByAnother(Api, /*bPointer*/ false))
+    {
+        Keyboard.HasFocus();
+        FailKeyboardFocus(Keyboard.Focus, Keyboard.FocusPid, Keyboard.FocusTitle, /*bKeyboardGrabbed*/ true, FString(), FString(), OutFailure);
+        return false;
+    }
+
+    Keyboard.UseGroup(Found.Group);
+    if (Action != EDriveKeyAction::Up)
+    {
+        bool bPressed = true;
+        for (const unsigned int Modifier : Chord)
+        {
+            bPressed = bPressed && Keyboard.PressGated(Modifier);
+        }
+        bPressed = bPressed && Keyboard.PressGated(static_cast<unsigned int>(Found.Keycode));
+        if (!bPressed)
+        {
+            Keyboard.ReleaseHeld();
+            FailKeyboardFocus(Keyboard.Focus, Keyboard.FocusPid, Keyboard.FocusTitle, /*bKeyboardGrabbed*/ false,
+                FString(), FString(), OutFailure);
+            return false;
+        }
+        if (Action == EDriveKeyAction::Down)
+        {
+            Keyboard.KeepHeld();   // released by a later action:up
+        }
+        Keyboard.ReleaseHeld();
+    }
+    else
+    {
+        // The up half of an earlier action:down: the key, then the chord in reverse.
+        Keyboard.Release(static_cast<unsigned int>(Found.Keycode));
+        for (int32 Index = Chord.Num() - 1; Index >= 0; --Index)
+        {
+            Keyboard.Release(Chord[Index]);
+        }
+    }
+    FlushAndWait(Api, KeyStepMs);
+    return true;
+#elif PLATFORM_WINDOWS
+    (void)Keysym;
+    return DriveOsInputWindows::SendKey(Vk, bShift, Modifiers, Action, OutFailure);
+#else
+    (void)Modifiers;
+    (void)Action;
+    (void)Keysym;
+    (void)Vk;
+    (void)bShift;
+    FString Error;
+    IsAvailable(Error);
+    Fail(OutFailure, ErrorCodes::ERR_INPUT_FAILED, Error);
+    return false;
 #endif
 }

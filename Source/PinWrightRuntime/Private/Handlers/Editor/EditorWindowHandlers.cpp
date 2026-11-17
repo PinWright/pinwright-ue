@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
-// editor.resize_window, editor.set_window_state, editor.screenshot_window: the game-safe half of
+// editor.resize_window, editor.set_window_state, editor.close_window, editor.screenshot_window: the game-safe half of
 // the editor module's EditorWindowHandlers.cpp, which keeps editor.frame_graph. Explicit selectors
 // use the shared FDriveEditorChrome::ResolveWindow rules; screenshot_window alone defaults an
 // omitted selector to the main editor frame (the game viewport's window in a -game process).
@@ -19,6 +19,7 @@
 #include "Dom/JsonObject.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Application/SlateWindowHelper.h"
 #include "Framework/Application/SlateApplication.h"
 #include "Framework/Docking/TabManager.h"
 #include "ImageUtils.h"
@@ -467,7 +468,8 @@ REGISTER_RPC_HANDLER("editor.set_window_state", "editor",
     {
         Result->SetStringField(TEXT("warning"), FString::Printf(
             TEXT("Requested state '%s' but the window measured '%s' afterwards; the window manager "
-                 "declined the change (common for an offscreen window under -RenderOffscreen)"),
+                 "declined the change (common for an offscreen window under -RenderOffscreen, or "
+                 "with no window manager on the display)"),
             *DesiredState, *MeasuredState));
     }
     if (bIsMinimized)
@@ -479,6 +481,132 @@ REGISTER_RPC_HANDLER("editor.set_window_state", "editor",
             TEXT("editor.set_window_state {\"window_title\": \"%s\", \"state\": \"restored\"}"),
             *WindowTitle));
     }
+    Ctx.SendSuccess(Result);
+    return true;
+}
+
+EditorWindowHandlers::ECloseWindowRefusal EditorWindowHandlers::ClassifyCloseWindowTarget(
+    const TSharedRef<SWindow>& Target,
+    const TSharedPtr<SWindow>& RootWindow,
+    const TArray<TSharedRef<SWindow>>& GameViewportWindows)
+{
+    // ContainsWindow recurses into child windows: closing Target closes them as well.
+    const TArray<TSharedRef<SWindow>> Closing = { Target };
+    if (RootWindow.IsValid() && FSlateWindowHelper::ContainsWindow(Closing, RootWindow.ToSharedRef()))
+    {
+        return ECloseWindowRefusal::MainFrame;
+    }
+    for (const TSharedRef<SWindow>& GameWindow : GameViewportWindows)
+    {
+        if (FSlateWindowHelper::ContainsWindow(Closing, GameWindow))
+        {
+            return ECloseWindowRefusal::GameViewport;
+        }
+    }
+    return ECloseWindowRefusal::None;
+}
+
+// ---- editor.close_window ----
+REGISTER_RPC_HANDLER("editor.close_window", "editor",
+    "Close one top-level editor window, such as a Message Log or a dialog covering a PIE viewport. "
+    "It closes the way the window's title-bar close button does (SWindow::RequestDestroyWindow); use it on "
+    "a window (a Message Log, a welcome or setup dialog, a floating tab) that drive.click refused as "
+    "TARGET_OCCLUDED. A window_title or window_index selector is REQUIRED: unlike the "
+    "other window verbs there is no active-window default, because closing whatever happens to be active is "
+    "never a safe guess. Refuses WINDOW_CLOSE_REFUSED for the main editor frame and for any window holding a "
+    "game/PIE viewport (closing those ends the editor or the PIE session; use editor.quit / editor.stop). "
+    "Verifies by reading Slate's top-level window tree back: WINDOW_NOT_CLOSED when the window is still there "
+    "(its owner declined, e.g. a tab that refuses to close). Returns {windowTitle, windowType, closed}.",
+    RPC_PARAMS(
+        RPC_PARAM_OPT("window_title", "string",
+            "Visible top-level window-title substring (see drive.list_windows). This or window_index is required."),
+        RPC_PARAM_OPT("title", "string", "Alias for window_title; window_title wins when both are non-empty."),
+        RPC_PARAM_OPT("window_index", "integer",
+            "Nth visible top-level window (0-based, see drive.list_windows). Takes precedence over window_title. "
+            "This or window_title is required."),
+        RPC_PARAM_OPT("index", "integer", "Alias for window_index.")
+    ))
+{
+    if (!FSlateApplication::IsInitialized())
+    {
+        Ctx.SendError(TEXT("SLATE_NOT_INITIALIZED"), TEXT("Slate application is not initialized"));
+        return true;
+    }
+
+    const FDriveWindowSelector Selector = FDriveHandlerCommon::ParseWindowSelector(Ctx);
+    if (Selector.Title.IsEmpty() && !Selector.Index.IsSet())
+    {
+        Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+            TEXT("Name the window to close with window_title or window_index (see drive.list_windows); "
+                 "editor.close_window has no active-window default"));
+        return true;
+    }
+
+    TSharedPtr<SWindow> Window;
+    FString WindowTitle;
+    FString ErrorCode;
+    FString ErrorMessage;
+    if (!FDriveEditorChrome::ResolveWindow(Selector, Window, WindowTitle, ErrorCode, ErrorMessage))
+    {
+        Ctx.SendError(ErrorCode, ErrorMessage);
+        return true;
+    }
+    const TSharedRef<SWindow> Target = Window.ToSharedRef();
+
+    TArray<TSharedRef<SWindow>> GameWindows;
+    if (GEngine)
+    {
+        for (const FWorldContext& Context : GEngine->GetWorldContexts())
+        {
+            const TSharedPtr<SWindow> GameWindow = Context.GameViewport ? Context.GameViewport->GetWindow() : nullptr;
+            if (GameWindow.IsValid())
+            {
+                GameWindows.Add(GameWindow.ToSharedRef());
+            }
+        }
+    }
+    switch (ClassifyCloseWindowTarget(Target, FGlobalTabmanager::Get()->GetRootWindow(), GameWindows))
+    {
+    case ECloseWindowRefusal::MainFrame:
+        Ctx.SendError(TEXT("WINDOW_CLOSE_REFUSED"), FString::Printf(
+            TEXT("Refusing to close window '%s': it is the main editor frame, and closing it quits the editor. "
+                 "Nothing was closed. Use editor.quit for that."), *WindowTitle));
+        return true;
+    case ECloseWindowRefusal::GameViewport:
+        Ctx.SendError(TEXT("WINDOW_CLOSE_REFUSED"), FString::Printf(
+            TEXT("Refusing to close window '%s': it holds a game/PIE viewport, and closing it ends that "
+                 "play session. Nothing was closed. Use editor.stop for that."), *WindowTitle));
+        return true;
+    case ECloseWindowRefusal::None:
+        break;
+    }
+
+    const FString WindowType = FDriveEditorChrome::WindowTypeToString(Target->GetType());
+    FSlateApplication& SlateApp = FSlateApplication::Get();
+    // Routed through the window's own close override, as the title-bar button is: a floating tab
+    // window asks its tab manager first. Slate destroys synchronously; pump once for an owner
+    // that defers.
+    Target->RequestDestroyWindow();
+    if (FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Target))
+    {
+        PumpEditorSlate(nullptr);
+    }
+
+    // Measured, not echoed: the window is gone only if Slate's window tree no longer holds it.
+    const bool bClosed = !FSlateWindowHelper::ContainsWindow(SlateApp.GetTopLevelWindows(), Target);
+    if (!bClosed)
+    {
+        Ctx.SendError(TEXT("WINDOW_NOT_CLOSED"), FString::Printf(
+            TEXT("Requested close of window '%s' (type %s) but it is still open afterwards; its owner declined "
+                 "(a tab that refuses to close, or a prompt it is waiting on). Shrink it with "
+                 "editor.resize_window instead."), *WindowTitle, *WindowType));
+        return true;
+    }
+
+    TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
+    Result->SetStringField(TEXT("windowTitle"), WindowTitle);
+    Result->SetStringField(TEXT("windowType"), WindowType);
+    Result->SetBoolField(TEXT("closed"), bClosed);
     Ctx.SendSuccess(Result);
     return true;
 }

@@ -740,6 +740,11 @@ static TSharedPtr<FJsonObject> ExecuteTextureAction(const TSharedPtr<FJsonObject
             TEXTURE_ERROR_RESPONSE(MipLock.GetError());
         }
         uint8* MipData = MipLock.GetWriteData();
+        // Noise is data (masks, roughness), not colour, so it is created linear
+        // (E-texture-no-srgb-setter); texture.set_srgb turns sRGB back on. Set after the lock,
+        // whose ctor flushed the async build CreateEmptyTexture kicked off: flipping SRGB under
+        // a running build is what crashed a compile worker in B-texture-normal-from-height-crash.
+        NewTexture->SRGB = false;
 
         // Seamless output tiles by wrapping the noise lattice, which only repeats on whole
         // cells - so the tile spans an integer number of cells and `scale` snaps to that count,
@@ -916,6 +921,9 @@ Response->SetBoolField(TEXT("success"), true);
             TEXTURE_ERROR_RESPONSE(MipLock.GetError());
         }
         uint8* MipData = MipLock.GetWriteData();
+        // A gradient is data (a ramp, a mask), not colour, so it is created linear, after the
+        // lock flushed the creation build, exactly as create_noise_texture does.
+        NewTexture->SRGB = false;
 
         // Convert angle to radians for linear gradient
         float AngleRad = FMath::DegreesToRadians(Angle);
@@ -3168,7 +3176,7 @@ REGISTER_TEXTURE_ACTION_HANDLER("texture.create_noise_texture", "create_noise_te
         RPC_PARAM_DEF("lacunarity", "number", "Frequency growth per octave", "2.0"),
         RPC_PARAM_DEF("seed", "integer", "Random seed", "0"),
         RPC_PARAM_DEF("seamless", "boolean", "Tile exactly by wrapping the noise lattice at the texture edge, so the image repeats with no seam; snaps scale (and each octave) to a whole cell count", "false"),
-        RPC_PARAM_DEF("hdr", "boolean", "Create an HDR texture: a linear RGBA16F source written as half-floats, instead of the sRGB BGRA8 default. Echoed back as hdr", "false"),
+        RPC_PARAM_DEF("hdr", "boolean", "Create an HDR texture: an RGBA16F source written as half-floats, instead of the BGRA8 default. Either way the texture is linear (sRGB off); texture.set_srgb turns sRGB on. Echoed back as hdr", "false"),
         RPC_PARAM_DEF("save", "boolean", "Save the asset to disk", "true")))
 REGISTER_TEXTURE_ACTION_HANDLER("texture.create_gradient_texture", "create_gradient_texture", "Create a procedural gradient texture",
     RPC_PARAMS(
@@ -3181,7 +3189,7 @@ REGISTER_TEXTURE_ACTION_HANDLER("texture.create_gradient_texture", "create_gradi
         RPC_PARAM_DEF("centerX", "number", "Gradient center X (0-1)", "0.5"),
         RPC_PARAM_DEF("centerY", "number", "Gradient center Y (0-1)", "0.5"),
         RPC_PARAM_DEF("radius", "number", "Gradient radius (Radial)", "0.5"),
-        RPC_PARAM_DEF("hdr", "boolean", "Create an HDR (float) texture", "false"),
+        RPC_PARAM_DEF("hdr", "boolean", "Create an HDR (float) texture. Either way the texture is linear (sRGB off); texture.set_srgb turns sRGB on", "false"),
         RPC_PARAM_DEF("save", "boolean", "Save the asset to disk", "true"),
         RPC_PARAM_OPT("startColor", "object", "Gradient start color {r,g,b,a}"),
         RPC_PARAM_OPT("endColor", "object", "Gradient end color {r,g,b,a}")))

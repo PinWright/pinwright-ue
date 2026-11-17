@@ -9,6 +9,7 @@
     { "path": "Source/PinWrightPoseSearch" },
     { "path": "Source/PinWrightCommonUI" },
     { "path": "Source/PinWrightRecorder" },
+    { "path": "Source/PinWrightRuntime" },
     { "path": "Content/Python" },
     { "path": "Examples" },
     { "path": "docs/wiki-src" },
@@ -58,7 +59,8 @@
     "README.md",
     "Resources/Icon128.png",
     "Source/PinWright/PinWright.Build.cs",
-    "Source/PinWrightRecorder/PinWrightRecorder.Build.cs"
+    "Source/PinWrightRecorder/PinWrightRecorder.Build.cs",
+    "Source/PinWrightRuntime/PinWrightRuntime.Build.cs"
   ],
   "createEmptyPaths": [],
   "requiredPaths": [

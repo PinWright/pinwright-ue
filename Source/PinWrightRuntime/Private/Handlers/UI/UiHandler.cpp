@@ -191,12 +191,18 @@ namespace
     }
 }
 
+// The `world` selector shared by the ui.* runtime verbs (single-sourced, same idiom as
+// ACTIVATABLE_TARGET_PARAMS); resolved by ResolveUiPieContext.
+#define UI_PIE_WORLD_PARAM \
+    RPC_PARAM_OPT("world", "string", "PIE instance to act in, same grammar as editor.console_command: 'server', 'client', 'client:N' (1-based), 'pie:N' (raw PIEInstance). Omitted: the only PIE world; TARGET_AMBIGUOUS when several run (listen server + clients). The response echoes pieInstance and kind.")
+
 // ---- ui.screenshot ----
 REGISTER_RPC_HANDLER("ui.screenshot", "ui", "Capture a screenshot of the active viewport. Near-duplicate of editor.screenshot — prefer editor.screenshot which is the canonical method; this one exists for symmetry with the ui.* runtime ops.",
     RPC_PARAMS(
         RPC_PARAM_OPT("path", "filepath", "Save path for the screenshot"),
         RPC_PARAM_OPT("filename", "filepath", "Filename for the screenshot"),
-        RPC_PARAM_OPT("returnBase64", "boolean", "Whether to return base64-encoded image data (default true)")
+        RPC_PARAM_OPT("returnBase64", "boolean", "Whether to return base64-encoded image data (default true)"),
+        UI_PIE_WORLD_PARAM
     ))
 {
     if (!PinWrightRendering::RequireRenderer(Ctx))
@@ -213,6 +219,28 @@ REGISTER_RPC_HANDLER("ui.screenshot", "ui", "Capture a screenshot of the active 
         Ctx.GetString(TEXT("path")), Ctx.GetString(TEXT("filename")), Filename);
 
     const bool bReturnBase64 = Ctx.GetBool(TEXT("returnBase64"), true);
+
+    // The selected PIE world's own game viewport, never GEngine->GameViewport: that follows
+    // whichever PIE instance ticked or was clicked last. No PIE: GameViewport stays null, which
+    // keeps the capture on GEngine->GameViewport.
+    PieWorldSelector::FPieContextInfo Pie;
+    if (!ResolveUiPieContext(Ctx, Pie))
+    {
+        return true;
+    }
+    PinWrightScreenshotUtils::FGameViewportCaptureOptions CaptureOptions;
+    if (Pie.World)
+    {
+        const FWorldContext* PieWorldContext = GEngine->GetWorldContextFromWorld(Pie.World);
+        CaptureOptions.GameViewport = PieWorldContext ? PieWorldContext->GameViewport.Get() : nullptr;
+        if (!CaptureOptions.GameViewport)
+        {
+            Ctx.SendError(ErrorCodes::ERR_NO_VIEWPORT, FString::Printf(
+                TEXT("PIE world pie:%d (%s) has no game viewport to capture (a dedicated server renders none)."),
+                Pie.PieInstance, PieWorldSelector::ClassifyNetMode(Pie.NetMode)));
+            return true;
+        }
+    }
 
     // Capture the active game viewport through the shared game-viewport->PNG path
     // (the same one editor.screenshot's PIE branch uses), then echo the encoded
@@ -237,7 +265,7 @@ REGISTER_RPC_HANDLER("ui.screenshot", "ui", "Capture a screenshot of the active 
 
     PinWrightScreenshotUtils::FGameViewportCaptureMetadata Metadata;
     if (!PinWrightScreenshotUtils::CaptureGameViewportToPngFile(
-            FullPath, Width, Height, CaptureError, &PngData, nullptr, &Metadata))
+            FullPath, Width, Height, CaptureError, &PngData, &CaptureOptions, &Metadata))
     {
         const TCHAR* Message =
             CaptureError == TEXT("NO_VIEWPORT")   ? TEXT("No game viewport available")
@@ -257,6 +285,7 @@ REGISTER_RPC_HANDLER("ui.screenshot", "ui", "Capture a screenshot of the active 
     Result->SetNumberField(TEXT("width"), Width);
     Result->SetNumberField(TEXT("height"), Height);
     Result->SetNumberField(TEXT("sizeBytes"), PngData.Num());
+    EchoPieInstance(Result, Pie);
 
     // Same two blocks the other two capture verbs publish, on the same `viewport` key, so a caller
     // reading a ui.screenshot response gets the same frame-state contract.
@@ -280,11 +309,6 @@ REGISTER_RPC_HANDLER("ui.screenshot", "ui", "Capture a screenshot of the active 
     Ctx.SendSuccess(Result);
     return true;
 }
-
-// The `world` selector shared by the ui.* runtime verbs (single-sourced, same idiom as
-// ACTIVATABLE_TARGET_PARAMS); resolved by ResolveUiPieContext.
-#define UI_PIE_WORLD_PARAM \
-    RPC_PARAM_OPT("world", "string", "PIE instance to act in, same grammar as editor.console_command: 'server', 'client', 'client:N' (1-based), 'pie:N' (raw PIEInstance). Omitted: the only PIE world; TARGET_AMBIGUOUS when several run (listen server + clients). The response echoes pieInstance and kind.")
 
 // ---- ui.create_hud ----
 REGISTER_RPC_HANDLER("ui.create_hud", "ui", "Construct a UMG widget instance from a UWidgetBlueprint and add it to the player viewport at runtime. Distinct from widget.create_widget_blueprint which authors the asset; this one instantiates an existing one.",

@@ -663,7 +663,7 @@ MakeFoliageProceduralSimEcho(const UFoliageType_InstancedStaticMesh *FoliageType
 // to invent a preset. What actually closes the ticket is the `projected` field and the warning -
 // the response can no longer be read as "seated" when nothing was measured.
 REGISTER_RPC_HANDLER("foliage.paint", "foliage",
-    "Paint foliage instances at the supplied locations. Supply `surface` and every XY is SEATED onto that ground through the same measure/seat solve spatial.ground_instances uses, with the Z each instance actually reached, the signed drop, and a groundProvenance block naming WHAT answered the probe (which collision representation, and the component and class of the primitive) reported per instance in placed[] - the same block, from the same writer, the spatial ground verbs publish. WITHOUT `surface` the verb writes the literal z - no trace, no projection, no normal alignment - and says so in the response (projected:false plus a warnings[] line), because a green instancesPlaced over unprojected foliage used to be indistinguishable from a seated one. Entries the parser cannot use, and columns with no accepted ground under them, are reported in skipped[] ({index, reason}, capped) with the true total in skippedCount; an instance whose column found no ground is WITHDRAWN rather than left floating. ROTATION comes from the resolved foliage type, not from a zero rotator: RandomYaw and RandomPitchAngle are applied on both branches (they need no surface) and AlignToNormal only while projecting, against the ground normal the seat solve already measured. The `rotation` block echoes what the type asked for next to the measured alignedCount, placed[] carries the pitch/yaw/roll actually written per instance on BOTH branches, and an AlignToNormal that could not be honoured is stated in warnings[] rather than dropped. Instance SCALE and ZOffset are still hardcoded to 1 and 0 and do NOT read the type's ScaleX/Y/Z or ZOffset ranges. foliage.add_instances is the richer literal-placement verb (per-instance rotation and scale). instancesPlaced is the editor-side LEDGER count; expectedDrawnInstances is how many of them the renderer is expected to draw, because the foliage.DensityScale cvar (driven by sg.FoliageQuality) culls a random fraction of an opted-in type's instances out of the HISM cluster tree without removing them. densityScalingEnabled is the type's bEnableDensityScaling, foliageDensityScaleCVar the measured cvar, and cvarWarning names the remedy when the two counts differ. Both effective fields are OMITTED, never guessed, when the cvar is not in this host's registry. Does not change the cvar. The verb REBUILDS the HISM cluster tree after the batch on BOTH branches - the engine's add path suppresses that rebuild and does not restore it, and what used to save the projecting branch was a side effect of the seat solve's PostMoveInstances that the unprojected branch never had. builtInstanceCount then reports the component's NumBuiltInstances (instances actually in the built tree) and clusterTreeUpToDate its IsTreeFullyBuilt(); both are OMITTED, never zeroed, when there is no cluster tree to read, and clusterTreeWarning fires when the tree holds fewer than were stored. That is cluster-tree MEMBERSHIP, a different layer from expectedDrawnInstances.",
+    "Paint foliage instances at the supplied locations. Supply `surface` and every XY is SEATED onto that ground through the same measure/seat solve spatial.ground_instances uses, with the Z each instance actually reached, the signed drop, and a groundProvenance block naming WHAT answered the probe (which collision representation, and the component and class of the primitive) reported per instance in placed[] - the same block, from the same writer, the spatial ground verbs publish. WITHOUT `surface` the verb writes the literal z (plus the type's ZOffset) - no trace, no projection, no normal alignment - and says so in the response (projected:false plus a warnings[] line), because a green instancesPlaced over unprojected foliage used to be indistinguishable from a seated one. Entries the parser cannot use, and columns with no accepted ground under them, are reported in skipped[] ({index, reason}, capped) with the true total in skippedCount; an instance whose column found no ground is WITHDRAWN rather than left floating. ROTATION comes from the resolved foliage type, not from a zero rotator: RandomYaw and RandomPitchAngle are applied on both branches (they need no surface) and AlignToNormal only while projecting, against the ground normal the seat solve already measured. The `rotation` block echoes what the type asked for next to the measured alignedCount, placed[] carries the pitch/yaw/roll actually written per instance on BOTH branches, and an AlignToNormal that could not be honoured is stated in warnings[] rather than dropped. SCALE and ZOFFSET come from the type too, drawn per instance as engine painting draws them (GetRandomScale over ScaleX/Y/Z per the type's Scaling mode, ZOffset from its range, applied along the instance's own up axis after placement and alignment); the `scale` and `zOffset` blocks echo those ranges and placed[] carries the scaleX/scaleY/scaleZ and zOffset actually written. foliage.add_instances is the literal-placement verb for caller-chosen per-instance rotation and scale. instancesPlaced is the editor-side LEDGER count; expectedDrawnInstances is how many of them the renderer is expected to draw, because the foliage.DensityScale cvar (driven by sg.FoliageQuality) culls a random fraction of an opted-in type's instances out of the HISM cluster tree without removing them. densityScalingEnabled is the type's bEnableDensityScaling, foliageDensityScaleCVar the measured cvar, and cvarWarning names the remedy when the two counts differ. Both effective fields are OMITTED, never guessed, when the cvar is not in this host's registry. Does not change the cvar. The verb REBUILDS the HISM cluster tree after the batch on BOTH branches - the engine's add path suppresses that rebuild and does not restore it, and what used to save the projecting branch was a side effect of the seat solve's PostMoveInstances that the unprojected branch never had. builtInstanceCount then reports the component's NumBuiltInstances (instances actually in the built tree) and clusterTreeUpToDate its IsTreeFullyBuilt(); both are OMITTED, never zeroed, when there is no cluster tree to read, and clusterTreeWarning fires when the tree holds fewer than were stored. That is cluster-tree MEMBERSHIP, a different layer from expectedDrawnInstances.",
     RPC_PARAMS(
         RPC_PARAM_REQ_ALIAS("foliageTypePath", "path", "Path to foliage type or static mesh asset", "foliageType"),
         // `location` is read in BOTH shapes below (array -> as `locations`, object -> as `position`),
@@ -1000,6 +1000,10 @@ REGISTER_RPC_HANDLER("foliage.paint", "foliage",
         Row->SetNumberField(TEXT("pitch"), Written.Rotation.Pitch);
         Row->SetNumberField(TEXT("yaw"), Written.Rotation.Yaw);
         Row->SetNumberField(TEXT("roll"), Written.Rotation.Roll);
+        Row->SetNumberField(TEXT("scaleX"), Written.DrawScale3D.X);
+        Row->SetNumberField(TEXT("scaleY"), Written.DrawScale3D.Y);
+        Row->SetNumberField(TEXT("scaleZ"), Written.DrawScale3D.Z);
+        Row->SetNumberField(TEXT("zOffset"), Written.ZOffset);
         // The engine's own record of whether the instance was tilted to a surface - set by
         // FFoliageInstance::AlignToNormal, never by this handler - so a caller can tell an
         // aligned instance on level ground from one that was never aligned at all.
@@ -1042,11 +1046,17 @@ REGISTER_RPC_HANDLER("foliage.paint", "foliage",
       // deliberately fixed yaw.
       Instance.Flags |= FOLIAGE_NoRandomYaw;
     }
-    // Still hardcoded, and named as such: the type's ScaleX/Y/Z range and ZOffset range are two
-    // more fields this verb does not read. They are the scale/offset half of
-    // B-foliage-paint-ignores-align-to-normal-and-random-yaw and are NOT fixed here.
-    Instance.DrawScale3D = FVector3f(1.0f);
-    Instance.ZOffset = 0.0f;
+    // Scale and Z offset, drawn the way PlaceInstance draws them (InstancedFoliage.cpp:5510-5511).
+    // Scale is set before AddInstance so the HISM - and the seat solve's footprint - carry it.
+    Instance.DrawScale3D = FVector3f(FoliageType->GetRandomScale());
+    Instance.ZOffset = FoliageType->ZOffset.Interpolate(FMath::FRand());
+    // PlaceInstance applies the offset in instance-local space after placement and alignment
+    // (InstancedFoliage.cpp:5552-5555). On the literal branch placement is the requested point;
+    // the projecting branch applies it after the seat and AlignToNormal below.
+    if (!bProjectToGround && FMath::Abs(Instance.ZOffset) > KINDA_SMALL_NUMBER) {
+      Instance.Location = Instance.GetInstanceWorldTransform().TransformPosition(
+          FVector(0.0, 0.0, Instance.ZOffset));
+    }
 
     const int32 InstanceIndex = Info->Instances.Num();
     Info->AddInstance(FoliageType, Instance, /*InBaseComponent*/ nullptr);
@@ -1108,6 +1118,11 @@ REGISTER_RPC_HANDLER("foliage.paint", "foliage",
           ++AlignedCount;
         }
       }
+      FFoliageInstance &Seated = Info->Instances[InstanceIndex];
+      if (FMath::Abs(Seated.ZOffset) > KINDA_SMALL_NUMBER) {
+        Seated.Location = Seated.GetInstanceWorldTransform().TransformPosition(
+            FVector(0.0, 0.0, Seated.ZOffset));
+      }
       Info->PostMoveInstances(MakeArrayView(&InstanceIndex, 1), /*bFinished*/ true);
       ++ProjectedCount;
 
@@ -1162,7 +1177,7 @@ REGISTER_RPC_HANDLER("foliage.paint", "foliage",
   } else {
     Warnings.Add(MakeShared<FJsonValueString>(
         TEXT("NO GROUND PROJECTION was performed: every instance was written at the literal z "
-             "supplied, with no trace, no surface projection, no normal alignment and no "
+             "supplied (plus the foliage type's ZOffset), with no trace, no surface projection, no normal alignment and no "
              "collision check. Nothing in this response says the instances are on the ground, "
              "because they were never measured against it - they are wherever the numbers put "
              "them. Supply `surface` (e.g. {\"preset\":\"landscape\"} or "
@@ -1190,6 +1205,23 @@ REGISTER_RPC_HANDLER("foliage.paint", "foliage",
     RotationObj->SetNumberField(TEXT("alignedCount"), AlignedCount);
   }
   Resp->SetObjectField(TEXT("rotation"), RotationObj);
+
+  // The type's scale and Z-offset ranges the instances were drawn from; placed[] carries the
+  // scaleX/Y/Z and zOffset actually written per instance.
+  auto MakeIntervalJson = [](const FFloatInterval &Interval) {
+    TSharedPtr<FJsonObject> Obj = MakeShared<FJsonObject>();
+    Obj->SetNumberField(TEXT("min"), Interval.Min);
+    Obj->SetNumberField(TEXT("max"), Interval.Max);
+    return Obj;
+  };
+  TSharedPtr<FJsonObject> ScaleObj = MakeShared<FJsonObject>();
+  ScaleObj->SetStringField(TEXT("scaling"),
+      StaticEnum<EFoliageScaling>()->GetNameStringByValue(static_cast<int64>(FoliageType->Scaling)));
+  ScaleObj->SetObjectField(TEXT("scaleX"), MakeIntervalJson(FoliageType->ScaleX));
+  ScaleObj->SetObjectField(TEXT("scaleY"), MakeIntervalJson(FoliageType->ScaleY));
+  ScaleObj->SetObjectField(TEXT("scaleZ"), MakeIntervalJson(FoliageType->ScaleZ));
+  Resp->SetObjectField(TEXT("scale"), ScaleObj);
+  Resp->SetObjectField(TEXT("zOffset"), MakeIntervalJson(FoliageType->ZOffset));
 
   // A type flag the verb could not honour is REPORTED, never dropped. Silently ignoring
   // AlignToNormal is the whole of B-foliage-paint-ignores-align-to-normal-and-random-yaw;

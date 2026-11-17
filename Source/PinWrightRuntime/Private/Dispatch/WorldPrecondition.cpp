@@ -4,6 +4,7 @@
 
 #include "Dispatch/SafePoint.h"
 #include "Handlers/ErrorCodes.h"
+#include "Handlers/Editor/PieWorldSelector.h"
 #include "Handlers/HandlerContext.h"
 #include "Dispatch/PinWrightWorld.h"
 
@@ -46,6 +47,35 @@ UWorld* SelectScreenshotWorld(
     const bool bHasGameViewport, UWorld* GameViewportWorld, UWorld* EditorWorld)
 {
     return bHasGameViewport ? GameViewportWorld : EditorWorld;
+}
+
+ESelectorTarget ResolveSelectorTarget(const FString& Method, const TSharedPtr<FJsonObject>& Params,
+    const TArray<PieWorldSelector::FPieContextInfo>& Contexts, int32& OutIndex)
+{
+    OutIndex = INDEX_NONE;
+    // The verbs that resolve `world` through ResolveGameWorld. Other families' `world` params have
+    // their own grammars ('auto'/'editor'/'pie', 'preview', ...) and keep the family default.
+    if (!Method.Equals(TEXT("editor.screenshot"), ESearchCase::IgnoreCase)
+        && !Method.StartsWith(TEXT("ui."), ESearchCase::IgnoreCase))
+    {
+        return ESelectorTarget::Default;
+    }
+    // Only an explicit selector moves the target. Omitted, every such verb's default (the sole PIE
+    // world, else no PIE) is already the family default, and a ui.* verb that declares no `world`
+    // never reaches here with one (the dispatcher refuses the undeclared key first).
+    FString Selector;
+    if (!Params.IsValid() || !Params->TryGetStringField(TEXT("world"), Selector)
+        || Selector.TrimStartAndEnd().IsEmpty())
+    {
+        return ESelectorTarget::Default;
+    }
+    FString ErrorCode;
+    FString ErrorMessage;
+    if (!PieWorldSelector::ResolveGameWorld(Selector, Contexts, OutIndex, ErrorCode, ErrorMessage))
+    {
+        return ESelectorTarget::SelectorFailed;
+    }
+    return OutIndex == INDEX_NONE ? ESelectorTarget::Default : ESelectorTarget::Pie;
 }
 
 UWorld* ResolveTargetWorldForMethod(const FString& Method)
@@ -108,7 +138,16 @@ namespace
             return false;
         }
 
-        const UWorld* TargetWorld = ResolveTargetWorldForMethod(Method);
+        const TArray<PieWorldSelector::FPieContextInfo> Contexts = PieWorldSelector::GatherPieContexts();
+        int32 PieIndex = INDEX_NONE;
+        const ESelectorTarget SelectorTarget = ResolveSelectorTarget(Method, Params, Contexts, PieIndex);
+        if (SelectorTarget == ESelectorTarget::SelectorFailed)
+        {
+            return true;
+        }
+        const UWorld* TargetWorld = SelectorTarget == ESelectorTarget::Pie
+            ? Contexts[PieIndex].World
+            : ResolveTargetWorldForMethod(Method);
         const FString ActualWorld = TargetWorld ? TargetWorld->GetPathName() : FString();
         const FString ActualPackage = GetWorldPackageId(TargetWorld);
         if (ExpectedWorld.Equals(ActualWorld, ESearchCase::IgnoreCase) ||

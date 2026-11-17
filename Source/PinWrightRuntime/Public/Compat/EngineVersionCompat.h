@@ -77,6 +77,15 @@ enum EAllowShrinking : uint8 { No = 0, Yes = 1 };
 #define MCP_AUTOMATION_TEST_FLAGS uint32
 #endif
 
+// Every test-filter flag (Smoke|Engine|Product|Perf|Stress|Negative), what the console's
+// `Automation RunAll` requests. Same 5.5 enum-class change: before it the mask is a member of
+// the EAutomationTestFlags constants, after it a free constant.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#define MCP_AUTOMATION_FILTER_MASK EAutomationTestFlags_FilterMask
+#else
+#define MCP_AUTOMATION_FILTER_MASK EAutomationTestFlags::FilterMask
+#endif
+
 // Through UE 5.7, UDataLayerInstance shadows UObject::GetFName() with a private override and the
 // instance name is read through the public GetDataLayerFName(). UE 5.8 dropped the private
 // shadow and deprecated GetDataLayerFName in favour of GetFName.

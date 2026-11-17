@@ -14,6 +14,7 @@
 #include "Engine/Scene.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
 #include "RenderingThread.h"
 #include "TextureResource.h"
@@ -145,7 +146,8 @@ namespace PinWrightOrthoTiles
             return FString::Printf(
                 TEXT("the capture's show flags have Lighting=%s and PostProcessing=%s; ")
                 TEXT("IsAutoExposureDebugMode (PostProcessEyeAdaptation.cpp:493-511) discards the ")
-                TEXT("exposure override when either is off"),
+                TEXT("exposure override when either is off. No viewMode was requested and the capture ")
+                TEXT("sets both flags itself, so this is a PinWright fault: report it"),
                 LightingText, PostText);
         }
         return FString::Printf(
@@ -156,6 +158,45 @@ namespace PinWrightOrthoTiles
             TEXT("the tiles still are not photometrically comparable with a pinned set, so drop ")
             TEXT("viewMode to get one."),
             *RequestedViewModeKey, LightingText, PostText);
+    }
+
+    FString DescribeExposurePinBlockedByRenderer(const USceneCaptureComponent2D& Component)
+    {
+        // Measured on UE 5.8: the same cube pinned at EV100 -1 and 6 read back mean luminance
+        // 8.374 / 8.374 (0-255) without a view state and 9.419 / 1.333 with one. Without it
+        // PostProcessing.cpp:786-790 skips the eye-adaptation pass, GetEyeAdaptationBuffer hands
+        // the tonemapper its default 1.0 buffer (SceneTextureParameters.cpp:77-86), and the
+        // tonemapper only falls back to the manual exposure when that buffer is null
+        // (PostProcessTonemap.cpp:620-630). The flags, not GetViewState: that getter ALLOCATES
+        // when they are set, so it would report a state even for a render that never happened.
+        // These two are the only conditions under which USceneCaptureComponent::GetViewState
+        // (SceneCaptureComponent.cpp:421) gives the render a state at all.
+        if (!Component.bCaptureEveryFrame && !Component.bAlwaysPersistRenderingState)
+        {
+            return TEXT("the scene capture had no persistent view state, so the renderer skipped eye "
+                "adaptation and tonemapped at a constant exposure of 1.0 (PostProcessing.cpp:786-790, "
+                "PostProcessTonemap.cpp:620-630). The capture sets this up itself, so this is a "
+                "PinWright fault: report it");
+        }
+        if (!Component.ShowFlags.EyeAdaptation)
+        {
+            return TEXT("the capture's EyeAdaptation show flag is off, which locks exposure to 1.0 "
+                "(PostProcessEyeAdaptation.cpp:671-683); drop the viewMode (or show-flag change) "
+                "that clears EyeAdaptation and pin again");
+        }
+        // GetAutoExposureMethod (PostProcessEyeAdaptation.cpp:405-435) lets this cvar replace
+        // Manual with an automatic method; 3 (Manual) and the negative values leave it alone.
+        const IConsoleVariable* MethodOverride =
+            IConsoleManager::Get().FindConsoleVariable(TEXT("r.EyeAdaptation.MethodOverride"));
+        const int32 Override = MethodOverride ? MethodOverride->GetInt() : -1;
+        if (Override == 1 || Override == 2)
+        {
+            return FString::Printf(TEXT("r.EyeAdaptation.MethodOverride=%d replaces the Manual "
+                "metering method with an automatic one (PostProcessEyeAdaptation.cpp:405-435); set "
+                "r.EyeAdaptation.MethodOverride to -1 (or 3) and pin again"),
+                Override);
+        }
+        return FString();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -755,6 +796,7 @@ namespace PinWrightOrthoTiles
         Exposure.Ev100Applied = PhysicalCameraEv100(
             Settings.DepthOfFieldFstop, Settings.CameraShutterSpeed, Settings.CameraISO);
         Exposure.bEv100Measured = true;
+        Exposure.bBlockedByRequestedViewMode = false;
         if (Exposure.Mode != PinWrightRenderCapture::EExposureRequestMode::Fixed)
         {
             Exposure.bPinned = false;
@@ -793,6 +835,13 @@ namespace PinWrightOrthoTiles
                 Component->ShowFlags.Lighting != 0,
                 Component->ShowFlags.PostProcessing != 0,
                 ViewMode.bRequested ? ViewMode.RequestedKey : FString());
+            Exposure.bBlockedByRequestedViewMode = ViewMode.bRequested;
+        }
+        else if (const FString RendererReason = DescribeExposurePinBlockedByRenderer(*Component);
+            !RendererReason.IsEmpty())
+        {
+            Exposure.bPinned = false;
+            Exposure.BlockedReason = RendererReason;
         }
         else
         {

@@ -154,7 +154,11 @@ bool FRedirectorFixupPolicyNoReferencersTest::RunTest(const FString& /*Parameter
     TestEqual(TEXT("nothing was skipped"), Fixup.SkippedRedirectors, 0);
     TestEqual(TEXT("no referencing packages found"), Fixup.ReferencingPackagesFound, 0);
     TestTrue(TEXT("no referencer failed"), Fixup.AllReferencersSaved());
-    TestTrue(TEXT("the fully fixed-up redirector was deleted"), Fixup.RedirectorsDeleted >= 1);
+    // Exactly one: DeleteObjects also deletes the redirector's UPackage, and its return
+    // (2 here) used to be reported as the redirector count (B-fixup-redirectors-double-counts-deleted).
+    TestEqual(TEXT("the fully fixed-up redirector was deleted, counted once"), Fixup.RedirectorsDeleted, 1);
+    TestEqual(TEXT("the count matches the deleted package list"),
+        Fixup.RedirectorsDeleted, Fixup.DeletedRedirectorPackages.Num());
 
     TSharedPtr<FJsonObject> Report = MakeShared<FJsonObject>();
     RedirectorFixupPolicy::AddReport(Report, Fixup);

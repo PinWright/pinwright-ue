@@ -14,6 +14,7 @@
 // socket transport suite in Tests/Transport/.
 #include "Misc/AutomationTest.h"
 #include "Transport/McpRequestCore.h"
+#include "State/JobRegistry.h"
 #include "Catalog/WikiHandler.h"
 #include "Catalog/WikiDiskGenerator.h"
 #include "JsonRpc.h"
@@ -980,6 +981,72 @@ bool FMcpRequestCoreToolsCallHandlerErrorPayloadTest::RunTest(const FString& Par
         }
     }
 
+    return true;
+}
+
+// ============================================================================
+// tools/call — a streamed job that FAILS. The SSE bridge answered every failed job with
+// "[JOB_FAILED] failed" and no payload: the job's own error code and its result were
+// dropped between FJobRegistry::Complete and the final frame. Drives a real registry
+// event through the bridge's terminal mapping into the tool-result wrapper.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMcpRequestCoreStreamedJobFailureTest,
+    "PinWright.infra.request_core.ToolsCall.StreamedJobFailureNamesError",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMcpRequestCoreStreamedJobFailureTest::RunTest(const FString& Parameters)
+{
+    using namespace McpRequestCoreTest;
+
+    FJobRegistry Registry(3600, 0, nullptr);
+    FString TerminalEvent;
+    TSharedPtr<FJsonObject> TerminalPayload;
+    TSharedPtr<FJsonObject> TerminalResult;
+    Registry.OnJobEvent().AddLambda(
+        [&](const FString&, const FString& Event,
+            const TSharedPtr<FJsonObject>& Payload, const TSharedPtr<FJsonObject>& ResultOrNull)
+        {
+            TerminalEvent = Event;
+            TerminalPayload = Payload;
+            TerminalResult = ResultOrNull;
+        });
+    const FString TicketId = Registry.Start(TEXT("any.method"), MakeShared<FJsonObject>());
+    auto JobResult = MakeShared<FJsonObject>();
+    JobResult->SetNumberField(TEXT("failed"), 3);
+    Registry.Complete(TicketId, /*bSuccess=*/false, JobResult, TEXT("TESTS_FAILED"));
+    if (!TestEqual(TEXT("terminal event fired"), TerminalEvent, FString(TEXT("failed")))) return true;
+
+    const FJobRegistry::FTerminalResponse Terminal = FJobRegistry::MakeTerminalResponse(
+        TicketId, TerminalEvent, TerminalPayload, TerminalResult);
+    TSharedPtr<FJsonObject> Response = McpRequestCore::WrapToolResult(
+        Terminal.bSuccess, Terminal.Message, Terminal.Result, Terminal.ErrorCode,
+        MakeShared<FJsonValueNumber>(7), NoSpillThreshold);
+    TSharedPtr<FJsonObject> Result = ResultObject(Response);
+    if (!TestTrue(TEXT("result present"), Result.IsValid())) return true;
+
+    bool bIsError = false;
+    Result->TryGetBoolField(TEXT("isError"), bIsError);
+    TestTrue(TEXT("isError is true"), bIsError);
+
+    const TArray<TSharedPtr<FJsonValue>>* Content = nullptr;
+    if (TestTrue(TEXT("content array present"),
+            Result->TryGetArrayField(TEXT("content"), Content) && Content && Content->Num() > 0))
+    {
+        const FString Text = (*Content)[0]->AsObject()->GetStringField(TEXT("text"));
+        TestTrue(TEXT("text leads with the job's own code"), Text.StartsWith(TEXT("[TESTS_FAILED] ")));
+        TestFalse(TEXT("text is not the bare generic failure"), Text.Contains(TEXT("[JOB_FAILED]")));
+    }
+
+    const TSharedPtr<FJsonObject>* Structured = nullptr;
+    if (TestTrue(TEXT("structuredContent present"),
+            Result->TryGetObjectField(TEXT("structuredContent"), Structured) && Structured))
+    {
+        TestEqual(TEXT("structuredContent carries the job's result"),
+            (*Structured)->GetNumberField(TEXT("failed")), 3.0);
+        TestEqual(TEXT("structuredContent names the ticket"),
+            (*Structured)->GetStringField(TEXT("ticket_id")), TicketId);
+    }
     return true;
 }
 

@@ -18,6 +18,7 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/ErrorCodes.h"
+#include "Dispatch/PinWrightWorld.h"
 
 #include "ActiveSound.h"
 #include "AudioDevice.h"
@@ -31,6 +32,10 @@
 #include "Misc/App.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundClass.h"
+
+#if WITH_EDITOR
+#include "Editor.h"
+#endif
 
 // FAudioDevice::VirtualLoops is private with no accessor on any engine in the range, and it is the
 // only place a virtualized sound exists. The engine's own private-member macro reads it in place,
@@ -60,7 +65,7 @@ namespace PwActiveSoundSnapshot
     }
 
     TSharedRef<FJsonObject> DescribeActiveSound(const FActiveSound& ActiveSound, uint32 DeviceId,
-        bool bVirtualized)
+        bool bVirtualized, bool bPlaybackAdvancing)
     {
         TSharedRef<FJsonObject> Row = MakeShared<FJsonObject>();
         Row->SetNumberField(TEXT("deviceId"), DeviceId);
@@ -95,7 +100,9 @@ namespace PwActiveSoundSnapshot
         // The engine's own WorldTimeWhenPlayed (ActiveSound.cpp, the world-time parameter update).
         // Omitted for a virtualized row: PlaybackTimeUnscaled stops advancing while virtual
         // (AudioVirtualLoop.cpp Update advances PlaybackTime only), so the difference would drift.
-        if (World && !bVirtualized)
+        // Omitted too while playback is not advancing: PlaybackTimeUnscaled then stays put and the
+        // difference reads as "now" on every call.
+        if (World && !bVirtualized && bPlaybackAdvancing)
         {
             Row->SetNumberField(TEXT("startWorldTimeSeconds"),
                 World->GetTimeSeconds() - ActiveSound.PlaybackTimeUnscaled);
@@ -115,11 +122,31 @@ namespace PwActiveSoundSnapshot
     }
 }
 
+// Whether FAudioDevice::UpdateActiveSoundPlaybackTime advances playback this frame. The editor passes
+// (!PlayWorld && bAudioIsRealtime) || (PlayWorld && !PlayWorld->IsPaused()) to UpdateActiveAudioDevices
+// (UEditorEngine::Tick), a game process whether any world is unpaused. Approximation: the editor also
+// treats audio as realtime when its audio-focus viewport reports IsForcedRealtimeAudio() (e.g. a
+// cinematic preview); that per-viewport state is not read here, so such a session reports false.
+static bool IsPlaybackAdvancing()
+{
+    const UWorld* World = PinWright::GetTargetWorld();
+#if WITH_EDITOR
+    if (!PinWright::IsGameProcess() && (!World || World->WorldType != EWorldType::PIE))
+    {
+        return GEditor && !GEditor->IsRealTimeAudioMuted();
+    }
+#endif
+    return !World || !World->IsPaused();
+}
+
 REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     "Read-only snapshot of every sound the audio device(s) are playing right now, one row per engine "
     "FActiveSound - including fire-and-forget sounds (PlaySoundAtLocation / PlaySound2D) that have no "
     "UAudioComponent and looping sounds the device has virtualized. Rows carry soundPath, location, "
-    "playback time, virtualized, and the owning component (null for fire-and-forget). Errors with "
+    "playback time, virtualized, and the owning component (null for fire-and-forget). Top-level "
+    "playbackTimeAdvancing is false when the engine is not advancing playback (an editor world without "
+    "realtime audio, or a paused PIE): playbackTimeSeconds is then frozen and startWorldTimeSeconds is "
+    "omitted. Errors with "
     "AUDIO_DEVICE_UNAVAILABLE when no audio device exists (e.g. -nosound).",
     RPC_NO_PARAMS)
 {
@@ -130,6 +157,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     int32 VirtualizedCount = 0;
 #endif
     TArray<TPair<uint32, TSharedRef<FJsonObject>>> Rows;
+    const bool bPlaybackAdvancing = IsPlaybackAdvancing();
     if (Manager)
     {
         // Freeze the audio thread so both containers are read as one consistent frame. Commands the
@@ -148,7 +176,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
                 if (ActiveSound)
                 {
                     Rows.Emplace(ActiveSound->GetPlayOrder(),
-                        PwActiveSoundSnapshot::DescribeActiveSound(*ActiveSound, DeviceId, false));
+                        PwActiveSoundSnapshot::DescribeActiveSound(*ActiveSound, DeviceId, false, bPlaybackAdvancing));
                 }
             }
 #if PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS
@@ -158,7 +186,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
                 {
                     ++VirtualizedCount;
                     Rows.Emplace(Pair.Key->GetPlayOrder(),
-                        PwActiveSoundSnapshot::DescribeActiveSound(*Pair.Key, DeviceId, true));
+                        PwActiveSoundSnapshot::DescribeActiveSound(*Pair.Key, DeviceId, true, bPlaybackAdvancing));
                 }
             }
 #endif
@@ -196,6 +224,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
     Resp->SetNumberField(TEXT("devicesInspected"), DevicesInspected);
     Resp->SetNumberField(TEXT("count"), Sounds.Num());
+    Resp->SetBoolField(TEXT("playbackTimeAdvancing"), bPlaybackAdvancing);
     Resp->SetBoolField(TEXT("virtualizedEnumerated"), PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS != 0);
 #if PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS
     Resp->SetNumberField(TEXT("virtualizedCount"), VirtualizedCount);

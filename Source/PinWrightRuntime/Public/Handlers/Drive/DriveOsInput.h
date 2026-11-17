@@ -28,10 +28,8 @@
 // needs no new link dependency in PinWright.Build.cs. On Windows the entry points delegate to
 // the SendInput backend in DriveOsInputWindows.cpp (input_path "os_win32"; written on Linux,
 // not yet compiled or run on Windows). On every other platform each entry point fails with a
-// caller-facing reason. MOUSE ONLY: drive.key has no OS variant and keys
-// stay on the Slate path (FDriveInput::PressKey). XTEST key events DO reach the editor's SDL
-// window (xdotool Ctrl+Z/Y/C/V, held across engine ticks with X focus on the editor, fired a
-// PIE game's hotkeys), so this is an unimplemented path, not an impossible one.
+// caller-facing reason. Keys too (drive.type / drive.key os_input): TypeText and SendKey send
+// real key events, each press only while this editor holds the keyboard focus.
 //
 // Every entry point BLOCKS the calling thread: the motion path and the button hold are
 // paced with real sleeps, so a click costs roughly half a second.
@@ -199,7 +197,95 @@ public:
     static void SendMotion(const FIntPoint& Point);
     static void SendButton(EDriveMouseButton Button, bool bPress);
 
+    // ---- Keyboard (drive.type / drive.key os_input) ----
+    //
+    // Both take the display lock, refuse with TARGET_NOT_FOCUSED (FailKeyboardFocus) before any
+    // key press while the keyboard focus is not this editor's (X: XGetInputFocus names a window
+    // whose _NET_WM_PID is not this process, or another client holds a keyboard grab; Windows:
+    // the foreground window is another process's), and always send the release of a key they
+    // pressed, even after a refusal, so no key stays down. ~8 ms per key.
+    //
+    // X11 layouts: each character or key is looked up by keysym in every XKB group of the live
+    // keymap (the active group first). When it sits in another group, that group is LOCKED for
+    // the key and the user's locked group is restored before returning; the keymap itself is
+    // never changed. Changing the keymap (xdotool's scratch-keycode rebinding) makes the client
+    // translate every queued key with the last binding; a group lock does not, because each key
+    // event carries its group in its state. A character on no group is refused up front.
+
+    // Type Text: X11 by physical key as above (Shift / ISO_Level3_Shift for levels 2-4, Caps
+    // Lock unlocked for the call and restored); Windows as KEYEVENTF_UNICODE characters, so any
+    // layout types any character. '\n' and '\t' press Return and Tab. On a refusal OutFailure's
+    // details carry typed (what went out) and not_typed (the rest).
+    static bool TypeText(const FString& Text, FDriveInjectFailure& OutFailure);
+
+    // Key's physical key with Modifiers held (a chord, as FDriveInput::PressKey), one edge or a
+    // full press. A key whose symbol needs Shift (Underscore) gets it. INVALID_KEY when Key has no
+    // OS key (KeyToOsKey) or, on X11, no key of the keymap carries it.
+    static bool SendKey(const FKey& Key, EDriveModifierKeys Modifiers, EDriveKeyAction Action, FDriveInjectFailure& OutFailure);
+
     // ---- Pure helpers (no X11 dependency; unit-tested) ----
+
+    // Where a keysym sits in an XKB keymap: the keycode, its group (0-3) and shift level (0-3).
+    struct FXkbKey
+    {
+        int32 Keycode = 0;
+        int32 Group = 0;
+        int32 Level = 0;
+    };
+    static constexpr int32 XkbGroups = 4;
+    static constexpr int32 XkbLevels = 4;
+
+    // The key that types Keysym. Keymap holds XkbKeycodeToKeysym(keycode, group, level) at
+    // [(keycode - MinKeycode) * XkbGroups * XkbLevels + group * XkbLevels + level], 0 for none.
+    // ActiveGroup is searched first so the common case switches no group, then the others in
+    // order; within a group the lowest level (fewest modifiers) wins, and levels at or above
+    // MaxLevel are skipped (2 when the keymap has no ISO_Level3_Shift key). An entry matches by
+    // keysym or by the character both keysyms stand for (legacy Cyrillic_em 0x6cd is U+043C).
+    static bool FindKeysym(const TArray<uint32>& Keymap, int32 MinKeycode, int32 ActiveGroup, int32 MaxLevel,
+        uint32 Keysym, FXkbKey& Out);
+
+    // The Unicode code point a keysym types: Latin-1, Unicode keysyms (0x01000000 + code point)
+    // and the legacy Cyrillic block (0x6a1-0x6ff). 0 for anything else: function keys, keypad
+    // keys, and other legacy blocks, so text is never typed on a keypad key.
+    static uint32 KeysymToCodePoint(uint32 Keysym);
+
+    // The keysym for a code point: '\n' / '\r' Return, '\t' Tab, Latin-1 as itself, others as
+    // their Unicode keysym. 0 for other control characters.
+    static uint32 CodePointToKeysym(uint32 CodePoint);
+
+    // The OS key behind an FKey: its X keysym, its Windows virtual-key code, and whether Windows
+    // needs Shift for it (US positions: Underscore is Shift + VK_OEM_MINUS). False for keys with
+    // no keyboard key (mouse, gamepad, touch).
+    static bool KeyToOsKey(const FKey& Key, uint32& OutKeysym, uint32& OutVk, bool& bOutShift);
+
+    // Whether keyboard input now goes to this editor: the focus window (X input focus, or the
+    // Windows foreground window) is a real window owned by SelfPid. X's None (0) and PointerRoot
+    // (1) are not.
+    static bool IsKeyboardFocusOwn(uint64 FocusWindow, uint32 FocusPid, uint32 SelfPid);
+
+    // The TARGET_NOT_FOCUSED refusal: where the focus is, and where typing stopped (Typed went
+    // out, NotTyped did not).
+    static void FailKeyboardFocus(uint64 FocusWindow, uint32 FocusPid, const FString& FocusTitle, bool bKeyboardGrabbed,
+        const FString& Typed, const FString& NotTyped, FDriveInjectFailure& OutFailure);
+
+    // One Windows SendInput key edge: a virtual key (Unicode 0), or a KEYEVENTF_UNICODE UTF-16 unit.
+    struct FWinKeyEdge
+    {
+        uint16 Vk = 0;
+        uint16 Unicode = 0;
+        bool bUp = false;
+    };
+
+    // The edges that type the character at Text[Index]: a Unicode down/up (a surrogate pair is one
+    // character, both units down then both up), or a VK_RETURN / VK_TAB press for '\n' ("\r\n"
+    // too) and '\t'. Empty for another control character or a lone surrogate. OutLen is how many
+    // TCHARs the character spans.
+    static TArray<FWinKeyEdge> WinCharEdges(const FString& Text, int32 Index, int32& OutLen);
+
+    // The edges of a key chord: the modifiers down (Shift, Ctrl, Alt, Win; Shift also when bShift),
+    // the key down, the key up, the modifiers up in reverse. Action Down stops after the key's down
+    // edge, Up sends only the up half.
+    static TArray<FWinKeyEdge> WinChordEdges(uint32 Vk, bool bShift, EDriveModifierKeys Modifiers, EDriveKeyAction Action);
 
     // Interpolated pointer path from From to To in whole screen pixels. Excludes From and
     // ends exactly on To, so the app sees a hand-like sequence of motion deltas instead of

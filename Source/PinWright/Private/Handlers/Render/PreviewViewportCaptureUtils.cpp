@@ -499,14 +499,18 @@ namespace
         {
             OutBlockedReason = TEXT("the PostProcessing show flag is off on this viewport, and "
                 "IsAutoExposureDebugMode (PostProcessEyeAdaptation.cpp:511) short-circuits the "
-                "whole exposure override on `!EngineShowFlags.PostProcessing`");
+                "whole exposure override on `!EngineShowFlags.PostProcessing`, so the frame was "
+                "auto-exposed; capture in view mode 'Lit' with the PostProcessing and Lighting show "
+                "flags on (editor.set_view_mode viewMode:\"Lit\") and pin again");
             return false;
         }
         if (!Client.EngineShowFlags.Lighting)
         {
             OutBlockedReason = TEXT("the Lighting show flag is off on this viewport, and "
                 "IsAutoExposureDebugMode (PostProcessEyeAdaptation.cpp:497) short-circuits the "
-                "exposure override on `!EngineShowFlags.Lighting`");
+                "exposure override on `!EngineShowFlags.Lighting`, so the frame was auto-exposed; "
+                "capture in view mode 'Lit' with the PostProcessing and Lighting show flags on "
+                "(editor.set_view_mode viewMode:\"Lit\") and pin again");
             return false;
         }
         if (!bLitViewMode)
@@ -514,7 +518,8 @@ namespace
             OutBlockedReason = TEXT("the capture ran in a non-lit view mode, which the renderer "
                 "treats as a debug view (IsAutoExposureDebugMode, "
                 "PostProcessEyeAdaptation.cpp:493-511) and where the fixed-exposure override is "
-                "not applied at all");
+                "not applied at all, so the frame was auto-exposed; capture in view mode 'Lit' "
+                "(editor.set_view_mode viewMode:\"Lit\") and pin again");
             return false;
         }
         return true;
@@ -2976,11 +2981,11 @@ TSharedPtr<FJsonObject> MakeExposureInfoObject(const FViewportCaptureOutput& Cap
         // renderer ignores it for a frame in this state -- so these pixels used auto-exposure and
         // are not comparable with anything. Saying so is the whole contract; returning the frame
         // quietly would put the caller back exactly where it started.
+        // Neutral on purpose: the causes differ (a show flag, a view mode, a cvar, a PinWright
+        // fault), so each blocked reason carries its own remedy rather than this wrapper guessing.
         Exposure->SetStringField(TEXT("pinWarning"), FString::Printf(
             TEXT("An exposure pin at EV100 %.4f was requested and did NOT govern these pixels: %s. "
-                 "The frame was rendered with auto-exposure, so it cannot be compared against "
-                 "another capture. Capture in view mode 'Lit' with the PostProcessing and Lighting "
-                 "show flags on (editor.set_view_mode viewMode:\"Lit\") and pin again."),
+                 "Not comparable with another capture."),
             Capture.Ev100Requested,
             Capture.ExposurePinBlockedReason.IsEmpty()
                 ? TEXT("the renderer does not apply the fixed-exposure override to a frame in this state")

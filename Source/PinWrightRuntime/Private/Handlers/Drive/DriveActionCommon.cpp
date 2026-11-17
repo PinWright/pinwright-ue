@@ -172,6 +172,12 @@ namespace DriveActionCommonLocal
         // A notification toast is untitled, and the notification manager re-places and re-sizes it
         // every frame, so editor.resize_window cannot clear it; only dismissing it can.
         const bool bNotification = Under.IsValid() && Under->GetType() == EWindowType::Notification;
+        // The exact call that closes the occluder: by title when it has one, else by its index in the
+        // same visible-window enumeration drive.list_windows numbers.
+        const FString CloseCall = Title.IsEmpty()
+            ? FString::Printf(TEXT("editor.close_window {\"window_index\": %d}"),
+                Under.IsValid() ? Visible.IndexOfByKey(Under.ToSharedRef()) : INDEX_NONE)
+            : FString::Printf(TEXT("editor.close_window {\"window_title\": \"%s\"}"), *Title.ReplaceCharWithEscapedChar());
         TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
         Details->SetStringField(TEXT("handle"), Handle);
         Details->SetNumberField(TEXT("x"), Point.X);
@@ -184,7 +190,7 @@ namespace DriveActionCommonLocal
                 ? TEXT("editor.dismiss_notifications {}")
                 : bRaiseAttempted
                 ? *(ToastStep + FocusStep)
-                : TEXT("editor.resize_window (shrink it) or close it, then retry"));
+                : *FString::Printf(TEXT("%s, or editor.resize_window (shrink it), then retry"), *CloseCall));
         }
         if (bRaiseAttempted)
         {
@@ -207,8 +213,8 @@ namespace DriveActionCommonLocal
                     *Handle, Point.X, Point.Y, *Title)
             : Under.IsValid()
                 ? FString::Printf(
-                    TEXT("Element '%s' is covered at (%.0f, %.0f) by window '%s' (type %s), which would receive the input instead. Shrink it with editor.resize_window or close it (drive.list_windows lists it), then retry."),
-                    *Handle, Point.X, Point.Y, *Title, *Type)
+                    TEXT("Element '%s' is covered at (%.0f, %.0f) by window '%s' (type %s), which would receive the input instead. Close it with %s or shrink it with editor.resize_window (drive.list_windows lists it), then retry."),
+                    *Handle, Point.X, Point.Y, *Title, *Type, *CloseCall)
                 : FString::Printf(
                     TEXT("No window accepts pointer input at element '%s''s center (%.0f, %.0f), so the input would land nowhere."),
                     *Handle, Point.X, Point.Y),
@@ -261,8 +267,9 @@ namespace DriveActionCommonLocal
     //     point and, for a press (bRequireActive; not for a hover), active enough: SDL holds
     //     keyboard focus on the target or its activation window, and the window manager, when one
     //     reports an active window, names the activation window (FDriveOsInput::IsActiveEnough);
-    //  2. move the real pointer onto the target and wait (RaiseWaitSeconds more) until the
-    //     editor's window-under-cursor names the target and FocusSettleFrames frames have pumped;
+    //  2. for a pointer action (bMovePointer; not for keys), move the real pointer onto the target
+    //     and wait (RaiseWaitSeconds more) until the editor's window-under-cursor names the target
+    //     and FocusSettleFrames frames have pumped;
     //  3. inject.
     // Refusals, none of them after anything was pressed: TARGET_CHANGED when the target goes away
     // (a stopped PIE destroys the widget but can leave its window, the level editor's, open),
@@ -270,7 +277,7 @@ namespace DriveActionCommonLocal
     // or the pointer never registers inside it.
     void PressWhenActive(const TSharedRef<FAsyncResponseToken>& Token, const FString& Handle,
         const TSharedPtr<SWindow>& TargetWindow, const TSharedPtr<SWidget>& TargetWidget, uint64 TargetXWindow,
-        const FVector2D& TargetCenter, bool bRaiseAttempted, bool bRequireActive,
+        const FVector2D& TargetCenter, bool bRaiseAttempted, bool bRequireActive, bool bMovePointer,
         const FDriveActionCommon::FInjectOnTarget& Inject,
         const TFunction<void(const TSharedRef<FAsyncResponseToken>&)>& StartSettle, const TCHAR* InjectFailedMessage)
     {
@@ -283,7 +290,7 @@ namespace DriveActionCommonLocal
         const TSharedRef<double> EnterDeadline = MakeShared<double>(0.0);
         const TSharedRef<double> NextRaise = MakeShared<double>(FPlatformTime::Seconds() + ReRaiseSeconds);
         FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda(
-            [Token, WeakTargetWindow, WeakActivationWindow, WeakTargetWidget, TargetXWindow, TargetCenter, bRaiseAttempted, bRequireActive, Deadline, MinFrame, ReadyFrame, EnterDeadline, NextRaise, Inject, StartSettle, Handle, InjectFailedMessage](float) -> bool
+            [Token, WeakTargetWindow, WeakActivationWindow, WeakTargetWidget, TargetXWindow, TargetCenter, bRaiseAttempted, bRequireActive, bMovePointer, Deadline, MinFrame, ReadyFrame, EnterDeadline, NextRaise, Inject, StartSettle, Handle, InjectFailedMessage](float) -> bool
             {
                 const TSharedPtr<SWindow> Target = WeakTargetWindow.Pin();
                 const TSharedPtr<SWindow> ActivationWindow = WeakActivationWindow.Pin();
@@ -356,7 +363,7 @@ namespace DriveActionCommonLocal
                         return false;
                     }
                 }
-                if (*ReadyFrame == 0)
+                if (bMovePointer && *ReadyFrame == 0)
                 {
                     FDriveInjectFailure MoveFailure{ ErrorCodes::ERR_INPUT_FAILED, InjectFailedMessage };
                     if (!FDriveOsInput::MoveTo(TargetCenter, MoveFailure))
@@ -368,7 +375,7 @@ namespace DriveActionCommonLocal
                     *EnterDeadline = FPlatformTime::Seconds() + RaiseWaitSeconds;
                     return true;
                 }
-                if (GFrameCounter < *ReadyFrame || FDriveInput::WindowUnderPoint(TargetCenter) != Target)
+                if (bMovePointer && (GFrameCounter < *ReadyFrame || FDriveInput::WindowUnderPoint(TargetCenter) != Target))
                 {
                     if (GFrameCounter < *ReadyFrame || FPlatformTime::Seconds() < *EnterDeadline)
                     {
@@ -560,19 +567,28 @@ void FDriveActionCommon::MaybeAttachJournal(
     Resp->SetObjectField(TEXT("journal"), FDriveJson::WriteJournalDelta(Delta));
 }
 
+FDriveActionCommon::FOsGatePlan FDriveActionCommon::PlanOsGate(bool bPress, bool bKeyboard)
+{
+    FOsGatePlan Plan;
+    Plan.bCheckPointerGrab = !bKeyboard;
+    Plan.bRequireActive = bPress || bKeyboard;
+    Plan.bMovePointer = !bKeyboard;
+    return Plan;
+}
+
 void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, const FInject& Inject,
-    const TCHAR* InputPath, const TSharedPtr<FJsonObject>& InjectFields, bool bPress)
+    const TCHAR* InputPath, const TSharedPtr<FJsonObject>& InjectFields, bool bPress, bool bKeyboard)
 {
     RunAction(Ctx, Handle,
         [Inject](const FVector2D& TargetCenter, const TSharedPtr<SWidget>&, FDriveInjectFailure& OutFailure)
         {
             return Inject(TargetCenter, OutFailure);
         },
-        InputPath, InjectFields, bPress);
+        InputPath, InjectFields, bPress, bKeyboard);
 }
 
 void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, const FInjectOnTarget& Inject,
-    const TCHAR* InputPath, const TSharedPtr<FJsonObject>& InjectFields, bool bPress)
+    const TCHAR* InputPath, const TSharedPtr<FJsonObject>& InjectFields, bool bPress, bool bKeyboard)
 {
     const FString InputPathLabel = InputPath ? FString(InputPath) : FString();
     // Forget a clear made by an earlier caller that does not report it (drive.os_gesture).
@@ -805,8 +821,10 @@ void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, 
         // A held pointer grab (a system-modal prompt, a game's capture) takes real input whatever
         // the stacking, and _NET_ACTIVE_WINDOW still names the last app window under a GNOME
         // system modal; refuse with POINTER_GRABBED before activating or waiting on anything.
+        // A keyboard action skips it: a pointer grab does not divert keys (PlanOsGate).
+        const FOsGatePlan GatePlan = PlanOsGate(bPress, bKeyboard);
         FDriveInjectFailure GrabFailure{ ErrorCodes::ERR_INPUT_FAILED, FString() };
-        if (!FDriveOsInput::CheckPointerFree(GrabFailure))
+        if (GatePlan.bCheckPointerGrab && !FDriveOsInput::CheckPointerFree(GrabFailure))
         {
             Ctx.SendError(GrabFailure.Code, GrabFailure.Message, WithClearedStaleMode(GrabFailure.Details));
             return;
@@ -880,7 +898,7 @@ void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, 
             FDriveOsInput::RaiseXWindow(TargetXWindow);
             FocusWithoutWm();
             PressWhenActive(Ctx.MakeAsyncToken(), Handle, TargetWindow, TargetWidget, TargetXWindow, TargetCenter,
-                /*bRaiseAttempted=*/true, /*bRequireActive=*/bPress, Inject, StartSettle, InjectFailedMessage);
+                /*bRaiseAttempted=*/true, GatePlan.bRequireActive, GatePlan.bMovePointer, Inject, StartSettle, InjectFailedMessage);
             return;
         }
         if (TargetXWindow != 0)
@@ -899,12 +917,14 @@ void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, 
             }
             FocusWithoutWm();
             PressWhenActive(Ctx.MakeAsyncToken(), Handle, TargetWindow, TargetWidget, TargetXWindow, TargetCenter,
-                /*bRaiseAttempted=*/false, /*bRequireActive=*/bPress, Inject, StartSettle, InjectFailedMessage);
+                /*bRaiseAttempted=*/false, GatePlan.bRequireActive, GatePlan.bMovePointer, Inject, StartSettle, InjectFailedMessage);
             return;
         }
     }
+    // A target-less action (drive.key with no handle) has no point to gate: TargetCenter is (0,0),
+    // a corner another window usually owns. Its injection gates itself (the keyboard focus check).
     FDriveOsInput::FForeignWindow Foreign;
-    if (InputPathLabel == FDriveOsInput::InputPathLabel() && FDriveOsInput::FindForeignWindowAt(TargetCenter, Foreign))
+    if (InputPathLabel == FDriveOsInput::InputPathLabel() && !Handle.IsEmpty() && FDriveOsInput::FindForeignWindowAt(TargetCenter, Foreign))
     {
         SendOsOccluded(*Ctx.MakeAsyncToken(), Handle, TargetCenter, Foreign);
         return;

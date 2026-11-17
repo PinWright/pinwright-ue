@@ -226,7 +226,7 @@ Entries that contribute no foliage type (not an object, no `meshPath`, or a `mes
 **Painting projects only when you name a surface.** Supply `surface` and every requested XY is
 seated onto that ground through `GroundPlacement::SeatInstance` — the same measure/seat solve
 `spatial.ground_instances` uses, so the two verbs cannot disagree about where the ground is.
-Omit it and the verb writes the literal `z`: no trace, no projection, no normal alignment, no
+Omit it and the verb writes the literal `z` (plus the type's `ZOffset`): no trace, no projection, no normal alignment, no
 collision check. Which of the two happened is always stated — `projected` is on every response,
 and the unprojected branch adds a `warnings[]` line naming `surface` as the remedy. Before this,
 an unprojected batch and a seated one produced identical responses.
@@ -236,7 +236,7 @@ naming a surface is the whole opt-in. `projectToGround:true` with no `surface` i
 `INVALID_SURFACE_SPEC`, never a guess at a preset.
 
 `placed[]` carries one row per instance on **both** branches — `{index, x, y, z, pitch, yaw, roll,
-alignedToNormal}`, capped at 32 with `placedTruncated` — because an unprojected batch still has a
+scaleX, scaleY, scaleZ, zOffset, alignedToNormal}`, capped at 32 with `placedTruncated` — because an unprojected batch still has a
 rotation. While projecting the row also carries `deltaZCm` and `groundProvenance`, and the
 response adds `projectedCount` and `surfacePreset`. `deltaZCm` is the signed drop from the
 requested `z`, which is what distinguishes a request that already sat on the surface from one that
@@ -266,9 +266,16 @@ is applied only while projecting. The order and the `FOLIAGE_NoRandomYaw` flag o
 `RandomYaw:false` branch are the engine's own `FPotentialInstance::PlaceInstance`. The `rotation`
 block echoes what the type asked for (`randomYaw`, `randomPitchAngleDeg`, `alignToNormal`,
 `alignMaxAngleDeg`) next to the **measured** `alignedCount`, and an `AlignToNormal` the verb could
-not honour — no surface, so no normal — is stated in `warnings[]` rather than dropped. Instance
-**scale and ZOffset are still hardcoded** to 1 and 0: the type's `ScaleX/Y/Z` and `ZOffset` ranges
-are not read here. Use `foliage.add_instances` when you need per-instance scale.
+not honour — no surface, so no normal — is stated in `warnings[]` rather than dropped.
+
+**Scale and Z offset come from the foliage type too.** Each instance's scale is drawn from the
+type's `ScaleX/Y/Z` ranges under its `Scaling` mode (`UFoliageType::GetRandomScale`, as engine
+painting does), so `foliage.add_type {minScale, maxScale}` is honoured. `ZOffset` is drawn from the
+type's range and applied the engine's way: along the instance's own up axis, after seating and
+`AlignToNormal`, scaled by the instance's Z scale. The `scale` block echoes the ranges (`scaling`,
+`scaleX`/`scaleY`/`scaleZ` as `{min, max}`), `zOffset` echoes the offset range, and `placed[]`
+carries the values actually written. Use `foliage.add_instances` when you need caller-chosen
+per-instance scale.
 
 **Painting rebuilds the HISM cluster tree on both branches, and reports the result.** The engine's
 add path suppresses that rebuild and does not restore it. What used to save the **projecting**

@@ -778,3 +778,85 @@ bool FEqsCreateOverwriteClearsInPlaceTest::RunTest(const FString& Parameters)
     return true;
 }
 
+
+// B-eqs-authoring-verbs-saved-echoes-request: a fresh eqs.create only marks the new package for
+// save and must report that measured state, never saved:true; add_generator, add_test,
+// set_test_filter and set_test_scoring with save:true must actually write the package and say so.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEqsAuthoringVerbsMeasureSaveTest,
+    "PinWright.eqs.AuthoringVerbsMeasureSave",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEqsAuthoringVerbsMeasureSaveTest::RunTest(const FString& Parameters)
+{
+    const FString QueryPackagePath = TestEqsTestEditingHelpers::MakeScratchEqsPackagePath(TEXT("EQS_MeasuredSave"));
+
+    // save defaults to true on eqs.create; a brand-new asset is deferred, not written.
+    TSharedPtr<FJsonObject> CreatePayload = MakeShared<FJsonObject>();
+    CreatePayload->SetStringField(TEXT("name"), FPackageName::GetLongPackageAssetName(QueryPackagePath));
+    CreatePayload->SetStringField(TEXT("path"), FPackageName::GetLongPackagePath(QueryPackagePath));
+    FTestResponseCapture CreateCapture;
+    if (!InvokeEqsHandler(*this, TEXT("eqs.create"), CreatePayload, CreateCapture) || !CreateCapture.Result.IsValid())
+    {
+        CleanupTestAsset(QueryPackagePath);
+        return false;
+    }
+    TestTrue(TEXT("create: saveRequested"), CreateCapture.Result->GetBoolField(TEXT("saveRequested")));
+    TestTrue(TEXT("create: markedForSave"), CreateCapture.Result->GetBoolField(TEXT("markedForSave")));
+    TestFalse(TEXT("create: saved is measured, not echoed"), CreateCapture.Result->GetBoolField(TEXT("saved")));
+    TestTrue(TEXT("create: pendingFlush"), CreateCapture.Result->GetBoolField(TEXT("pendingFlush")));
+    TestFalse(TEXT("create: nothing on disk yet"), FPackageName::DoesPackageExist(QueryPackagePath));
+
+    UEnvQuery* Query = LoadObject<UEnvQuery>(nullptr, *CreateCapture.Result->GetStringField(TEXT("queryPath")));
+    if (!TestNotNull(TEXT("Created EQS query is loadable"), Query))
+    {
+        CleanupTestAsset(QueryPackagePath);
+        return false;
+    }
+
+    auto ExpectWritten = [this, Query, &QueryPackagePath](const TCHAR* Verb, const TSharedPtr<FJsonObject>& Payload)
+    {
+        Payload->SetStringField(TEXT("queryPath"), Query->GetPathName());
+        Payload->SetBoolField(TEXT("save"), true);
+        FTestResponseCapture Capture;
+        if (!InvokeEqsHandler(*this, Verb, Payload, Capture) || !Capture.Result.IsValid())
+        {
+            return;
+        }
+        FString SaveState;
+        TestTrue(FString::Printf(TEXT("%s: response carries saveState"), Verb), Capture.Result->TryGetStringField(TEXT("saveState"), SaveState));
+        TestEqual(FString::Printf(TEXT("%s: saveState is written"), Verb), SaveState, FString(TEXT("written")));
+        TestTrue(FString::Printf(TEXT("%s: saved"), Verb), Capture.Result->GetBoolField(TEXT("saved")));
+        TestFalse(FString::Printf(TEXT("%s: package is clean after the save"), Verb), Query->GetPackage()->IsDirty());
+        TestTrue(FString::Printf(TEXT("%s: package is on disk"), Verb), FPackageName::DoesPackageExist(QueryPackagePath));
+    };
+
+    TSharedPtr<FJsonObject> AddGenerator = MakeShared<FJsonObject>();
+    AddGenerator->SetStringField(TEXT("generatorType"), TEXT("OnCircle"));
+    ExpectWritten(TEXT("eqs.add_generator"), AddGenerator);
+
+    TSharedPtr<FJsonObject> AddTest = MakeShared<FJsonObject>();
+    AddTest->SetNumberField(TEXT("generatorIndex"), 0);
+    AddTest->SetStringField(TEXT("testType"), TEXT("distance"));
+    AddTest->SetStringField(TEXT("purpose"), TEXT("filter_and_score"));
+    ExpectWritten(TEXT("eqs.add_test"), AddTest);
+
+    TSharedPtr<FJsonObject> Filter = MakeShared<FJsonObject>();
+    Filter->SetStringField(TEXT("kind"), TEXT("minimum"));
+    Filter->SetNumberField(TEXT("min"), 125.0);
+    TSharedPtr<FJsonObject> SetFilter = MakeShared<FJsonObject>();
+    SetFilter->SetNumberField(TEXT("generatorIndex"), 0);
+    SetFilter->SetNumberField(TEXT("testIndex"), 0);
+    SetFilter->SetObjectField(TEXT("filter"), Filter);
+    ExpectWritten(TEXT("eqs.set_test_filter"), SetFilter);
+
+    TSharedPtr<FJsonObject> Scoring = MakeShared<FJsonObject>();
+    Scoring->SetStringField(TEXT("equation"), TEXT("inverse_linear"));
+    TSharedPtr<FJsonObject> SetScoring = MakeShared<FJsonObject>();
+    SetScoring->SetNumberField(TEXT("generatorIndex"), 0);
+    SetScoring->SetNumberField(TEXT("testIndex"), 0);
+    SetScoring->SetObjectField(TEXT("scoring"), Scoring);
+    ExpectWritten(TEXT("eqs.set_test_scoring"), SetScoring);
+
+    CleanupTestAsset(QueryPackagePath);
+    return true;
+}

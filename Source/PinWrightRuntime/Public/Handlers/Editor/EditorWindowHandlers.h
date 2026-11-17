@@ -30,4 +30,13 @@ namespace EditorWindowHandlers
     // when present but malformed.
     PINWRIGHTRUNTIME_API bool ParseAspectParam(const FHandlerContext& Ctx, bool& bHasAspect, double& Ratio, FString& OutError);
     PINWRIGHTRUNTIME_API TSharedPtr<FJsonObject> MakePointObject(const FVector2f& P);
+
+    // editor.close_window's guard, pure so it is testable against the real root window without
+    // ever closing it. Closing a window destroys its children too, so Target is refused when it IS
+    // or CONTAINS the root window (quits the editor) or any game-viewport window (ends the session).
+    enum class ECloseWindowRefusal : uint8 { None, MainFrame, GameViewport };
+    PINWRIGHTRUNTIME_API ECloseWindowRefusal ClassifyCloseWindowTarget(
+        const TSharedRef<SWindow>& Target,
+        const TSharedPtr<SWindow>& RootWindow,
+        const TArray<TSharedRef<SWindow>>& GameViewportWindows);
 }

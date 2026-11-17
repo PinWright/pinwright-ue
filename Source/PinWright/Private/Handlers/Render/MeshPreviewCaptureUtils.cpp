@@ -81,6 +81,7 @@ namespace
         Out.ExposureMode = Request.Exposure.Mode;
         Out.bExposurePinRequested = Request.Exposure.WantsPin();
         Out.bExposurePinned = Metadata.bExposurePinned;
+        Out.ExposurePinBlockedReason = Metadata.ExposurePinBlockedReason;
         Out.Ev100Requested = Request.Exposure.Ev100;
         Out.bExposureFixedApplied = Metadata.bExposurePinned;
         Out.Ev100Applied = Metadata.ExposureEv100Applied;

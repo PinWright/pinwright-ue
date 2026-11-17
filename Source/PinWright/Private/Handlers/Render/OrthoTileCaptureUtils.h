@@ -221,6 +221,9 @@ namespace PinWrightOrthoTiles
         // Why a requested pin does not govern the pixels. Empty when it does, or when none was
         // requested. Never a bare "failed".
         FString BlockedReason;
+        // True only when the requested `viewMode` is what left the show flags blocking the pin,
+        // so a warning may name the mode as the cause. Any other cause carries its own remedy.
+        bool bBlockedByRequestedViewMode = false;
     };
 
     // Solve the physical-camera fields for an absolute EV100.
@@ -249,6 +252,11 @@ namespace PinWrightOrthoTiles
     // RequestedViewModeKey empty means no view mode was asked for.
     FString DescribeExposureBlockedByShowFlags(bool bLighting, bool bPostProcessing,
         const FString& RequestedViewModeKey);
+
+    // Why the renderer would ignore an AEM_Manual pin on this scene capture although its settings
+    // and Lighting / PostProcessing flags are right, or empty when nothing does. Each reason ends
+    // with its own remedy, because pinWarning wraps it neutrally.
+    FString DescribeExposurePinBlockedByRenderer(const USceneCaptureComponent2D& Component);
 
     // ---------------------------------------------------------------------------------------
     // The `viewMode` override on a SCENE CAPTURE, which is not the viewport override

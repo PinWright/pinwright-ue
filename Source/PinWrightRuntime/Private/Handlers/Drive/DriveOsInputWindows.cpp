@@ -1,10 +1,11 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
-// Win32 SendInput backend for drive.click / drive.hover os_input. See DriveOsInputWindows.h.
+// Win32 SendInput backend for drive.click / drive.hover / drive.drag / drive.type / drive.key
+// os_input. See DriveOsInputWindows.h.
 //
-// NOT YET COMPILED OR RUN ON WINDOWS: written on a Linux host against the Win32 docs and the
-// UE 5.8 Windows application sources (F-drive-os-input-windows). The board ticket lists what a
-// Windows tester must verify.
+// COMPILES ON WINDOWS (UE 5.8, Win64) BUT HAS NOT BEEN RUN THERE: written on a Linux host against
+// the Win32 docs and the UE 5.8 Windows application sources (F-drive-os-input-windows). The board
+// ticket lists what a Windows tester must verify.
 //
 // Coordinates and DPI. Slate's absolute coordinates on Windows are virtual-desktop pixels in
 // the process's DPI-awareness space; the editor is per-monitor DPI aware, so they are physical
@@ -446,6 +447,154 @@ void DriveOsInputWindows::SendMotion(const FIntPoint& Point)
 void DriveOsInputWindows::SendButton(EDriveMouseButton Button, bool bPress)
 {
     DriveOsInputWindowsLocal::SendButtonEdge(Button, bPress);
+}
+
+uint32 DriveOsInputWindows::KeyEventFlags(const FDriveOsInput::FWinKeyEdge& Edge, uint16& OutVk, uint16& OutScan)
+{
+    uint32 Flags = Edge.bUp ? KEYEVENTF_KEYUP : 0;
+    if (Edge.Unicode != 0)
+    {
+        OutVk = 0;
+        OutScan = Edge.Unicode;
+        return Flags | KEYEVENTF_UNICODE;
+    }
+    // The virtual key carries the key's meaning whatever the layout (VK_A is Ctrl+A's A under a
+    // Cyrillic layout too); the scan code rides along for handlers that read it.
+    const uint32 Scan = ::MapVirtualKeyW(Edge.Vk, MAPVK_VK_TO_VSC_EX);
+    OutVk = Edge.Vk;
+    OutScan = static_cast<uint16>(Scan & 0xff);
+    if ((Scan & 0xff00) == 0xe000 || (Scan & 0xff00) == 0xe100)
+    {
+        Flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    return Flags;
+}
+
+namespace DriveOsInputWindowsLocal
+{
+    // See KeyStepMs in DriveOsInput.cpp.
+    constexpr int32 KeyStepMs = 8;
+
+    bool SendKeyEdge(const FDriveOsInput::FWinKeyEdge& Edge)
+    {
+        INPUT Input = {};
+        Input.type = INPUT_KEYBOARD;
+        uint16 Vk = 0;
+        uint16 Scan = 0;
+        Input.ki.dwFlags = DriveOsInputWindows::KeyEventFlags(Edge, Vk, Scan);
+        Input.ki.wVk = Vk;
+        Input.ki.wScan = Scan;
+        return ::SendInput(1, &Input, sizeof(INPUT)) == 1;
+    }
+
+    // Send Edges in order, each down edge only while this process owns the foreground window.
+    // On a refusal every key that went down is released (a release types nothing, and a key left
+    // down stays down for every application) and OutFailure says where typing stopped.
+    bool SendKeyEdgesGated(const TArray<FDriveOsInput::FWinKeyEdge>& Edges, const FString& Typed, const FString& NotTyped,
+        FDriveInjectFailure& OutFailure, TArray<FDriveOsInput::FWinKeyEdge>& InOutDown)
+    {
+        const auto ReleaseDown = [&InOutDown]()
+        {
+            for (int32 Index = InOutDown.Num() - 1; Index >= 0; --Index)
+            {
+                FDriveOsInput::FWinKeyEdge Up = InOutDown[Index];
+                Up.bUp = true;
+                SendKeyEdge(Up);
+            }
+            InOutDown.Reset();
+        };
+        for (const FDriveOsInput::FWinKeyEdge& Edge : Edges)
+        {
+            if (!Edge.bUp)
+            {
+                const HWND Foreground = ::GetForegroundWindow();
+                if (!FDriveOsInput::IsKeyboardFocusOwn(static_cast<uint64>(reinterpret_cast<UPTRINT>(Foreground)),
+                        WindowPid(Foreground), FPlatformProcess::GetCurrentProcessId()))
+                {
+                    ReleaseDown();
+                    FDriveOsInput::FailKeyboardFocus(static_cast<uint64>(reinterpret_cast<UPTRINT>(Foreground)),
+                        WindowPid(Foreground), WindowTitle(Foreground), /*bKeyboardGrabbed*/ false, Typed, NotTyped, OutFailure);
+                    return false;
+                }
+            }
+            if (!SendKeyEdge(Edge))
+            {
+                ReleaseDown();
+                WinFail(OutFailure, ErrorCodes::ERR_INPUT_FAILED,
+                    FString::Printf(TEXT("SendInput inserted no key event (UIPI blocks injection into an elevated foreground window, or the input desktop is not this session's); nothing more was sent. Typed: '%s'; not typed: '%s'."),
+                        *Typed, *NotTyped));
+                return false;
+            }
+            if (Edge.bUp)
+            {
+                InOutDown.RemoveAll([&Edge](const FDriveOsInput::FWinKeyEdge& Down)
+                    { return Down.Vk == Edge.Vk && Down.Unicode == Edge.Unicode; });
+            }
+            else
+            {
+                InOutDown.Add(Edge);
+            }
+        }
+        return true;
+    }
+}
+
+bool DriveOsInputWindows::TypeText(const FString& Text, FDriveInjectFailure& OutFailure)
+{
+    using namespace DriveOsInputWindowsLocal;
+    TArray<FString> Untypable;
+    for (int32 Index = 0; Index < Text.Len();)
+    {
+        int32 Len = 1;
+        if (FDriveOsInput::WinCharEdges(Text, Index, Len).IsEmpty())
+        {
+            Untypable.AddUnique(FString::Printf(TEXT("U+%04X"), static_cast<uint32>(Text[Index])));
+        }
+        Index += Len;
+    }
+    if (Untypable.Num() > 0)
+    {
+        WinFail(OutFailure, ErrorCodes::ERR_INVALID_ARGUMENT,
+            FString::Printf(TEXT("Text holds control characters no key types (%s; only \\n, \\r\\n and \\t press keys), so nothing was typed."),
+                *FString::Join(Untypable, TEXT(", "))));
+        return false;
+    }
+
+    const FDriveOsInput::FDisplayLock Lock(FDriveOsInput::DisplayLockPath(), FDriveOsInput::LockTimeoutSeconds);
+    if (!LockHeldOrFail(Lock, OutFailure))
+    {
+        return false;
+    }
+    TArray<FDriveOsInput::FWinKeyEdge> Down;
+    for (int32 Index = 0; Index < Text.Len();)
+    {
+        int32 Len = 1;
+        const TArray<FDriveOsInput::FWinKeyEdge> Edges = FDriveOsInput::WinCharEdges(Text, Index, Len);
+        if (!SendKeyEdgesGated(Edges, Text.Left(Index), Text.Mid(Index), OutFailure, Down))
+        {
+            return false;
+        }
+        Index += Len;
+        PacedWait(KeyStepMs);
+    }
+    return true;
+}
+
+bool DriveOsInputWindows::SendKey(uint32 Vk, bool bShift, EDriveModifierKeys Modifiers, EDriveKeyAction Action, FDriveInjectFailure& OutFailure)
+{
+    using namespace DriveOsInputWindowsLocal;
+    const FDriveOsInput::FDisplayLock Lock(FDriveOsInput::DisplayLockPath(), FDriveOsInput::LockTimeoutSeconds);
+    if (!LockHeldOrFail(Lock, OutFailure))
+    {
+        return false;
+    }
+    TArray<FDriveOsInput::FWinKeyEdge> Down;
+    if (!SendKeyEdgesGated(FDriveOsInput::WinChordEdges(Vk, bShift, Modifiers, Action), FString(), FString(), OutFailure, Down))
+    {
+        return false;
+    }
+    PacedWait(KeyStepMs);
+    return true;
 }
 
 #endif // PLATFORM_WINDOWS

@@ -762,17 +762,6 @@ void UPinWrightRuntimeSubsystem::HandleJobEvent(
     }
     const FString RequestId = *RequestIdPtr;
 
-    // Event text: prefer the payload's message, fall back to the event name.
-    FString Message;
-    if (Payload.IsValid())
-    {
-        Payload->TryGetStringField(TEXT("message"), Message);
-    }
-    if (Message.IsEmpty())
-    {
-        Message = Event;
-    }
-
     const bool bTerminal = Event == TEXT("completed") ||
                            Event == TEXT("failed") ||
                            Event == TEXT("cancelled");
@@ -781,13 +770,22 @@ void UPinWrightRuntimeSubsystem::HandleJobEvent(
         // Resolving the completion closes the stream; drop the mapping first so a
         // reentrant event for the same ticket can't double-resolve.
         StreamingJobRequests.Remove(TicketId);
-        const bool bSuccess = Event == TEXT("completed");
+        const FJobRegistry::FTerminalResponse Response =
+            FJobRegistry::MakeTerminalResponse(TicketId, Event, Payload, ResultOrNull);
         SendAutomationResponse(
-            RequestId, bSuccess, Message, ResultOrNull,
-            bSuccess ? FString()
-                     : (Event == TEXT("cancelled") ? TEXT("JOB_CANCELLED")
-                                                   : TEXT("JOB_FAILED")));
+            RequestId, Response.bSuccess, Response.Message, Response.Result, Response.ErrorCode);
         return;
+    }
+
+    // Progress text: prefer the payload's message, fall back to the event name.
+    FString Message;
+    if (Payload.IsValid())
+    {
+        Payload->TryGetStringField(TEXT("message"), Message);
+    }
+    if (Message.IsEmpty())
+    {
+        Message = Event;
     }
 
     // Non-terminal (started/progress): emit a notifications/progress frame.

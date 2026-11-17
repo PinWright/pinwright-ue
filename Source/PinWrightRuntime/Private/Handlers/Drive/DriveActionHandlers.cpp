@@ -60,9 +60,9 @@
     RPC_PARAM_DEF("mark_cap", "number", "Max interactables given a visible mark in the observation screenshot (default 50).", "50"), \
     RPC_PARAM_DEF("journal_since", "number", "Cursor to read journal from when include_journal is set (default 0).", "0")
 
-// The os_input opt-in, declared only on the MOUSE verbs that implement it (drive.click,
-// drive.hover, drive.drag) so the dispatcher's allowlist refuses it everywhere else — notably drive.key,
-// whose OS path is not implemented (XTEST keys do reach the editor; see FDriveOsInput).
+// The os_input opt-in, declared only on the verbs that implement it (drive.click, drive.hover,
+// drive.drag, drive.type, drive.key) so the dispatcher's allowlist refuses it everywhere else
+// (drive.scroll).
 #define DRIVE_OS_INPUT_PARAM \
     RPC_PARAM_DEF("os_input", "boolean", \
         "Inject through the OS instead of Slate: real X11/XTEST pointer events, so the input " \
@@ -93,7 +93,18 @@
         "active; then moves the pointer in and waits ~1s for the editor to report it inside: " \
         "INPUT_FAILED, nothing pressed, when it does not; drive.click also refuses INPUT_FAILED " \
         "when the active window changes during the motion. Hover skips the active wait. " \
-        "Mouse only; drive.key has no os_input. Blocks the editor for ~0.5s while the motion " \
+        "drive.type / drive.key send real key events instead (XTEST / SendInput); any focusing " \
+        "click stays Slate's. Every key press first checks that the keyboard focus is this " \
+        "editor's (X input focus on a window with this editor's _NET_WM_PID and no other client's " \
+        "keyboard grab; Windows: the foreground window): TARGET_NOT_FOCUSED (focus_window_id, " \
+        "focus_window, focus_pid, keyboard_grabbed, typed, not_typed, recovery) otherwise, and a " \
+        "pressed key is always released. On X11 a character or key is pressed in whichever XKB " \
+        "layout group carries it (the group locked for it, the user's group and Caps Lock restored " \
+        "after; the keymap is never changed), so Cyrillic text types under a Latin layout and " \
+        "ctrl+A selects all under a Cyrillic one; text with a character on no group is refused " \
+        "INVALID_ARGUMENT (untypable) before any key. Windows types text as Unicode characters " \
+        "(KEYEVENTF_UNICODE) and keys as virtual keys. ~8ms per key. " \
+        "Blocks the editor for ~0.5s while the motion " \
         "path and button hold are paced. The response's input_path reports which path ran; " \
         "os_input results carry session (x11 | wayland), and on wayland (XWayland, delivery " \
         "unverified) a warning.", \
@@ -264,6 +275,7 @@ REGISTER_RPC_HANDLER("drive.type", "drive",
     RPC_PARAMS(
         RPC_PARAM_REQ("handle", "string", "Handle of the input element to type into."),
         RPC_PARAM_REQ("text", "string", "Text to type one character at a time."),
+        DRIVE_OS_INPUT_PARAM,
         DRIVE_COMMON_ACTION_PARAMS
     ))
 {
@@ -278,11 +290,16 @@ REGISTER_RPC_HANDLER("drive.type", "drive",
         return true;
     }
 
+    bool bOsInput = false;
+    if (!ResolveOsInput(Ctx, bOsInput)) return true;
+
     // Keys and characters go to whatever holds keyboard focus, so type only once the target holds
     // it. A field already focused is not clicked again: the click would clear a ctrl+A selection
     // and move the caret. A click that left focus on another widget is refused, not typed into it.
+    // With os_input the focusing click stays Slate's, because the focus check after it must see its
+    // effect in the same call; the characters are real key events.
     FDriveActionCommon::RunAction(Ctx, Handle,
-        [Text, Handle](const FVector2D& Center, const TSharedPtr<SWidget>& Target, FDriveInjectFailure& Failure)
+        [Text, Handle, bOsInput](const FVector2D& Center, const TSharedPtr<SWidget>& Target, FDriveInjectFailure& Failure)
         {
             if (!Target.IsValid())
             {
@@ -302,8 +319,9 @@ REGISTER_RPC_HANDLER("drive.type", "drive",
                 Failure.Details->SetStringField(TEXT("focused_widget"), Focused);
                 return false;
             }
-            return FDriveInput::TypeString(Text);
-        });
+            return bOsInput ? FDriveOsInput::TypeText(Text, Failure) : FDriveInput::TypeString(Text);
+        },
+        bOsInput ? FDriveOsInput::InputPathLabel() : nullptr, nullptr, /*bPress=*/true, /*bKeyboard=*/true);
     return true;
 }
 
@@ -317,6 +335,7 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
         RPC_PARAM_OPT("handle", "string", "Optional element to click for focus before the key."),
         RPC_PARAM_OPT("modifiers", "string", "Modifier keys to hold, e.g. \"ctrl+shift\" (shift/ctrl/alt/cmd)."),
         RPC_PARAM_DEF("action", "string", "Key edge: press | down | up (default press).", "press"),
+        DRIVE_OS_INPUT_PARAM,
         DRIVE_COMMON_ACTION_PARAMS
     ))
 {
@@ -339,6 +358,9 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
         return true;
     }
 
+    bool bOsInput = false;
+    if (!ResolveOsInput(Ctx, bOsInput)) return true;
+
     const EDriveModifierKeys Modifiers = ParseModifiers(Ctx.GetString(TEXT("modifiers")));
     const EDriveKeyAction Action = ParseKeyAction(Ctx.GetString(TEXT("action"), TEXT("press")));
 
@@ -350,16 +372,21 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
     // A chord's modifiers always reach Slate as key events and event flags; whether the platform
     // modifier state (FSlateApplication::GetModifierKeys) held them too is read back at the key's
     // down edge and reported, because handlers that read only that state see a bare key without it.
+    // Real key events (os_input) reach Slate only on a later pump, so there is nothing to read back.
     const bool bReportPlatformModifiers =
-        Modifiers != EDriveModifierKeys::None && Action != EDriveKeyAction::Up;
+        !bOsInput && Modifiers != EDriveModifierKeys::None && Action != EDriveKeyAction::Up;
     const TSharedPtr<FJsonObject> InjectFields = bReportPlatformModifiers ? TSharedPtr<FJsonObject>(MakeShared<FJsonObject>()) : nullptr;
 
     FDriveActionCommon::RunAction(Ctx, Handle,
-        [Key, Modifiers, Action, bHasHandle, InjectFields](const FVector2D& Center, FDriveInjectFailure&)
+        [Key, Modifiers, Action, bHasHandle, InjectFields, bOsInput](const FVector2D& Center, FDriveInjectFailure& Failure)
         {
             if (bHasHandle)
             {
                 FDriveInput::ClickAt(Center);
+            }
+            if (bOsInput)
+            {
+                return FDriveOsInput::SendKey(Key, Modifiers, Action, Failure);
             }
             bool bPlatformHeld = false;
             const bool bInjected = FDriveInput::PressKey(Key, Modifiers, Action, &bPlatformHeld);
@@ -373,7 +400,7 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
                 }
             }
             return bInjected;
-        }, nullptr, InjectFields);
+        }, bOsInput ? FDriveOsInput::InputPathLabel() : nullptr, InjectFields, /*bPress=*/true, /*bKeyboard=*/true);
     return true;
 }
 

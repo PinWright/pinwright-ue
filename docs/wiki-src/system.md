@@ -28,6 +28,10 @@ Long-running handlers (`system.run_tests`, `level.build_lighting`, `asset.dump_f
 `Accept: text/event-stream` defaults to block-and-stream: the completed result arrives with SSE
 progress. `args: {wait: false}` returns the ticket immediately; plain-JSON clients always get it
 immediately. Observe completion in `Saved/PinWright/jobs.jsonl` or via `system.job_status`.
+A streamed job that fails ends with the job's own error code (`[TESTS_FAILED] ...`; a job whose
+error is a sentence rather than a code gets `JOB_FAILED` with that sentence as the message) and its
+result as the error payload; a cancelled one ends with `JOB_CANCELLED`. Every streamed terminal reply
+carries `ticket_id`.
 
 **Immediate response shape**
 
@@ -89,7 +93,7 @@ only, so cross-session lines would reference dangling IDs; every session starts 
 
 | Method | Bound to |
 |---|---|
-| `system.run_tests` | `IAutomationControllerManager::OnTestsComplete` (exact names); filter mode also polls the controller state; or a bounded child process per isolated group |
+| `system.run_tests` | `IAutomationControllerManager::OnTestsComplete` after the selection resolves to test names; or a bounded child process per isolated group |
 | `level.build_lighting` | `FEditorDelegates::OnLightingBuildSucceeded/Failed/Kept` |
 | `lighting.build_lighting` | same lighting delegates |
 | `level.build_navigation`, `navigation.rebuild_navigation` | poll `UNavigationSystemV1::IsNavigationBuildInProgress` |
@@ -239,20 +243,27 @@ one. Asserting is opt-in — a call with no `_expect_editor` behaves exactly as 
 
 Run UE automation tests as a long-running job. Use one selection mode:
 
-- `filter: "PinWright"` — legacy broad substring/filter selection through UE's console automation command.
+- `filter: "PinWright"` — test-name patterns with the grammar of UE's `Automation RunTests` console command.
 - `test: "PinWright.system.run_tests.ValidParamsNoCrash"` — one exact full test name.
 - `tests: ["Test.Full.Name.A", "Test.Full.Name.B"]` — multiple exact full test names.
 
-`filter` is mutually exclusive with `test` and `tests`. Exact-name runs return `requestedTests`,
-`resolvedTests`, and `missingTests`; if none resolve, the job fails deterministically instead of
-waiting for UE's completion delegate.
+`filter` is mutually exclusive with `test` and `tests`; with no selector the job runs every test
+(UE's `Automation RunAll` set, Stress and Negative included).
 
-A `filter` (or no-selector RunAll) job ends on `OnTestsComplete`, or when UE's automation
-controller leaves its running state after the run started (the condition behind the console path's
-`Automation Test Queue Empty <N> tests performed` line); `has_errors` comes from the controller's
-reports. A filter that matches nothing never starts a run and never fires `OnTestsComplete`, so a
-run that has not started within 90 s (no match, or worker discovery failed) fails with
-`NO_TESTS_MATCHED` instead of staying `running`.
+A filter is resolved to test names before anything runs, by the engine's own matcher with the
+console command's grammar: `+` separates patterns, each a case-insensitive substring of the full
+test name; `^` anchors a pattern at the start and `$` at the end; `StartsWith:Prefix` matches names
+under `Prefix.`; `Group:Name` uses that group's filters from the project's automation-controller
+settings. A filter with no pattern at all (only `+` and spaces), or a `Group:` naming no configured
+group, is refused with `INVALID_PARAMS` (the console command would drop that group and run the rest).
+
+Every in-process run (exact names, filter, RunAll) then runs exactly the resolved names and ends on
+`OnTestsComplete`. Its result carries `has_errors` (from the controller's reports),
+`requestedTests` (exact-name mode only), `resolvedTests`, `missingTests` (requested names with no
+such test), the counts `succeeded`, `failed`, `skipped`, `notRun` (not run or unfinished), and
+`testResults[]` with each test's `name` and `state` (`success`, `fail`, `skipped`, `notRun`,
+`inProcess`). A selection that resolves no test fails with `NO_TESTS_MATCHED` instead of waiting for
+a completion that never comes; failing tests end the job `TESTS_FAILED` with the same result.
 
 Only one `system.run_tests` job may own the process-wide UE automation controller at a time. A
 second request is refused with `AUTOMATION_RUN_IN_PROGRESS` until the current ticket is terminal;

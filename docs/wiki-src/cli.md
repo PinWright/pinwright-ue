@@ -2,22 +2,26 @@
 
 Drive PinWright from a shell with `Content/Python/pinwright_cli.py`, without an MCP client, including several editors or `-game` processes of one project at once.
 
-Run it on Unreal's bundled Python (standard library only, like `mcp_proxy.py`): `<Engine>/Engine/Binaries/ThirdParty/Python3/Win64/python.exe` on Windows, `.../Python3/Linux/bin/python3` on Linux. It reuses the stdio proxy's transport, probe, error codes and launch path (`mcp_proxy.Proxy`, `pinwright_supervisor`), so results and refusals are the same as the MCP tools'.
+Run it on Unreal's bundled Python (standard library only, like `mcp_proxy.py`): `<Engine>/Engine/Binaries/ThirdParty/Python3/Win64/python.exe` on Windows, `.../Python3/Linux/bin/python3` on Linux. Every command dispatches through the stdio proxy's own `mcp_proxy.Proxy.handle`, on a proxy bound to `Saved/PinWright/gateway-port` and `gateway-token` as the MCP server is, so the CLI and MCP have the same tools, guards, error codes and launch path (`pinwright_supervisor`). CLI and MCP have full parity: `tool <name>` runs any MCP tool, and the instance commands below are the MCP tools `editor_instance_list`, `call` with `instance`, `editor_instance_start` and `editor_instance_stop`.
 
 ## Commands
 
 | command | does |
 | --- | --- |
+| `tools` | every tool name with its `inputSchema` (the proxy's `tools/list`: `call` plus the proxy-local tools in [`mcp-transport`](mcp-transport.md)) |
+| `tool <name> [<args>]` | runs that MCP tool, e.g. `editor_start`, `editor_build`, `editor_run_tests`, `editor_list`; `<args>` as for `call`, default `{}`; `--timeout` (a forwarded `call`), `--raw`. An unknown name exits `2` |
 | `list` | every live PinWright process of the project, each probed (`state`: `alive`, `not_ready`, `not_running`, `unresponsive`, `blocked_on_modal`, `protocol_stale`) |
-| `call [--pid P \| --name N \| --port N] <method> [<args>]` | one RPC. `<args>` is a JSON object, `@file` or `-` (stdin); pass `{}` for a method without parameters. Without `<args>` it returns the method's wiki page reference, as `call` does over MCP. No selector: the primary editor |
-| `start --name N --mode visible\|offscreen\|headless --reason "<why>"` | launches an editor of this project on its own port and waits for readiness; optional `--game` (adds `-game`), `--port N` (default 0 = ephemeral), `--map`, `--timeout` (seconds, at most 3600), `--extra-arg=-Switch` (repeatable) |
-| `stop (--pid P \| --name N \| --port N)` | `editor.quit` (optional `--save`, `--discard`, `--force`, `--reason`), then waits up to 120 s for the endpoint to stop answering; never kills a process |
+| `call [--pid P \| --name N \| --port N] <method> [<args>]` | one RPC. `<args>` is a JSON object, `@file` or `-` (stdin); pass `{}` for a method without parameters. Without `<args>` it returns the method's wiki page reference, as `call` does over MCP. No selector: the primary editor through `gateway-port`, exactly as MCP `call`. `= tool call {"method", "args"[, "instance": {pid\|name\|port}]}` |
+| `start --name N --mode visible\|offscreen\|headless --reason "<why>"` | launches an editor of this project on its own port and waits for readiness; optional `--game` (adds `-game`), `--port N` (default 0 = ephemeral), `--map`, `--timeout` (seconds, at most 3600), `--extra-arg=-Switch` (repeatable). `= tool editor_instance_start` |
+| `stop (--pid P \| --name N \| --port N)` | `editor.quit` (optional `--save`, `--discard`, `--force`, `--reason`), then waits up to 120 s for the endpoint to stop answering; never kills a process. `= tool editor_instance_stop` |
 
 Global option: `--project <.uproject or folder>` (default: the project the plugin is installed in).
 
-Output is JSON on stdout: the tool result's `structuredContent` (`--raw` prints the whole result), or its text when it has none; an error's text also goes to stderr. Exit codes: `0` success, `1` refused (a JSON-RPC error, a result with `isError`, a refused or timed-out start, a stop that did not complete), `2` bad usage or no matching instance.
+Output is JSON on stdout: the tool result's `structuredContent` (`--raw` prints the whole result), or its text when it has none; an error's text also goes to stderr. Exit codes: `0` success, `1` refused (a JSON-RPC error, a result with `isError`, a refused or timed-out start, a stop that did not complete), `2` bad usage (an unknown tool, bad JSON; for `list`/`call`/`start`/`stop` also no instance matching a selector, `INVALID_ARGUMENTS`; no selector and no editor is `EDITOR_NOT_RUNNING`, exit `1`, as over MCP).
 
 Long-running verbs answer with a job ticket (the CLI never streams); poll with `call system.job_status '{"ticket_id": "..."}'`.
+
+**Blocking.** A command blocks as its MCP tool does: `start`, `tool editor_start` / `editor_restart` / `editor_instance_start` until readiness (up to `timeout`, 180 s by default), `wait: "exit"` until the process ends, `tool editor_run_tests` until the first test starts (up to 600 s), `stop` up to 120 s. An agent runs these as background shell jobs and polls (`list`, `tool editor_test_status`, `tool editor_build_status`) instead of holding its turn. Ctrl-C ends only the wait (`EDITOR_START_INTERRUPTED`, `EDITOR_RUN_INTERRUPTED`); the launched process is detached and keeps running.
 
 ## Instances
 
@@ -41,6 +45,10 @@ Requests carry `X-PinWright-Client: $PINWRIGHT_CLIENT_ID`, default `pinwright-cl
 ```sh
 PY="<Engine>/Engine/Binaries/ThirdParty/Python3/Win64/python.exe"
 CLI="<Project>/Plugins/PinWright/Content/Python/pinwright_cli.py"
+"$PY" "$CLI" tools
+"$PY" "$CLI" tool editor_list
+"$PY" "$CLI" tool editor_build '{"reason": "rebuild after header edit"}'
+"$PY" "$CLI" tool editor_start '{"mode": "headless", "reason": "suite prep"}'   # the primary editor
 "$PY" "$CLI" start --name a --mode offscreen --reason "parallel playtest A" --map /Game/Maps/Test
 "$PY" "$CLI" start --name b --mode headless --reason "parallel playtest B" --game
 "$PY" "$CLI" list

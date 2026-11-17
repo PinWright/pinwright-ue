@@ -264,6 +264,64 @@ bool FActorPreviewExistingActorTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPreviewExposurePinTest,
+    "PinWright.render.capture_actor_preview.ExposurePinChangesLuminance",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FActorPreviewExposurePinTest::RunTest(const FString& Parameters)
+{
+    using namespace TestActorPreviewCaptureHelpers;
+    if (SkipWithoutGpu(*this))
+    {
+        return true;
+    }
+    // A pinned EV100 that never reached the tonemapper left EV -1 and EV 6 frames byte-identical
+    // while both reported pinned:true. Direction only: the absolute gain differs across engines.
+    FPreviewScene::ConstructionValues Values;
+    Values.SetCreatePhysicsScene(false).ShouldSimulatePhysics(false).SetTransactional(false)
+        .SetLightRotation(FRotator(-40.0f, 180.0f, 0.0f));
+    FPreviewScene Scene(Values);
+    AStaticMeshActor* Subject = SpawnCube(Scene.GetWorld(), FVector::ZeroVector);
+    if (!TestNotNull(TEXT("subject spawned"), Subject))
+    {
+        return false;
+    }
+
+    PinWrightActorPreviewCapture::FActorCaptureRequest Request;
+    Request.Actor = Subject;
+    Request.Capture.Width = 64;
+    Request.Capture.Height = 64;
+    Request.Capture.Exposure.Mode = PinWrightRenderCapture::EExposureRequestMode::Fixed;
+    Request.bWriteFile = false;
+    Request.bMeasureCoverage = false;
+    Request.OrbitAzimuth = 0.0f;
+    Request.OrbitElevation = 0.0f;
+
+    double Mean[2] = {0.0, 0.0};
+    const float Ev100[2] = {-1.0f, 6.0f};
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        Request.Capture.Exposure.Ev100 = Ev100[Index];
+        PinWrightActorPreviewCapture::FActorCaptureOutput Output;
+        FString Code;
+        FString Message;
+        if (!TestTrue(*FString::Printf(TEXT("capture at EV100 %.0f: %s %s"), Ev100[Index], *Code, *Message),
+                PinWrightActorPreviewCapture::CaptureActorPreview(Request, Output, Code, Message)))
+        {
+            return false;
+        }
+        TestTrue(*FString::Printf(TEXT("EV100 %.0f reports pinned (%s)"), Ev100[Index],
+                *Output.Capture.ExposurePinBlockedReason),
+            Output.Capture.bExposurePinned);
+        Mean[Index] = Output.Capture.ImageStats.MeanLuminance;
+    }
+    TestTrue(*FString::Printf(TEXT("EV100 -1 is brighter than EV100 6 (mean luminance %f vs %f)"),
+            Mean[0], Mean[1]),
+        Mean[0] > Mean[1]);
+    Scene.GetWorld()->EditorDestroyActor(Subject, false);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPreviewChildActorTest,
     "PinWright.render.capture_actor_preview.ChildActorComponentPartsAreDrawn",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

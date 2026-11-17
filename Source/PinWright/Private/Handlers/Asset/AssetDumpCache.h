@@ -16,6 +16,8 @@ namespace AssetDumpCache
     //    material-instance ExpressionGUIDs are dropped as non-semantic.
     // 4: every text sidecar is written with LF line ends on every platform (a Windows sweep
     //    wrote CRLF), so a mirror written before this differs byte-for-byte on Windows.
+    //    Exception (no version bump): an existing sidecar whose first line ends in CRLF is
+    //    compared and rewritten as CRLF, so a CRLF-committed mirror keeps its line ends.
     inline constexpr int32 AssetDumpCoreVersion = 4;
     inline constexpr int32 AssetDumpDefaultAspectVersion = 1;
 

@@ -530,8 +530,11 @@ namespace PinWrightEQS
             McpSafeAssetSave(Query);
         }
 
+        // A brand-new asset is only marked for save (writing it immediately is the 5.7+
+        // bulkdata-corruption vector McpSafeAssetSave documents), so report the measured
+        // mark-dirty verdict rather than echoing the request.
         TSharedPtr<FJsonObject> Result = MakeQueryResult(Query);
-        Result->SetBoolField(TEXT("saved"), bSave);
+        AddMarkDirtySaveReport(Result, Query, bSave);
         Result->SetBoolField(TEXT("overwritten"), false);
         Ctx.SendSuccess(Result);
         return true;
@@ -579,17 +582,11 @@ namespace PinWrightEQS
         Option->Generator = Generator;
         const int32 GeneratorIndex = Query->GetOptionsMutable().Add(Option);
         Query->MarkPackageDirty();
-        if (bSave)
-        {
-            McpSafeAssetSave(Query);
-        }
 
         TSharedPtr<FJsonObject> Result = MakeQueryResult(Query);
         Result->SetNumberField(TEXT("generatorIndex"), GeneratorIndex);
         Result->SetStringField(TEXT("generatorClass"), GeneratorClass->GetPathName());
-        Result->SetBoolField(TEXT("saved"), bSave);
-        Ctx.SendSuccess(Result);
-        return true;
+        return SendMutationWithSaveReport(Ctx, Query, bSave, Result, TEXT("EQS generator added"));
     }
 
     bool HandleAddTest(FHandlerContext& Ctx)
@@ -642,19 +639,13 @@ namespace PinWrightEQS
         Test->TestPurpose = ParsePurpose(Purpose);
         const int32 TestIndex = Option->Tests.Add(Test);
         Query->MarkPackageDirty();
-        if (bSave)
-        {
-            McpSafeAssetSave(Query);
-        }
 
         TSharedPtr<FJsonObject> Result = MakeQueryResult(Query);
         Result->SetNumberField(TEXT("generatorIndex"), GeneratorIndex);
         Result->SetNumberField(TEXT("testIndex"), TestIndex);
         Result->SetStringField(TEXT("testClass"), TestClass->GetPathName());
         Result->SetStringField(TEXT("purpose"), Purpose);
-        Result->SetBoolField(TEXT("saved"), bSave);
-        Ctx.SendSuccess(Result);
-        return true;
+        return SendMutationWithSaveReport(Ctx, Query, bSave, Result, TEXT("EQS test added"));
     }
 
     bool HandleSetContextClass(FHandlerContext& Ctx)
@@ -893,18 +884,12 @@ namespace PinWrightEQS
         }
 
         Query->MarkPackageDirty();
-        if (bSave)
-        {
-            McpSafeAssetSave(Query);
-        }
 
         TSharedPtr<FJsonObject> Result = MakeQueryResult(Query);
         Result->SetNumberField(TEXT("generatorIndex"), GeneratorIndex);
         Result->SetNumberField(TEXT("testIndex"), TestIndex);
         Result->SetStringField(TEXT("filterKind"), Kind);
-        Result->SetBoolField(TEXT("saved"), bSave);
-        Ctx.SendSuccess(Result);
-        return true;
+        return SendMutationWithSaveReport(Ctx, Query, bSave, Result, TEXT("EQS test filter changed"));
     }
 
     bool HandleSetTestScoring(FHandlerContext& Ctx)
@@ -1018,17 +1003,11 @@ namespace PinWrightEQS
         }
 
         Query->MarkPackageDirty();
-        if (bSave)
-        {
-            McpSafeAssetSave(Query);
-        }
 
         TSharedPtr<FJsonObject> Result = MakeQueryResult(Query);
         Result->SetNumberField(TEXT("generatorIndex"), GeneratorIndex);
         Result->SetNumberField(TEXT("testIndex"), TestIndex);
-        Result->SetBoolField(TEXT("saved"), bSave);
-        Ctx.SendSuccess(Result);
-        return true;
+        return SendMutationWithSaveReport(Ctx, Query, bSave, Result, TEXT("EQS test scoring changed"));
     }
 
     bool HandleSetTestPurpose(FHandlerContext& Ctx)

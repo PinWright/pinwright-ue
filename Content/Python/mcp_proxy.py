@@ -21,8 +21,24 @@ proxy - a terminal EDITOR_PLUGIN_OUTDATED condition, never a retryable startup d
 `initialize` and `tools/list` are answered locally so the client connects and sees
 the tools even before the editor is running. The proxy-local lifecycle tools (`editor_start`,
 `editor_restart`, `editor_run_tests`, `editor_test_status`, `editor_list`, `editor_build`,
-`editor_build_status`) need no in-editor
-endpoint; the launch and supervision half lives in pinwright_supervisor.py.
+`editor_build_status`, `editor_instance_list`, `editor_instance_start`, `editor_instance_stop`)
+need no in-editor endpoint; the launch and supervision half lives in pinwright_supervisor.py.
+pinwright_cli.py is a command-line front end over this same Proxy (one implementation, two
+transports).
+
+Instances: besides the primary editor (the one gateway-port names), a project can run extra
+editors and -game processes on their own ports. Every serving process writes
+<Project>/Saved/PinWright/instances/<pid>.json ({pid, port, token, kind, project, startTime,
+reason, map, engine}) after it binds and deletes it on a clean shutdown (docs/runtime-module.md);
+a process launched with -SaveToUserDir writes it under <UserSettingsDir>/<ProjectName>/Saved/
+instead, which other checkouts of the same project name share, so a file there counts only when
+its `project` is this one. A file whose pid is gone, or belongs to a process started after the
+file was written (pid reuse), is stale. `call` with an `instance` selector ({pid} | {name} |
+{port}) reaches one of them with the token from its own file (the primary always with
+gateway-token); editor_instance_start names an instance it launches in
+Saved/PinWright/cli-names/<name>.json ({name, pid, mode, kind, reason, logPath, createdAt}).
+An instance file can only choose a loopback port and a token, and the token is only ever sent
+to that port.
 
 The editor publishes its actually-bound port to <Project>/Saved/PinWright/gateway-port.
 The proxy re-reads that file before every forwarded call and rebuilds the loopback URL
@@ -504,7 +520,7 @@ EDITOR_LIST_TOOL = {
         "project (.uproject, name, checkout directory), inferred mode, map, -Abslog path, "
         "PinWright gateway port, start time, and why it was launched. reason and launchedBy come "
         "from the -PinWrightLaunchReason / -PinWrightLaunchedBy switches PinWright's launch "
-        "tools (editor_start, editor_restart, editor_run_tests) put on the "
+        "tools (editor_start, editor_restart, editor_run_tests, editor_instance_start) put on the "
         "editor's command line; editors started any other way, including other repos' tooling, "
         "report reason:null, launchedBy:'unknown'. Read-only: never signals or stops anything."
     ),
@@ -564,6 +580,114 @@ EDITOR_BUILD_STATUS_TOOL = {
         "additionalProperties": False,
     },
 }
+
+# Selects one PinWright instance of this project: the `instance` argument of call and
+# editor_instance_stop.
+INSTANCE_SELECTOR_SCHEMA = {
+    "type": "object",
+    "description": (
+        "One live PinWright instance of this project, by exactly one of pid, name (given by "
+        "editor_instance_start or pinwright_cli.py start) or port; editor_instance_list shows "
+        "them. {} = the primary editor, found through the instance files."
+    ),
+    "properties": {
+        "pid": {"type": "integer"},
+        "name": {"type": "string"},
+        "port": {"type": "integer"},
+    },
+    "additionalProperties": False,
+}
+
+# Proxy-local tool: the live PinWright instances of this project, from their instance files.
+EDITOR_INSTANCE_LIST_TOOL = {
+    "name": "editor_instance_list",
+    "description": (
+        "List the live PinWright instances of this project: the primary editor (the one call "
+        "reaches by default) plus extra editors and -game processes started by "
+        "editor_instance_start, each from its instance file (Saved/PinWright/instances/<pid>.json) "
+        "and probed: pid, port, kind (editor/game), name, primary, state (alive, not_ready, "
+        "unresponsive, not_running, ...), reason, map. Pass one to call as instance {pid|name|port}. "
+        "Read-only."
+    ),
+    "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+}
+
+# Proxy-local tool: launch an extra editor or -game process of this project on its own port.
+EDITOR_INSTANCE_START_TOOL = {
+    "name": "editor_instance_start",
+    "description": (
+        "Start an extra editor, or a -game process, of this project on its own loopback port "
+        "(default ephemeral: -PinWrightPort=0) under a unique name, beside the primary editor, and "
+        "block until it reports operational readiness. Same launch path as editor_start (engine, "
+        "supervisor, memory cap, launch lock, capacity guards) but it does not need the primary "
+        "slot free. Reach it with call's instance {name}, stop it with editor_instance_stop. Logs to "
+        "Saved/Logs/<Project>-<name>.log unless extra_args has -Abslog. Refuses INSTANCE_IN_USE "
+        "while name is held by a live instance or port is served."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string",
+                     "description": "Required: [A-Za-z0-9][A-Za-z0-9_.-]{0,63}, unique per project."},
+            "mode": {"type": "string", "enum": ["visible", "offscreen", "headless"],
+                     "description": "Required, no default; same values as editor_start's mode."},
+            "reason": {"type": "string",
+                       "description": "Required, no default; same rules as editor_start's reason."},
+            "game": {"type": "boolean", "description": "Launch with -game (default false)."},
+            "port": {"type": "integer",
+                     "description": "Loopback port; default 0 = ephemeral (read from the "
+                                    "instance file once bound)."},
+            "map": {"type": "string", "description": "Startup map; same as editor_start's map."},
+            "timeout": {"type": "number",
+                        "description": "Readiness ceiling in seconds; same as editor_start's."},
+            "extra_args": {"type": "array", "items": {"type": "string"},
+                           "description": "Extra switches, appended verbatim."},
+        },
+        "required": ["name", "mode", "reason"],
+        "additionalProperties": False,
+    },
+}
+
+# Proxy-local tool: quit one instance through its own editor.quit. Never kills.
+EDITOR_INSTANCE_STOP_TOOL = {
+    "name": "editor_instance_stop",
+    "description": (
+        "Stop one PinWright instance of this project (an editor_instance_start instance, a -game "
+        "process, or the primary editor) through its own editor.quit, then wait up to 120s for its "
+        "endpoint to go down. Never kills anything. Refuses UNSAVED_CHANGES (relayed from "
+        "editor.quit) when packages are dirty and neither save nor discard is set; force only "
+        "passes editor.quit's EDITOR_IN_USE guard."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "instance": INSTANCE_SELECTOR_SCHEMA,
+            "reason": {"type": "string", "description": "Recorded in the exit log."},
+            "save": {"type": "boolean", "description": "Save dirty packages first."},
+            "discard": {"type": "boolean",
+                        "description": "Discard unsaved changes. Mutually exclusive with save."},
+            "force": {"type": "boolean", "description": "Past EDITOR_IN_USE only."},
+        },
+        "required": ["instance"],
+        "additionalProperties": False,
+    },
+}
+
+LOCAL_TOOLS = [EDITOR_START_TOOL, EDITOR_RESTART_TOOL, EDITOR_RUN_TESTS_TOOL,
+               EDITOR_TEST_STATUS_TOOL, EDITOR_LIST_TOOL, EDITOR_BUILD_TOOL,
+               EDITOR_BUILD_STATUS_TOOL, EDITOR_INSTANCE_LIST_TOOL, EDITOR_INSTANCE_START_TOOL,
+               EDITOR_INSTANCE_STOP_TOOL]
+
+
+def _call_tool_with_instance(tool):
+    """The `call` descriptor plus the proxy's own `instance` argument, which the proxy consumes
+    before forwarding (the editor rejects unknown argument fields)."""
+    schema = dict(tool.get("inputSchema") or {})
+    schema["properties"] = dict(schema.get("properties") or {}, instance=INSTANCE_SELECTOR_SCHEMA)
+    return dict(tool, inputSchema=schema, description=(tool.get("description") or "") + (
+        " instance ({pid}|{name}|{port}, see editor_instance_list) sends the call to that "
+        "PinWright instance of this project instead of the primary editor; the proxy consumes it."))
+
 
 def log(message):
     """Diagnostics go to stderr ONLY - stdout is reserved for MCP frames."""
@@ -2697,7 +2821,7 @@ def _build_lease_path(checkout_root):
 
 def running_build(checkout_root):
     """The build lease of this checkout (buildId, logPath, reason, project, startedAt, pid,
-    ownerPid: the MCP proxy that started it) while that editor_build still runs, else None."""
+    ownerPid: the MCP proxy or pinwright_cli process that started it) while that editor_build still runs, else None."""
     try:
         with open(_build_lease_path(checkout_root), encoding="utf-8") as fh:
             lease = json.load(fh)
@@ -2761,6 +2885,161 @@ def _owner_text(owner):
     return ", held by pid %s (launchedBy %s, mode %s, started %s, reason: %s)" % (
         owner["pid"], owner["launchedBy"], owner["mode"], owner["startTime"],
         owner["reason"] or "none recorded")
+
+
+INSTANCE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+PORT_SWITCH = "-PinWrightPort="
+# A process that started more than this after a file naming its pid was written is not its author.
+_PID_REUSE_SLACK_MS = 5000
+
+
+class InstanceSelectionError(Exception):
+    """No live instance, or several, match a selector. code: INSTANCE_NOT_FOUND | INSTANCE_AMBIGUOUS."""
+
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def _instance_url(port):
+    return "http://127.0.0.1:%d/mcp" % port
+
+
+def _is_port(value):
+    return isinstance(value, int) and not isinstance(value, bool) and 1 <= value <= 65535
+
+
+def _is_pid(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _pinwright_dir(project):
+    return os.path.join(os.path.dirname(project), "Saved", "PinWright")
+
+
+def _names_dir(project):
+    return os.path.join(_pinwright_dir(project), "cli-names")
+
+
+def _user_settings_dir():
+    """FPlatformProcess::UserSettingsDir(): %LOCALAPPDATA% on Windows, ~/.config/Epic on Linux."""
+    if sys.platform == "win32":
+        return os.environ.get("LOCALAPPDATA")
+    return os.path.join(os.path.expanduser("~"), ".config", "Epic")
+
+
+def _instance_dirs(project):
+    """(directory, shared) for each place a process of project writes its instance file: the
+    project's Saved/, and, for a process launched with -SaveToUserDir, FPaths::ProjectUserDir's
+    <UserSettingsDir>/<ProjectName>/Saved/. The second is shared by every checkout with the same
+    project name, so its files count only when their `project` is this one."""
+    dirs = [(os.path.join(_pinwright_dir(project), "instances"), False)]
+    user_dir = _user_settings_dir()
+    if user_dir:
+        name = os.path.splitext(os.path.basename(project))[0]
+        dirs.append((os.path.join(user_dir, name, "Saved", "PinWright", "instances"), True))
+    return dirs
+
+
+def _read_live_record(path, start_ms_fn):
+    """The JSON object at path when the pid it names is alive and started before the file was
+    written, else None."""
+    try:
+        written_ms = os.path.getmtime(path) * 1000
+        with open(path, encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None  # being written or removed right now; the next look sees it settled
+    if not isinstance(data, dict) or not _is_pid(data.get("pid")):
+        return None
+    start_ms = start_ms_fn(data["pid"])
+    if start_ms is None or start_ms > written_ms + _PID_REUSE_SLACK_MS:
+        return None
+    return data
+
+
+def load_names(project, start_ms_fn=pinwright_supervisor.process_start_ms):
+    """{pid: name} from the live name records editor_instance_start writes."""
+    names = {}
+    for path in glob.glob(os.path.join(_names_dir(project), "*.json")):
+        record = _read_live_record(path, start_ms_fn)
+        if record and isinstance(record.get("name"), str):
+            names[record["pid"]] = record["name"]
+    return names
+
+
+def load_instances(project, start_ms_fn=pinwright_supervisor.process_start_ms):
+    """Live instances of project, oldest file first: one dict per live instance file, plus the
+    primary editor from gateway-port when no instance file serves that port. Each entry gains
+    instanceFile (None for the gateway-port entry), primary, name (None when unnamed) and
+    tokenFile (gateway-token, for the primary only)."""
+    pw_dir = _pinwright_dir(project)
+    gateway_port = _read_gateway_port(os.path.dirname(project))
+    names = load_names(project, start_ms_fn)
+    out = []
+    files = [(path, shared) for directory, shared in _instance_dirs(project)
+             for path in glob.glob(os.path.join(directory, "*.json"))]
+    for path, shared in sorted(
+            files, key=lambda f: (os.path.getmtime(f[0]) if os.path.exists(f[0]) else 0, f[0])):
+        data = _read_live_record(path, start_ms_fn)
+        if data is None or not _is_port(data.get("port")):
+            continue
+        if shared and not (isinstance(data.get("project"), str)
+                           and _same_path(data["project"], project)):
+            continue
+        data["instanceFile"] = path
+        data["primary"] = data["port"] == gateway_port
+        data["name"] = data.get("name") if isinstance(data.get("name"), str) \
+            else names.get(data["pid"])
+        out.append(data)
+    if _is_port(gateway_port) and not any(entry["port"] == gateway_port for entry in out):
+        out.append({"pid": None, "port": gateway_port, "kind": "editor", "project": project,
+                    "primary": True, "name": None, "instanceFile": None,
+                    "source": "gateway-port"})
+    for entry in out:
+        if entry["primary"]:
+            # The primary editor's credential is the MCP proxy's: gateway-token.
+            entry["tokenFile"] = os.path.join(pw_dir, "gateway-token")
+    return out
+
+
+def select_instance(instances, pid=None, name=None, port=None):
+    """The one instance a selector names; no selector = the primary editor. Raises
+    InstanceSelectionError."""
+    if pid is not None:
+        matches = [entry for entry in instances if entry.get("pid") == pid]
+        what = "pid %d" % pid
+    elif name is not None:
+        matches = [entry for entry in instances if entry.get("name") == name]
+        what = "name %r" % name
+    elif port is not None:
+        matches = [entry for entry in instances if entry["port"] == port]
+        what = "port %d" % port
+    else:
+        matches = [entry for entry in instances if entry.get("primary")]
+        what = "primary editor (no gateway-port published)"
+    if not matches:
+        raise InstanceSelectionError(
+            "INSTANCE_NOT_FOUND", "no live PinWright instance with %s; editor_instance_list "
+            "(CLI: list) shows them" % what)
+    if len(matches) > 1:
+        raise InstanceSelectionError(
+            "INSTANCE_AMBIGUOUS", "%d live instances match %s (pids %s); select by pid"
+            % (len(matches), what, ", ".join(str(m.get("pid")) for m in matches)))
+    return matches[0]
+
+
+def _public_instance(entry):
+    """An instance as reported: never the literal token."""
+    return {key: value for key, value in entry.items() if key != "token"}
+
+
+def _write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+    os.replace(tmp, path)
 
 
 class Proxy:
@@ -4190,6 +4469,197 @@ class Proxy:
             text += "\n" + "\n".join(structured["errors"][:20])
         return self._start_result(text, structured, is_error=False)
 
+    def _instance_endpoint(self, uproject, instance=None, **kwargs):
+        """An Endpoint aimed at one instance of uproject, with this proxy's timeouts, editor
+        override and shutdown signal."""
+        endpoint = Endpoint(uproject, instance, call_timeout=self.call_timeout, **kwargs)
+        endpoint.probe_timeout = self.probe_timeout
+        endpoint.editor_exe = self.editor_exe
+        endpoint.start_timeout = self.start_timeout
+        endpoint.launch_lock_wait = self.launch_lock_wait
+        endpoint._shutdown_requested = self._shutdown_requested
+        return endpoint
+
+    def _instance_uproject(self):
+        """(uproject, error_result) for the instance tools."""
+        uproject = resolve_uproject(self.uproject, self.port_file, __file__, os.path.exists)
+        if uproject is None:
+            return None, self._start_result(
+                "UPROJECT_NOT_FOUND: no .uproject found near %s" % os.path.abspath(__file__),
+                {"error": "UPROJECT_NOT_FOUND"}, is_error=True)
+        return os.path.abspath(uproject), None
+
+    def _select_instance_arg(self, selector):
+        """(uproject, entry, error_result) for an `instance` selector: {pid}, {name}, {port}, or
+        {} for the primary editor."""
+        uproject, error = self._instance_uproject()
+        if error is not None:
+            return None, None, error
+        if not (isinstance(selector, dict) and len(selector) <= 1 and all(
+                (key == "name" and isinstance(value, str))
+                or (key in ("pid", "port") and isinstance(value, int)
+                    and not isinstance(value, bool))
+                for key, value in selector.items())):
+            return uproject, None, self._start_result(
+                "INVALID_ARGUMENTS: instance must be an object with at most one of pid (integer), "
+                "name (string) or port (integer), got %r." % (selector,),
+                {"error": "INVALID_ARGUMENTS", "param": "instance"}, is_error=True)
+        try:
+            return uproject, select_instance(load_instances(uproject), **selector), None
+        except InstanceSelectionError as exc:
+            return uproject, None, self._start_result(
+                "%s: %s" % (exc.code, exc), {"error": exc.code, "instance": selector},
+                is_error=True)
+
+    def _call_instance(self, msg, params, arguments):
+        """Forward a `call` to the instance its `instance` selector names, over that instance's
+        port with its token; the selector itself is not forwarded."""
+        uproject, entry, error = self._select_instance_arg(arguments["instance"])
+        if error is not None:
+            return _result(msg.get("id"), error)
+        forwarded = {key: value for key, value in arguments.items() if key != "instance"}
+        return self._instance_endpoint(uproject, entry).handle(
+            dict(msg, params=dict(params, arguments=forwarded)))
+
+    def _editor_instance_list(self, args):
+        """Every live instance of this project, probed. Read-only."""
+        uproject, error = self._instance_uproject()
+        if error is not None:
+            return error
+        entries = []
+        for entry in load_instances(uproject):
+            state, detail = self._instance_endpoint(uproject, entry)._probe_state(
+                _instance_url(entry["port"]))
+            entry = _public_instance(entry)
+            entry["state"] = state
+            if detail:
+                entry["stateDetail"] = str(detail)
+            entries.append(entry)
+        lines = ["%d PinWright instance(s) of %s." % (len(entries), uproject)] + [
+            "- pid %s, port %d, %s%s%s: %s" % (
+                entry.get("pid"), entry["port"], entry.get("kind"),
+                " '%s'" % entry["name"] if entry.get("name") else "",
+                " (primary)" if entry.get("primary") else "", entry["state"])
+            for entry in entries]
+        return self._start_result("\n".join(lines), {
+            "project": uproject, "instances": entries, "count": len(entries)}, is_error=False)
+
+    def _editor_instance_start(self, args, launched_by="editor_instance_start"):
+        """Launch an extra editor (or -game) of this project on its own port through the
+        editor_start path, name it, and wait for it to be ready. The primary-slot guard does not
+        apply: an ephemeral port is unknown until the new process writes its instance file, and
+        an explicit one is probed by the start guard before anything launches."""
+        def invalid(param, text):
+            return self._start_result("INVALID_ARGUMENTS: " + text,
+                                      {"error": "INVALID_ARGUMENTS", "param": param},
+                                      is_error=True)
+
+        if not isinstance(args, dict):
+            return invalid(None, "arguments must be an object.")
+        name = args.get("name")
+        if not isinstance(name, str) or not INSTANCE_NAME_RE.match(name):
+            return invalid("name", "name must match %s, got %r." % (INSTANCE_NAME_RE.pattern, name))
+        port = args.get("port", 0)
+        if port != 0 and not _is_port(port):
+            return invalid("port", "port must be 0 (ephemeral) or 1-65535, got %r." % (port,))
+        game = args.get("game", False)
+        if not isinstance(game, bool):
+            return invalid("game", "game must be a boolean, got %r." % (game,))
+        extra = args.get("extra_args") or []
+        if not isinstance(extra, list) or not all(isinstance(arg, str) for arg in extra):
+            return invalid("extra_args", "extra_args must be an array of strings.")
+        uproject, error = self._instance_uproject()
+        if error is not None:
+            return error
+        record_path = os.path.join(_names_dir(uproject), name + ".json")
+        held = _read_live_record(record_path, pinwright_supervisor.process_start_ms)
+        taken = [e for e in load_instances(uproject) if port and e["port"] == port]
+        if held or taken:
+            detail = ("name %r is held by live pid %s; stop it or pick another name"
+                      % (name, held["pid"]) if held else
+                      "port %d is served by a live instance; pick another port" % port)
+            return self._start_result("INSTANCE_IN_USE: " + detail, {
+                "error": "INSTANCE_IN_USE", "detail": detail,
+                "instance": _public_instance(taken[0]) if taken else held}, is_error=True)
+        extra = [PORT_SWITCH + str(port)] + (["-game"] if game else []) + list(extra)
+        if _abslog_path(extra) is None:
+            extra.append("-Abslog=%s" % os.path.join(
+                os.path.dirname(uproject), "Saved", "Logs", "%s-%s.log" % (
+                    os.path.splitext(os.path.basename(uproject))[0], name)))
+        kind = "game" if game else "editor"
+
+        def find():
+            pid = endpoint.launched_pid
+            return next((e for e in load_instances(uproject) if e.get("pid") == pid), None) \
+                if pid else None
+
+        def on_spawn(pid):
+            _write_json(record_path, {
+                "name": name, "pid": pid, "mode": args.get("mode"), "kind": kind,
+                "reason": args.get("reason"), "logPath": _abslog_path(extra),
+                "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+
+        endpoint = self._instance_endpoint(uproject, find=find, on_spawn=on_spawn,
+                                           url=_instance_url(port) if port else None)
+        start_args = {key: args[key] for key in ("mode", "reason", "map", "timeout")
+                      if key in args}
+        start_args["extra_args"] = extra
+        result = endpoint._editor_start(start_args, launched_by=launched_by)
+        structured = result.get("structuredContent")
+        if isinstance(structured, dict):
+            current = find()
+            structured.update({"name": name, "kind": kind,
+                               "instanceFile": current.get("instanceFile") if current else None})
+            if current:
+                structured["port"] = current["port"]
+            if result.get("isError") and structured.get("error") == "EDITOR_START_TIMEOUT" \
+                    and current is None:
+                structured["hint"] = (
+                    "no instance file for pid %s appeared under %s; a server without "
+                    "instance-file support (docs/runtime-module.md) cannot be found on an "
+                    "ephemeral port" % (endpoint.launched_pid, " or ".join(
+                        directory for directory, _ in _instance_dirs(uproject))))
+        return result
+
+    def _editor_instance_stop(self, args):
+        """editor.quit one instance, then wait for its endpoint to go down. Never kills."""
+        if not isinstance(args, dict):
+            return self._start_result("INVALID_ARGUMENTS: arguments must be an object.",
+                                      {"error": "INVALID_ARGUMENTS"}, is_error=True)
+        if args.get("save") and args.get("discard"):
+            return self._start_result("INVALID_ARGUMENTS: save and discard are mutually exclusive.",
+                                      {"error": "INVALID_ARGUMENTS"}, is_error=True)
+        if not args.get("instance"):
+            return self._start_result(
+                "INVALID_ARGUMENTS: instance {pid|name|port} is required.",
+                {"error": "INVALID_ARGUMENTS", "param": "instance"}, is_error=True)
+        uproject, entry, error = self._select_instance_arg(args["instance"])
+        if error is not None:
+            return error
+        endpoint = self._instance_endpoint(uproject, entry)
+        quit_args = {"reason": args.get("reason") or "editor_instance_stop"}
+        for flag in ("save", "discard", "force"):
+            if args.get(flag):
+                quit_args[flag] = True
+        response = endpoint.rpc("editor.quit", quit_args)
+        result = response.get("result") if isinstance(response, dict) else None
+        if isinstance(result, dict) and result.get("isError"):
+            return result
+        if not isinstance(result, dict):
+            return self._start_result(
+                "EDITOR_QUIT_FAILED: editor.quit got no result: %s" % json.dumps(response),
+                {"error": "EDITOR_QUIT_FAILED", "response": response}, is_error=True)
+        down = endpoint._wait_for_endpoint_down(_instance_url(entry["port"]))
+        structured = {"stopped": down, "pid": entry.get("pid"), "port": entry["port"],
+                      "name": entry.get("name"),
+                      "detail": None if down else "acknowledged editor.quit but still answering "
+                      "after %.0fs; nothing was killed" % _EDITOR_STOP_TIMEOUT}
+        if not down:
+            structured["error"] = "EDITOR_STOP_TIMEOUT"
+        return self._start_result(
+            "Instance pid %s on port %d stopped." % (entry.get("pid"), entry["port"]) if down
+            else "EDITOR_STOP_TIMEOUT: " + structured["detail"], structured, is_error=not down)
+
     def _wait_for_ready(self, proc, cmdline, extra_args, launch_lock=None, timeout=None):
         """Block until the editor reports operational readiness or timeout (default start_timeout)
         elapses. Poll the child so a boot crash fails fast; never kill a still-starting child.
@@ -4490,30 +4960,21 @@ class Proxy:
             # Always advertise proxy-local lifecycle tools alongside the editor's tools, so they
             # are discoverable at cold-start and survive an editor refresh.
             return _result(msg_id, {
-                "tools": self.refresh_tools()
-                + [EDITOR_START_TOOL, EDITOR_RESTART_TOOL, EDITOR_RUN_TESTS_TOOL,
-                   EDITOR_TEST_STATUS_TOOL, EDITOR_LIST_TOOL, EDITOR_BUILD_TOOL,
-                   EDITOR_BUILD_STATUS_TOOL]
+                "tools": [_call_tool_with_instance(tool) if tool.get("name") == "call" else tool
+                          for tool in self.refresh_tools()] + LOCAL_TOOLS
             })
 
         # Lifecycle tools are proxy-LOCAL because there is no editor endpoint to forward to at
-        # cold-start. Intercept them before the generic forwarding path.
+        # cold-start. Intercept them before the generic forwarding path; each is the method
+        # named "_" + the tool name.
         if method == "tools/call":
             params = msg.get("params") or {}
-            if params.get("name") == "editor_start":
-                return _result(msg_id, self._editor_start(params.get("arguments") or {}))
-            if params.get("name") == "editor_restart":
-                return _result(msg_id, self._editor_restart(params.get("arguments") or {}))
-            if params.get("name") == "editor_run_tests":
-                return _result(msg_id, self._editor_run_tests(params.get("arguments") or {}))
-            if params.get("name") == "editor_test_status":
-                return _result(msg_id, self._editor_test_status(params.get("arguments") or {}))
-            if params.get("name") == "editor_list":
-                return _result(msg_id, self._editor_list(params.get("arguments") or {}))
-            if params.get("name") == "editor_build":
-                return _result(msg_id, self._editor_build(params.get("arguments") or {}))
-            if params.get("name") == "editor_build_status":
-                return _result(msg_id, self._editor_build_status(params.get("arguments") or {}))
+            name = params.get("name")
+            if name in _LOCAL_TOOL_NAMES:
+                return _result(msg_id, getattr(self, "_" + name)(params.get("arguments") or {}))
+            arguments = params.get("arguments")
+            if name == "call" and isinstance(arguments, dict) and "instance" in arguments:
+                return self._call_instance(msg, params, arguments)
 
         # tools/call and any other request -> forward to the editor. Resolve the
         # target fresh (the editor may have rebound since the last call), then
@@ -4604,6 +5065,60 @@ class Proxy:
         return relayed
 
 
+class Endpoint(Proxy):
+    """Proxy aimed at one instance instead of the gateway-port file. With find, the instance is
+    re-resolved before every request (a launch whose port is not known yet), and on_spawn(pid)
+    runs as soon as a launch has its editor pid. Forwarding only: proxy-local tools run on the
+    gateway-bound Proxy, whose guards probe the primary slot."""
+
+    def __init__(self, project, instance=None, find=None, on_spawn=None, call_timeout=150.0,
+                 url=None):
+        super().__init__(url or (_instance_url(instance["port"]) if instance else None), 3.0,
+                         call_timeout, 5.0, (instance or {}).get("tokenFile"), None, None, 180.0,
+                         project)
+        self.instance = instance
+        self.find = find
+        self.on_spawn = on_spawn
+        self.launched_pid = None
+
+    def _current(self):
+        return self.find() if self.find else self.instance
+
+    def _resolve_url(self):
+        current = self._current() if self.find else None
+        return _instance_url(current["port"]) if current else self.url
+
+    def _read_token(self):
+        current = self._current()
+        if current and current.get("tokenFile"):
+            self.token_file = current["tokenFile"]
+            return super()._read_token()
+        token = current.get("token") if current else None
+        return token.strip() if isinstance(token, str) and token.strip() else None
+
+    def _wait_for_ready(self, proc, *args, **kwargs):
+        self.launched_pid = proc.pid
+        if self.on_spawn:
+            self.on_spawn(proc.pid)
+        return super()._wait_for_ready(proc, *args, **kwargs)
+
+    def rpc(self, method, args):
+        """Forward one `call`; args None fetches the wiki page reference for method."""
+        arguments = {"method": method}
+        if args is not None:
+            arguments["args"] = args
+        return self.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": "call", "arguments": arguments}})
+
+
+def project_proxy(uproject, call_timeout=150.0):
+    """A Proxy for uproject exactly as main() builds one from a client config: bound to its
+    Saved/PinWright/gateway-port and gateway-token, so the primary-slot guards probe for real."""
+    pw_dir = _pinwright_dir(uproject)
+    return Proxy(None, 3.0, call_timeout, 5.0, os.path.join(pw_dir, "gateway-token"),
+                 os.path.join(pw_dir, "gateway-port"), None, 180.0, uproject)
+
+
 def _result(msg_id, result):
     return {"jsonrpc": "2.0", "id": msg_id, "result": result}
 
@@ -4650,9 +5165,7 @@ def _build_argument_parser():
     return parser
 
 
-_LOCAL_TOOL_NAMES = tuple(tool["name"] for tool in (
-    EDITOR_START_TOOL, EDITOR_RESTART_TOOL, EDITOR_RUN_TESTS_TOOL, EDITOR_TEST_STATUS_TOOL,
-    EDITOR_LIST_TOOL, EDITOR_BUILD_TOOL, EDITOR_BUILD_STATUS_TOOL))
+_LOCAL_TOOL_NAMES = tuple(tool["name"] for tool in LOCAL_TOOLS)
 
 
 def _forwards_concurrently(msg):

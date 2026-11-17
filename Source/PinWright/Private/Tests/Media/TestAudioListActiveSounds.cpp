@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
-// Tests for audio.list_active_sounds.
+// Tests for audio.list_active_sounds, plus the world resolution of the runtime play/mix verbs
+// (audio.play_sound_at_location and siblings) whose sounds it lists.
 //
 // HOST SPLIT. The suite runs with -nosound, where no audio device manager exists
 // (FAudioDeviceManager::GetOrCreate refuses when FApp::CanEverRenderAudio() is false), so nothing
@@ -11,6 +12,11 @@
 //     no device must be the AUDIO_DEVICE_UNAVAILABLE error (never an empty list), and with a device
 //     a PlaySoundAtLocation sound - which creates no UAudioComponent - must appear as a row. The
 //     second half emits the skip marker on an audio-disabled host.
+//   - FrozenPlaybackRowOmitsStartWorldTime drives the row builder with playback not advancing (a
+//     non-realtime editor world): the start time would read "now" on every call, so it is omitted.
+//   - PlayAndMixVerbsResolveTheirWorld pins the `world` parameter of the runtime verbs: an unknown
+//     value and a named world that does not exist are errors before any asset lookup, and a play with
+//     no PIE running echoes the editor world it landed in.
 
 #include "Misc/AutomationTest.h"
 #include "Dom/JsonObject.h"
@@ -104,7 +110,7 @@ bool FAudioListActiveSoundsRowDescribesTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("precondition: no owning component (the fire-and-forget shape)"),
         ActiveSound.GetAudioComponentID(), static_cast<uint64>(0));
 
-    const TSharedRef<FJsonObject> Live = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 7, false);
+    const TSharedRef<FJsonObject> Live = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 7, false, true);
     TestEqual(TEXT("soundPath is the played asset"), Live->GetStringField(TEXT("soundPath")), Wave->GetPathName());
     TestEqual(TEXT("deviceId echoes the device it was read from"), Live->GetNumberField(TEXT("deviceId")), 7.0);
     TestFalse(TEXT("live row is not virtualized"), Live->GetBoolField(TEXT("virtualized")));
@@ -123,7 +129,7 @@ bool FAudioListActiveSoundsRowDescribesTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("no owner reports ownerName as JSON null"),
         Live->HasTypedField<EJson::Null>(TEXT("ownerName")));
 
-    const TSharedRef<FJsonObject> Virtual = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 7, true);
+    const TSharedRef<FJsonObject> Virtual = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 7, true, true);
     TestTrue(TEXT("the same sound read from the virtual-loop container reports virtualized"),
         Virtual->GetBoolField(TEXT("virtualized")));
     TestFalse(TEXT("a virtualized row omits startWorldTimeSeconds (unscaled time is frozen while virtual)"),
@@ -206,5 +212,143 @@ bool FAudioListActiveSoundsFireAndForgetTest::RunTest(const FString& Parameters)
     const TSharedPtr<FJsonObject> Loc = Row->GetObjectField(TEXT("location"));
     TestEqual(TEXT("location.x is the play location"), Loc->GetNumberField(TEXT("x")), Location.X);
     TestEqual(TEXT("location.z is the play location"), Loc->GetNumberField(TEXT("z")), Location.Z);
+    bool bAdvancing = true;
+    if (TestTrue(TEXT("top level carries playbackTimeAdvancing"),
+        Capture.Result->TryGetBoolField(TEXT("playbackTimeAdvancing"), bAdvancing)) && !bAdvancing)
+    {
+        TestFalse(TEXT("frozen playback omits startWorldTimeSeconds"), Row->HasField(TEXT("startWorldTimeSeconds")));
+    }
+    return true;
+}
+
+// =========================================================================
+// C. Playback not advancing (an editor world without realtime audio, or a paused PIE): the engine
+//    leaves PlaybackTimeUnscaled where it is, so world time minus it is "now", not a start time.
+// =========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAudioListActiveSoundsFrozenPlaybackTest,
+    "PinWright.audio.list_active_sounds.FrozenPlaybackRowOmitsStartWorldTime",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAudioListActiveSoundsFrozenPlaybackTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    TStrongObjectPtr<USoundWave> Wave(NewObject<USoundWave>(GetTransientPackage()));
+    if (!TestNotNull(TEXT("editor world exists"), World) || !TestTrue(TEXT("fixture wave created"), Wave.IsValid()))
+    {
+        return false;
+    }
+
+    FActiveSound ActiveSound;
+    ActiveSound.SetSound(Wave.Get());
+    ActiveSound.SetWorld(World);
+
+    const TSharedRef<FJsonObject> Frozen = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 1, false, false);
+    TestFalse(TEXT("a live row whose playback is not advancing omits startWorldTimeSeconds"),
+        Frozen->HasField(TEXT("startWorldTimeSeconds")));
+    TestTrue(TEXT("playbackTimeSeconds is still reported"), Frozen->HasField(TEXT("playbackTimeSeconds")));
+
+    const TSharedRef<FJsonObject> Advancing = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 1, false, true);
+    TestTrue(TEXT("the same row with playback advancing carries startWorldTimeSeconds"),
+        Advancing->HasField(TEXT("startWorldTimeSeconds")));
+    return true;
+}
+
+// =========================================================================
+// D. The runtime play/mix verbs resolve `world` before touching any asset: an unknown value is
+//    INVALID_ARGUMENT, 'pie' with no PIE is NO_WORLD, and with no PIE a play lands in, and echoes,
+//    the editor world. Before the fix they ignored `world` and always used the editor world.
+// =========================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAudioRuntimeVerbsResolveWorldTest,
+    "PinWright.audio.runtime_world.PlayAndMixVerbsResolveTheirWorld",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAudioRuntimeVerbsResolveWorldTest::RunTest(const FString& Parameters)
+{
+    using namespace TestAudioListActiveSoundsHelpers;
+
+    if (!TestNull(TEXT("test assumes no active PIE world"), GEditor ? GEditor->PlayWorld.Get() : nullptr))
+    {
+        return false;
+    }
+
+    // Every runtime verb routed through the resolver, with its required params as unresolvable names:
+    // the world check must answer first, so ASSET_NOT_FOUND here means the verb skipped it.
+    const TCHAR* const Missing = TEXT("/Game/PinWrightTests/NoSuchAudioAsset");
+    struct FVerbCase { const TCHAR* Method; TArray<const TCHAR*> Keys; };
+    const FVerbCase Verbs[] = {
+        {TEXT("audio.play_sound_at_location"), {TEXT("soundPath")}},
+        {TEXT("audio.play_sound_2d"), {TEXT("soundPath")}},
+        {TEXT("audio.spawn_sound_at_location"), {TEXT("soundPath")}},
+        {TEXT("audio.play_sound_attached"), {TEXT("soundPath"), TEXT("actorName")}},
+        {TEXT("audio.fade_sound_out"), {TEXT("actorName")}},
+        {TEXT("audio.fade_sound_in"), {TEXT("actorName")}},
+        {TEXT("audio.push_sound_mix"), {TEXT("mixName")}},
+        {TEXT("audio.pop_sound_mix"), {TEXT("mixName")}},
+        {TEXT("audio.set_base_sound_mix"), {TEXT("mixName")}},
+        {TEXT("audio.set_sound_mix_class_override"), {TEXT("mixName"), TEXT("soundClassName")}},
+        {TEXT("audio.clear_sound_mix_class_override"), {TEXT("mixName"), TEXT("soundClassName")}},
+    };
+    for (const FVerbCase& Verb : Verbs)
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        for (const TCHAR* Key : Verb.Keys)
+        {
+            Payload->SetStringField(Key, Missing);
+        }
+        Payload->SetStringField(TEXT("world"), TEXT("bogus"));
+        FTestResponseCapture Capture;
+        TestTrue(FString::Printf(TEXT("%s is registered"), Verb.Method), InvokeHandlerWithCapture(Verb.Method, Payload, Capture));
+        TestFalse(FString::Printf(TEXT("%s: unknown world is an error"), Verb.Method), Capture.bSuccess);
+        TestEqual(FString::Printf(TEXT("%s: unknown world error code"), Verb.Method),
+            Capture.ErrorCode, FString(ErrorCodes::ERR_INVALID_ARGUMENT));
+    }
+
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("soundPath"), Missing);
+        Payload->SetStringField(TEXT("world"), TEXT("pie"));
+        FTestResponseCapture Capture;
+        InvokeHandlerWithCapture(TEXT("audio.play_sound_at_location"), Payload, Capture);
+        TestFalse(TEXT("'pie' with no PIE running is an error, never a play into another world"), Capture.bSuccess);
+        TestEqual(TEXT("'pie' with no PIE error code"), Capture.ErrorCode, FString(ErrorCodes::ERR_NO_WORLD));
+    }
+
+    UWorld* EditorWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("editor world exists"), EditorWorld))
+    {
+        return false;
+    }
+    // Resolved by StaticFindObject on its full path, so no on-disk asset is needed. Without a device
+    // (-nosound) the play is a no-op; with one, the sound is stopped below.
+    TStrongObjectPtr<USoundWaveProcedural> Wave(NewObject<USoundWaveProcedural>(GetTransientPackage()));
+    for (const TCHAR* Mode : {TEXT(""), TEXT("editor")})
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("soundPath"), Wave->GetPathName());
+        if (*Mode)
+        {
+            Payload->SetStringField(TEXT("world"), Mode);
+        }
+        FTestResponseCapture Capture;
+        InvokeHandlerWithCapture(TEXT("audio.play_sound_at_location"), Payload, Capture);
+        if (FAudioDevice* Device = EditorWorld->GetAudioDeviceRaw())
+        {
+            StopSoundsPlaying(Device, Wave.Get());
+        }
+        const FString Expected = *Mode ? FString(Mode) : FString(TEXT("auto"));
+        if (!TestTrue(FString::Printf(TEXT("world '%s': play succeeded (errorCode='%s')"), *Expected, *Capture.ErrorCode),
+            Capture.bSuccess && Capture.Result.IsValid()))
+        {
+            continue;
+        }
+        FString World, WorldPath;
+        TestTrue(FString::Printf(TEXT("world '%s': response echoes world"), *Expected),
+            Capture.Result->TryGetStringField(TEXT("world"), World));
+        TestEqual(FString::Printf(TEXT("world '%s': echoed mode"), *Expected), World, Expected);
+        TestTrue(FString::Printf(TEXT("world '%s': response echoes worldPath"), *Expected),
+            Capture.Result->TryGetStringField(TEXT("worldPath"), WorldPath));
+        TestEqual(FString::Printf(TEXT("world '%s': with no PIE the play lands in the editor world"), *Expected),
+            WorldPath, EditorWorld->GetPathName());
+    }
     return true;
 }

@@ -889,9 +889,10 @@ REGISTER_RPC_HANDLER("render.capture_ortho_tiles", "render",
         // requested view mode this is a fault to chase; with one, the caller asked for the mode
         // that cleared the flag and the warning must not send them hunting. Same warning slot,
         // same `pinned: false`, different opening clause - and the mode is NAMED, so a reader
-        // grepping the response for "unlit" finds the cause.
+        // grepping the response for "unlit" finds the cause. Only when the mode IS the cause: a
+        // cvar or a missing view state under a requested mode is reported in its own words.
         const FViewModePlan& ViewModeApplied = Capture.GetViewModePlan();
-        Warnings.Add(MakeShared<FJsonValueString>(ViewModeApplied.bRequested
+        Warnings.Add(MakeShared<FJsonValueString>(Exposure.bBlockedByRequestedViewMode
             ? FString::Printf(
                 TEXT("The exposure pin does not govern these pixels, and viewMode '%s' is why: %s"),
                 *ViewModeApplied.RequestedKey, *Exposure.BlockedReason)

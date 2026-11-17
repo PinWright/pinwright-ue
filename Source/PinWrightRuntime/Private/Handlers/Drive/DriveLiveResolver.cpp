@@ -604,8 +604,10 @@ using namespace DriveLiveResolverLocal;
 
 bool FDriveLiveResolver::IsLikelyInteractable(const TSharedRef<SWidget>& Widget)
 {
+    // SCommonButton (CommonUI) is listed by name: it does not contain "SButton", and an icon-only
+    // one built non-focusable has no text and no keyboard focus to fall back on.
     static const TArray<FString> InteractableTypes = {
-        TEXT("SButton"), TEXT("SCheckBox"), TEXT("SSlider"), TEXT("SSpinBox"),
+        TEXT("SButton"), TEXT("SCommonButton"), TEXT("SCheckBox"), TEXT("SSlider"), TEXT("SSpinBox"),
         TEXT("SEditableText"), TEXT("SEditableTextBox"), TEXT("SMultiLineEditableText"),
         TEXT("SComboBox"), TEXT("SComboButton"), TEXT("SHyperlink"), TEXT("SScrollBar"),
         TEXT("SSearchBox"), TEXT("STableRow"), TEXT("SNumericEntryBox")

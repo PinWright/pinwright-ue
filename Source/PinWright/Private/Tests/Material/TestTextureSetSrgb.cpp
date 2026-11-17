@@ -16,6 +16,9 @@
 // The same change makes set_compression_settings and set_texture_group (GitHub #365) resolve
 // names against the engine enums. Both used to fall back silently (TC_Default / TEXTUREGROUP_World)
 // for any name outside a short string table, and set_texture_group matched by substring.
+//
+// create_noise_texture and create_gradient_texture make data textures, so they are created linear
+// (DefaultsToLinear); without that they inherit CreateEmptyTexture's SRGB = !hdr.
 
 #include "Misc/AutomationTest.h"
 #include "Engine/Texture2D.h"
@@ -37,8 +40,8 @@ namespace TextureSetSrgbTestHelpers
         return FString::Printf(TEXT("%s/%s"), SrgbTestFolder, *AssetName);
     }
 
-    // An in-memory (save:false) noise texture, which create_noise_texture makes sRGB.
-    UTexture2D* CreateSrgbFixture(FAutomationTestBase& Test, const FString& AssetName)
+    // An in-memory (save:false) texture from a procedural creator, left as the creator made it.
+    UTexture2D* CreateProceduralTexture(FAutomationTestBase& Test, const TCHAR* Method, const FString& AssetName)
     {
         TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
         Payload->SetStringField(TEXT("name"), AssetName);
@@ -47,14 +50,28 @@ namespace TextureSetSrgbTestHelpers
         Payload->SetNumberField(TEXT("height"), 16);
         Payload->SetBoolField(TEXT("save"), false);
         FTestResponseCapture Capture;
-        Test.TestTrue(TEXT("texture.create_noise_texture is registered"),
-            InvokeHandlerWithCapture(TEXT("texture.create_noise_texture"), Payload, Capture));
-        if (!Test.TestTrue(TEXT("texture.create_noise_texture succeeded"), Capture.bSuccess))
+        Test.TestTrue(*FString::Printf(TEXT("%s is registered"), Method),
+            InvokeHandlerWithCapture(Method, Payload, Capture));
+        if (!Test.TestTrue(*FString::Printf(TEXT("%s succeeded"), Method), Capture.bSuccess))
         {
             return nullptr;
         }
         return Cast<UTexture2D>(StaticFindObject(UTexture2D::StaticClass(), nullptr,
             *ToObjectPath(SrgbAssetPath(AssetName))));
+    }
+
+    // A noise texture with sRGB turned on directly (the creator makes it linear), so the tests
+    // that need an sRGB start do not depend on texture.set_srgb.
+    UTexture2D* CreateSrgbFixture(FAutomationTestBase& Test, const FString& AssetName)
+    {
+        UTexture2D* Texture = CreateProceduralTexture(Test, TEXT("texture.create_noise_texture"), AssetName);
+        if (Texture)
+        {
+            Texture->PreEditChange(nullptr);
+            Texture->SRGB = true;
+            Texture->PostEditChange();
+        }
+        return Texture;
     }
 
     bool InvokeSetter(const TCHAR* Method, const FString& AssetName, TFunctionRef<void(FJsonObject&)> Fill,
@@ -107,26 +124,67 @@ bool FTextureSetSrgbWritesBothWaysTest::RunTest(const FString& Parameters)
     using namespace TextureSetSrgbTestHelpers;
 
     const FString AssetName = MakeSrgbAssetName(TEXT("SetSrgb"));
-    UTexture2D* Texture = CreateSrgbFixture(*this, AssetName);
+    UTexture2D* Texture = CreateProceduralTexture(*this, TEXT("texture.create_noise_texture"), AssetName);
     if (!TestNotNull(TEXT("the fixture texture exists"), Texture))
     {
         return false;
     }
-    TestTrue(TEXT("precondition: a fresh noise texture is sRGB"), Texture->SRGB != 0);
-
-    FTestResponseCapture OffCapture;
-    TestTrue(TEXT("texture.set_srgb is registered"), InvokeSetter(TEXT("texture.set_srgb"), AssetName,
-        [](FJsonObject& P) { P.SetBoolField(TEXT("srgb"), false); }, OffCapture));
-    TestTrue(TEXT("srgb:false succeeded"), OffCapture.bSuccess);
-    TestFalse(TEXT("the texture is now linear"), Texture->SRGB != 0);
-    TestFalse(TEXT("the response reports the stored srgb:false"), EchoedSrgb(OffCapture, true));
+    TestFalse(TEXT("precondition: a fresh noise texture is linear"), Texture->SRGB != 0);
 
     FTestResponseCapture OnCapture;
-    InvokeSetter(TEXT("texture.set_srgb"), AssetName,
-        [](FJsonObject& P) { P.SetBoolField(TEXT("srgb"), true); }, OnCapture);
+    TestTrue(TEXT("texture.set_srgb is registered"), InvokeSetter(TEXT("texture.set_srgb"), AssetName,
+        [](FJsonObject& P) { P.SetBoolField(TEXT("srgb"), true); }, OnCapture));
     TestTrue(TEXT("srgb:true succeeded on TC_Default compression"), OnCapture.bSuccess);
-    TestTrue(TEXT("the texture is sRGB again"), Texture->SRGB != 0);
+    TestTrue(TEXT("the texture is now sRGB"), Texture->SRGB != 0);
     TestTrue(TEXT("the response reports the stored srgb:true"), EchoedSrgb(OnCapture, false));
+
+    FTestResponseCapture OffCapture;
+    InvokeSetter(TEXT("texture.set_srgb"), AssetName,
+        [](FJsonObject& P) { P.SetBoolField(TEXT("srgb"), false); }, OffCapture);
+    TestTrue(TEXT("srgb:false succeeded"), OffCapture.bSuccess);
+    TestFalse(TEXT("the texture is linear again"), Texture->SRGB != 0);
+    TestFalse(TEXT("the response reports the stored srgb:false"), EchoedSrgb(OffCapture, true));
+
+    DeDirtySrgbFixture(Texture);
+    return true;
+}
+
+// Noise and gradients are data, not colour: both creators make a linear texture by default.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTextureCreateNoiseDefaultsToLinearTest,
+    "PinWright.texture.create_noise_texture.DefaultsToLinear",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTextureCreateNoiseDefaultsToLinearTest::RunTest(const FString& Parameters)
+{
+    using namespace TextureSetSrgbTestHelpers;
+
+    UTexture2D* Texture = CreateProceduralTexture(*this, TEXT("texture.create_noise_texture"),
+        MakeSrgbAssetName(TEXT("NoiseLinear")));
+    if (!TestNotNull(TEXT("the noise texture exists"), Texture))
+    {
+        return false;
+    }
+    TestFalse(TEXT("create_noise_texture without hdr makes a linear texture"), Texture->SRGB != 0);
+
+    DeDirtySrgbFixture(Texture);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTextureCreateGradientDefaultsToLinearTest,
+    "PinWright.texture.create_gradient_texture.DefaultsToLinear",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FTextureCreateGradientDefaultsToLinearTest::RunTest(const FString& Parameters)
+{
+    using namespace TextureSetSrgbTestHelpers;
+
+    UTexture2D* Texture = CreateProceduralTexture(*this, TEXT("texture.create_gradient_texture"),
+        MakeSrgbAssetName(TEXT("GradientLinear")));
+    if (!TestNotNull(TEXT("the gradient texture exists"), Texture))
+    {
+        return false;
+    }
+    TestFalse(TEXT("create_gradient_texture without hdr makes a linear texture"), Texture->SRGB != 0);
 
     DeDirtySrgbFixture(Texture);
     return true;
@@ -146,7 +204,7 @@ bool FTextureSetCompressionMasksClearsSrgbTest::RunTest(const FString& Parameter
     {
         return false;
     }
-    TestTrue(TEXT("precondition: a fresh noise texture is sRGB"), Texture->SRGB != 0);
+    TestTrue(TEXT("precondition: the fixture is sRGB"), Texture->SRGB != 0);
 
     FTestResponseCapture Capture;
     InvokeSetter(TEXT("texture.set_compression_settings"), AssetName,
@@ -339,7 +397,7 @@ bool FTextureSetTextureGroupExactNameTest::RunTest(const FString& Parameters)
     {
         return false;
     }
-    TestTrue(TEXT("precondition: a fresh noise texture is sRGB"), Texture->SRGB != 0);
+    TestTrue(TEXT("precondition: the fixture is sRGB"), Texture->SRGB != 0);
 
     FTestResponseCapture NormalCapture;
     InvokeSetter(TEXT("texture.set_texture_group"), AssetName,

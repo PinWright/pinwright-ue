@@ -2,6 +2,7 @@
 
 #include "Handlers/System/RunTestsSupport.h"
 
+#include "AutomationControllerSettings.h"
 #include "Dom/JsonValue.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
@@ -132,24 +133,77 @@ namespace PinWrightRunTests
             : EIsolatedChildPollResult::Running;
     }
 
-    EFilterRunPollResult PollFilterRun(
-        bool bControllerRunning,
-        bool& bInOutSawRunning,
-        double ElapsedSeconds,
-        double StartTimeoutSeconds)
+    bool ParseRunTestsFilter(const FString& Filter, TArray<FAutomatedTestFilter>& OutFilters,
+                             FString& OutError)
     {
-        if (bControllerRunning)
+        OutFilters.Reset();
+        OutError.Reset();
+
+        TArray<FString> Arguments;
+        Filter.ParseIntoArray(Arguments, TEXT("+"), /*bCullEmpty=*/true);
+        bool bAnyPattern = false;
+        for (const FString& RawArgument : Arguments)
         {
-            bInOutSawRunning = true;
-            return EFilterRunPollResult::Waiting;
+            FString Argument = RawArgument.TrimStartAndEnd();
+            if (Argument.IsEmpty())
+            {
+                // The engine turns a blank pattern into one that matches every test; a stray
+                // '+' must not widen a run to the whole suite.
+                continue;
+            }
+            bAnyPattern = true;
+            if (Argument.StartsWith(TEXT("StartsWith:")))
+            {
+                FString Prefix = Argument.RightChop(FCString::Strlen(TEXT("StartsWith:"))).TrimStart();
+                if (!Prefix.EndsWith(TEXT(".")))
+                {
+                    Prefix += TEXT(".");
+                }
+                OutFilters.Add(FAutomatedTestFilter(Prefix, /*InMatchFromStart=*/true, /*InMatchFromEnd=*/false));
+            }
+            else if (Argument.StartsWith(TEXT("Group:")))
+            {
+                const FString GroupName = Argument.RightChop(FCString::Strlen(TEXT("Group:"))).TrimStart();
+                bool bFoundGroup = false;
+                for (const FAutomatedTestGroup& Group : GetDefault<UAutomationControllerSettings>()->Groups)
+                {
+                    if (Group.Name == GroupName)
+                    {
+                        bFoundGroup = true;
+                        OutFilters.Append(Group.Filters);
+                    }
+                }
+                // The console logs an unknown group and runs the other patterns; a typo there
+                // silently narrows the run, so it is refused here.
+                if (!bFoundGroup)
+                {
+                    OutError = FString::Printf(
+                        TEXT("filter pattern 'Group:%s' names no automation group in the ")
+                        TEXT("automation-controller settings"), *GroupName);
+                    return false;
+                }
+            }
+            else
+            {
+                const bool bFromStart = Argument.StartsWith(TEXT("^"));
+                if (bFromStart)
+                {
+                    Argument.RightChopInline(1);
+                }
+                const bool bFromEnd = Argument.EndsWith(TEXT("$"));
+                if (bFromEnd)
+                {
+                    Argument.LeftChopInline(1);
+                }
+                OutFilters.Add(FAutomatedTestFilter(Argument, bFromStart, bFromEnd));
+            }
         }
-        if (bInOutSawRunning)
+        if (!bAnyPattern)
         {
-            return EFilterRunPollResult::Drained;
+            OutError = TEXT("filter contains no test-name patterns");
+            return false;
         }
-        return ElapsedSeconds >= StartTimeoutSeconds
-            ? EFilterRunPollResult::NeverStarted
-            : EFilterRunPollResult::Waiting;
+        return true;
     }
 
     void NoteControllerDelegateBound()
@@ -417,26 +471,36 @@ namespace PinWrightRunTests
     TSharedPtr<FJsonObject> MakeRunTestsResult(const TArray<FString>& RequestedTests,
                                                const TArray<FString>& ResolvedTests,
                                                const TArray<FString>& MissingTests,
-                                               bool bHasErrors)
+                                               bool bHasErrors,
+                                               const TArray<FTestOutcome>& Outcomes)
     {
         TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
         Result->SetBoolField(TEXT("has_errors"), bHasErrors);
         Result->SetArrayField(TEXT("requestedTests"), PinWrightRunTests::MakeStringJsonArray(RequestedTests));
         Result->SetArrayField(TEXT("resolvedTests"), PinWrightRunTests::MakeStringJsonArray(ResolvedTests));
         Result->SetArrayField(TEXT("missingTests"), PinWrightRunTests::MakeStringJsonArray(MissingTests));
-        return Result;
-    }
 
-    TSharedPtr<FJsonObject> MakeFilterRunResult(bool bHasErrors, bool bNeverStarted)
-    {
-        TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
-        Result->SetBoolField(TEXT("has_errors"), bHasErrors);
-        if (bNeverStarted)
+        int32 Succeeded = 0;
+        int32 Failed = 0;
+        int32 Skipped = 0;
+        int32 NotRun = 0;
+        TArray<TSharedPtr<FJsonValue>> TestResults;
+        for (const FTestOutcome& Outcome : Outcomes)
         {
-            Result->SetStringField(TEXT("reason"),
-                TEXT("The automation controller never started running: the filter matched no tests, ")
-                TEXT("or worker discovery failed. See LogAutomationCommandLine in the editor log."));
+            if (Outcome.State == TEXT("success")) { ++Succeeded; }
+            else if (Outcome.State == TEXT("fail")) { ++Failed; }
+            else if (Outcome.State == TEXT("skipped")) { ++Skipped; }
+            else { ++NotRun; }
+            TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+            Entry->SetStringField(TEXT("name"), Outcome.Name);
+            Entry->SetStringField(TEXT("state"), Outcome.State);
+            TestResults.Add(MakeShared<FJsonValueObject>(Entry));
         }
+        Result->SetNumberField(TEXT("succeeded"), Succeeded);
+        Result->SetNumberField(TEXT("failed"), Failed);
+        Result->SetNumberField(TEXT("skipped"), Skipped);
+        Result->SetNumberField(TEXT("notRun"), NotRun);
+        Result->SetArrayField(TEXT("testResults"), TestResults);
         return Result;
     }
 }

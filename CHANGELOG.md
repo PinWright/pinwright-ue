@@ -2,6 +2,122 @@
 
 ## 1.0.0
 
+- Added: `pinwright_cli.py` and the MCP proxy have full parity on one implementation in
+  `mcp_proxy.py`. `pinwright_cli.py tools` lists every proxy tool with its schema, and
+  `pinwright_cli.py tool <name> '<json>'` runs any of them (`editor_start`, `editor_restart`,
+  `editor_build`, `editor_build_status`, `editor_run_tests`, `editor_test_status`, `editor_list`,
+  ...) through the same `Proxy.handle` path, guards and error codes as MCP; exit 0 ok, 1 refused, 2
+  usage. CLI `call` without a selector takes the same gateway path as MCP `call` (including
+  `lastSession` crash evidence); behaviour change: with no editor running it now exits 1 with
+  `EDITOR_NOT_RUNNING`, as MCP does.
+- Added: MCP reaches extra instances. `call` takes an optional `instance` (`{pid}` | `{name}` |
+  `{port}`) to drive a second editor or a `-game` process with its own token, and new proxy tools
+  `editor_instance_list`, `editor_instance_start` (an extra editor or `game: true` on its own port,
+  named; `INSTANCE_IN_USE`) and `editor_instance_stop` (`editor.quit` with save/discard/force, never
+  kills) replace CLI-only logic. The CLI's `list` / `call --name` / `start` / `stop` are front ends
+  for these.
+- Added: `editor.close_window` closes one top-level editor window (Message Log, a dialog, a floating
+  tab) by the shared window selector, which is required here. It refuses the main editor frame and
+  game/PIE viewport windows (`WINDOW_CLOSE_REFUSED`) and checks that the window is gone
+  (`WINDOW_NOT_CLOSED` otherwise). `drive.click`'s `TARGET_OCCLUDED` recovery now names the exact
+  `editor.close_window` call instead of "close it", and the `editor.set_window_state` decline
+  warning also covers displays with no window manager (#466).
+- Added: `drive.type` and `drive.key` take `os_input: true`: real key events (XTEST on Linux/X11,
+  SendInput on Windows) under the os_input display lock. Before every key press the call checks that
+  this editor holds the keyboard focus (X input focus on a window with this editor's `_NET_WM_PID`
+  and no foreign keyboard grab; Windows: the foreground window), and otherwise refuses with
+  `TARGET_NOT_FOCUSED` (`focus_window_id` / `focus_pid` / `typed` / `not_typed` / `recovery`).
+  Pressed keys are always released. Keyboard calls skip the pointer-grab check and never move the
+  pointer. On X11 each character or key is pressed in whichever XKB group carries it; the group is
+  locked for the key and the user's group and Caps Lock are restored, without changing the keymap,
+  so Cyrillic types under a Latin layout and ctrl+A selects all under a Cyrillic one; text with a
+  character on no group is refused `INVALID_ARGUMENT` (`untypable`). Windows types text as
+  `KEYEVENTF_UNICODE` and keys as virtual keys. Web `drive.type` / `drive.key` refuse `os_input`
+  like the other web action verbs (#460).
+- Fixed: `render.capture_actor_preview` / `render.capture_mesh` exposure pins did nothing: the scene
+  capture had no view state, so the renderer skipped eye adaptation and tonemapped at a constant
+  gain of 1.0, and pinned EV -1 and EV 6 frames were byte-identical while reporting `pinned: true`.
+  A pinned shot now renders with a fresh view state, so repeats stay bit-exact. `pinned` is checked
+  after the render and reports `false` with `pinWarning` when there is no view state, the
+  EyeAdaptation flag is off, or `r.EyeAdaptation.MethodOverride` replaces Manual;
+  `render.capture_ortho_tiles` applies the same renderer check, and `pinWarning` names each cause's
+  own remedy instead of always advising view mode 'Lit' (#424).
+- Fixed: `blueprint.graph.delete_node` with `cleanupNewOrphans` (and the same cleanup in
+  `replace_node`, `blueprint.remove_event`, `widget.remove_widget`) deleted a whole downstream exec
+  chain and feeders still wired to kept nodes. Nodes with exec pins are never deleted now, only
+  reported in `newOrphanedNodes`, and a pure node is deleted only when every node it feeds is
+  deleted too (#420, #442).
+- Fixed: `blueprint.scs.set_transform` and `blueprint.scs.set_property` (local and
+  inherited-override) left placed instances on the old default, which reinstancing then kept as if
+  it were an authored override. They now propagate the new template default before compiling with
+  the editor's rule (an instance still at the old default takes the new value, an overridden one
+  keeps its own) and report `instancesUpdated` (#423).
+- Fixed: a BPIR replace-mode compile naming both `key_pressed` and `key_released` for an InputKey
+  node with both pins wired left the bare old node, which still bound the key and consumed input
+  while not appearing in the decompiled BPIR. It is now removed (#13).
+- Fixed: `drive.observe` (and the editor-chrome walk) omitted icon-only, non-focusable CommonUI
+  buttons; `SCommonButton` is now interactable (#455).
+- Fixed: a drive condition with an unrecognized `count_op` (`drive.wait_for`, `drive.expect`, web
+  variants, an action verb's `wait_for`) silently compared with `eq`; it is now refused with
+  `CONDITION_INVALID` listing the accepted ops (#24).
+- Changed: `editor.screenshot` and `ui.screenshot` take the `world` selector of
+  `editor.console_command` / `ui.*` (`server`, `client`, `client:N`, `pie:N`) and capture that PIE
+  instance's own game viewport instead of whichever instance ticked or was clicked last. Behaviour
+  change: with several PIE worlds and no `world`, both refuse with `TARGET_AMBIGUOUS`; with no PIE
+  or one PIE world, omitting `world` behaves as before. `world: "editor"` or a malformed selector is
+  `INVALID_ARGUMENT`, an unmatched one `WORLD_NOT_FOUND`, a named instance with no game viewport
+  `NO_VIEWPORT`; successes echo `pieInstance` and `kind`, and `world` names the world captured. On
+  these verbs and every `ui.*` verb, `expectWorld` is checked against the world `world` selects
+  (#385).
+- Fixed: the runtime `audio.*` play, mix and fade verbs always acted on the editor world, so during
+  PIE they reported success for a sound nobody heard. They take an optional `world` (`auto` by
+  default: PIE while it runs, else the editor world; or `editor` / `pie`) and echo `world` and
+  `worldPath`; an unknown value is `INVALID_ARGUMENT` and a missing world `NO_WORLD`. The
+  `play_sound_at_location` description no longer claims it spawns an AudioComponent (#7).
+- Fixed: `audio.list_active_sounds` reported `startWorldTimeSeconds` as the current time on every
+  call while the engine was not advancing playback (editor world without realtime audio, paused
+  PIE). Those rows now omit it, and a top-level `playbackTimeAdvancing` says when
+  `playbackTimeSeconds` is frozen (#47).
+- Fixed: a streamed job that failed ended with "[JOB_FAILED] failed" and nothing else. Behaviour
+  change for every streamed job: a failure now ends with the job's own registered code (e.g.
+  "[TESTS_FAILED] ..."), or `JOB_FAILED` with the job's error text in the message when it is not a
+  registered job code, and carries the job's result as the error payload; every streamed terminal
+  reply carries `ticket_id`. Newly registered codes: `CANCELLED`, `FRAME_TIME_NOT_MEASURED`,
+  `JOB_CANCELLED`, `JOB_FAILED`, `LEVEL_GONE`, `NAV_SYSTEM_GONE`, `NO_NAV_SYSTEM` (#459).
+- Fixed: `system.run_tests` with a filter (or no selector) returned only `{has_errors}`, so "0
+  matched" read like "all passed". The filter now resolves to test names through the engine's own
+  matcher with the `Automation RunTests` grammar (`+`, `^`/`$`, `StartsWith:`, `Group:`), and every
+  in-process run returns `resolvedTests`, `missingTests`, `succeeded`/`failed`/`skipped`/`notRun`
+  and `testResults[] {name, state}`; no match fails with `NO_TESTS_MATCHED`. Behaviour change: a
+  filter of only `+`/spaces, or a `Group:` naming no configured group, is refused with
+  `INVALID_PARAMS`, and the started payload no longer has a `command` field (#459).
+- Fixed: a fresh `eqs.create` reported `saved: true` for an asset that was only marked dirty, and
+  `eqs.add_generator`, `add_test`, `set_test_filter` and `set_test_scoring` echoed `save` as
+  `saved`. Create now returns the measured mark-dirty report (`saveRequested`, `markedForSave`,
+  `saved`, `pendingFlush`); the edit verbs write the package and report the measured
+  `saved`/`saveState`/`saveDetail`, or `SAVE_FAILED` (#32).
+- Fixed: `foliage.paint` hardcoded instance scale 1 and Z offset 0. Both now come from the foliage
+  type, drawn as engine painting draws them (`GetRandomScale` over ScaleX/Y/Z, ZOffset along the
+  instance's up axis after placement and alignment); the response echoes the type's `scale` and
+  `zOffset` ranges and `placed[]` the per-instance values (#37).
+- Fixed: `sequencer.set_properties` rounded and clamped `frameRate` to 1..960 with success. It now
+  uses `sequencer.set_display_rate`'s strict parse (integer, `"30fps"`, `"num/den"`): fractional,
+  zero, negative or malformed rates are `INVALID_ARGUMENT` before any write, and NTSC rationals such
+  as `"24000/1001"` are stored exactly (#71).
+- Fixed: `asset.dump` rewrote a committed CRLF sidecar as LF, so every re-dump on Linux showed
+  whole-file diffs. An existing text sidecar whose first line ends in CRLF is now compared and
+  written as CRLF; new files stay LF and binary sidecars are never converted (#417).
+- Changed: `texture.create_noise_texture` and `texture.create_gradient_texture` create linear
+  textures (sRGB off), with or without `hdr`, because noise and gradients are data, not colour. Use
+  `texture.set_srgb` for a colour gradient; other creators are unchanged (#208).
+- Fixed: `asset.fixup_redirectors` and `asset.bulk_delete` reported `redirectorsDeleted` (and
+  `redirectorsFixed`) twice the real count ("Fixed 16 of 8 redirectors"), because the engine's
+  delete count includes each redirector's package. The count is now the redirectors actually removed
+  (#34).
+- Fixed: release packaging failed once PinWrightRecorder became a Runtime module: `package-fab.ps1`
+  (and so `package-prebuilt.ps1`) no longer requires it to be an Editor module, checks instead that
+  every module the descriptor declares ships its `Source/<Name>/<Name>.Build.cs`, and
+  `release-manifest.json` stages `Source/PinWrightRuntime` (#475).
 - Added: `editor.simulate_input` `type: "key_press"` (alias `keypress`) taps a key in one call.
   The game route delivers the down edge, then the up edge once the down was observed by the
   selected `UPlayerInput`, so the key is held for one observed tick and a game's held-key repeat

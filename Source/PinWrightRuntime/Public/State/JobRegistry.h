@@ -72,7 +72,7 @@ DECLARE_MULTICAST_DELEGATE_FourParams(FOnJobEvent,
     const FString& /*TicketId*/,
     const FString& /*Event: started|progress|completed|failed|cancelled*/,
     const TSharedPtr<FJsonObject>& /*Payload (event-specific extras; may be null)*/,
-    const TSharedPtr<FJsonObject>& /*ResultOrNull (terminal result on completed, else null)*/);
+    const TSharedPtr<FJsonObject>& /*ResultOrNull (the job's result on completed or failed, else null)*/);
 
 class PINWRIGHTRUNTIME_API FJobRegistry
 {
@@ -120,6 +120,22 @@ public:
     void   EvictExpired(const FDateTime& Now);
 
     static TSharedPtr<FJsonObject> ToJson(const FJobTicket& Ticket);
+
+    // The JSON-RPC answer a streamed request receives for its job's terminal event
+    // (completed | failed | cancelled). A failure names the job's own error: a registered job
+    // completion code is the code, any other string is kept in the message under JOB_FAILED. Result is a
+    // copy of the job's result (on failure too) plus ticket_id, so the caller can still
+    // query the ticket and never sees a bare "[JOB_FAILED] failed".
+    struct FTerminalResponse
+    {
+        bool bSuccess = false;
+        FString Message;
+        FString ErrorCode;
+        TSharedPtr<FJsonObject> Result;
+    };
+    static FTerminalResponse MakeTerminalResponse(const FString& TicketId, const FString& Event,
+                                                  const TSharedPtr<FJsonObject>& Payload,
+                                                  const TSharedPtr<FJsonObject>& ResultOrNull);
 
 private:
     static FString AllocateId(const FString& Method);

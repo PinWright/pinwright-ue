@@ -3,6 +3,13 @@
 #include "Misc/AutomationTest.h"
 #include "State/JobRegistry.h"
 
+#include "HAL/FileManager.h"
+#include "Interfaces/IPluginManager.h"
+#include "Internationalization/Regex.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Tests/TestUtils.h"
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJobRegistryStartTest,
     "PinWright.state.job_registry.Start",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -247,5 +254,161 @@ bool FJobRegistrySameSecondIdsAreDistinctTest::RunTest(const FString& Parameters
     }
     TestEqual(TEXT("16 back-to-back starts get 16 distinct ids"), Ids.Num(), 16);
     TestEqual(TEXT("and 16 tickets"), Reg.List().Num(), 16);
+    return true;
+}
+
+// The SSE bridge answers a streamed job from the terminal event alone. Complete() used to
+// pass the result only on success, so a failed job's evidence (which tests failed) never
+// reached the caller.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJobRegistryFailedEventCarriesResultTest,
+    "PinWright.state.job_registry.FailedEventCarriesResult",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FJobRegistryFailedEventCarriesResultTest::RunTest(const FString& Parameters)
+{
+    FJobRegistry Reg(3600, 0, nullptr);
+    FString Event;
+    FString Error;
+    TSharedPtr<FJsonObject> EventResult;
+    Reg.OnJobEvent().AddLambda(
+        [&](const FString&, const FString& InEvent,
+            const TSharedPtr<FJsonObject>& Payload, const TSharedPtr<FJsonObject>& ResultOrNull)
+        {
+            Event = InEvent;
+            EventResult = ResultOrNull;
+            if (Payload.IsValid())
+            {
+                Payload->TryGetStringField(TEXT("error"), Error);
+            }
+        });
+
+    const FString Id = Reg.Start(TEXT("system.run_tests"), MakeShared<FJsonObject>());
+    auto Result = MakeShared<FJsonObject>();
+    Result->SetNumberField(TEXT("failed"), 2);
+    Reg.Complete(Id, /*bSuccess=*/false, Result, TEXT("TESTS_FAILED"));
+
+    TestEqual(TEXT("terminal event"), Event, FString(TEXT("failed")));
+    TestEqual(TEXT("error in the payload"), Error, FString(TEXT("TESTS_FAILED")));
+    TestTrue(TEXT("failed event carries the job's result"),
+        EventResult.IsValid() && EventResult->GetNumberField(TEXT("failed")) == 2);
+    return true;
+}
+
+// What the streamed caller is told for each terminal shape. A registered job code is the code,
+// anything else (a sentence, an unregistered UPPER_SNAKE string) is kept in the message under
+// JOB_FAILED, and the reply always names the ticket.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJobRegistryTerminalResponseNamesJobErrorTest,
+    "PinWright.state.job_registry.TerminalResponseNamesJobError",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FJobRegistryTerminalResponseNamesJobErrorTest::RunTest(const FString& Parameters)
+{
+    const FString Ticket = TEXT("j_test_ticket");
+    auto MakeErrorPayload = [](const TCHAR* Error)
+    {
+        auto Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("error"), Error);
+        return Payload;
+    };
+
+    auto JobResult = MakeShared<FJsonObject>();
+    JobResult->SetBoolField(TEXT("has_errors"), true);
+    const FJobRegistry::FTerminalResponse Coded = FJobRegistry::MakeTerminalResponse(
+        Ticket, TEXT("failed"), MakeErrorPayload(TEXT("NO_TESTS_MATCHED")), JobResult);
+    TestFalse(TEXT("coded failure is not success"), Coded.bSuccess);
+    TestEqual(TEXT("code-shaped error is the code"), Coded.ErrorCode, FString(TEXT("NO_TESTS_MATCHED")));
+    TestTrue(TEXT("message names the ticket"), Coded.Message.Contains(Ticket));
+    TestTrue(TEXT("result carries the job's fields"),
+        Coded.Result.IsValid() && Coded.Result->GetBoolField(TEXT("has_errors")));
+    TestEqual(TEXT("result carries ticket_id"),
+        Coded.Result->GetStringField(TEXT("ticket_id")), Ticket);
+    TestFalse(TEXT("the job's own result object is not mutated"), JobResult->HasField(TEXT("ticket_id")));
+
+    const FJobRegistry::FTerminalResponse Sentence = FJobRegistry::MakeTerminalResponse(
+        Ticket, TEXT("failed"), MakeErrorPayload(TEXT("Queue was unavailable when render started")), nullptr);
+    TestEqual(TEXT("free-text error keeps the generic code"), Sentence.ErrorCode, FString(TEXT("JOB_FAILED")));
+    TestTrue(TEXT("free-text error is kept in the message"),
+        Sentence.Message.Contains(TEXT("Queue was unavailable when render started")));
+
+    const FJobRegistry::FTerminalResponse Unregistered = FJobRegistry::MakeTerminalResponse(
+        Ticket, TEXT("failed"), MakeErrorPayload(TEXT("SOME_UNREGISTERED_CODE")), nullptr);
+    TestEqual(TEXT("an unregistered code-shaped error does not reach the wire as a code"),
+        Unregistered.ErrorCode, FString(TEXT("JOB_FAILED")));
+    TestTrue(TEXT("the unregistered string is kept in the message"),
+        Unregistered.Message.Contains(TEXT("SOME_UNREGISTERED_CODE")));
+
+    const FJobRegistry::FTerminalResponse Cancelled =
+        FJobRegistry::MakeTerminalResponse(Ticket, TEXT("cancelled"), nullptr, nullptr);
+    TestEqual(TEXT("cancel code"), Cancelled.ErrorCode, FString(TEXT("JOB_CANCELLED")));
+    TestEqual(TEXT("cancelled reply names the ticket"),
+        Cancelled.Result->GetStringField(TEXT("ticket_id")), Ticket);
+
+    const FJobRegistry::FTerminalResponse Completed =
+        FJobRegistry::MakeTerminalResponse(Ticket, TEXT("completed"), nullptr, JobResult);
+    TestTrue(TEXT("completed is success"), Completed.bSuccess);
+    TestTrue(TEXT("completed has no error code"), Completed.ErrorCode.IsEmpty());
+    TestEqual(TEXT("completed reply names the ticket"),
+        Completed.Result->GetStringField(TEXT("ticket_id")), Ticket);
+    return true;
+}
+
+// MakeTerminalResponse puts a job's error on the wire as the code only when it is in the
+// registry's job-completion list; a code a job completes with that is missing there degrades to
+// JOB_FAILED. Source scan of every completion call whose LAST argument is a literal code
+// (OnComplete/Completion/Finish/Resolve(false, ..., CODE) and Registry.Complete(Id, false, ...,
+// CODE)): each must come back as its own code. A floor, not a proof: codes passed through a
+// variable or a ternary are not seen.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FJobRegistryCompletionSiteCodesListedTest,
+    "PinWright.state.job_registry.CompletionSiteCodesAreListed",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FJobRegistryCompletionSiteCodesListedTest::RunTest(const FString& Parameters)
+{
+    const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("PinWright"));
+    if (!TestTrue(TEXT("plugin resolves"), Plugin.IsValid()))
+    {
+        return false;
+    }
+    TArray<FString> Files;
+    const FString SourceDir = Plugin->GetBaseDir() / TEXT("Source");
+    IFileManager::Get().FindFilesRecursive(Files, *SourceDir, TEXT("*.cpp"), true, false, false);
+    IFileManager::Get().FindFilesRecursive(Files, *SourceDir, TEXT("*.h"), true, false, false);
+
+    const FRegexPattern Pattern(TEXT(
+        "\\b(?:Complete|OnComplete|InOnComplete|Completion|Resolve|Finish)\\s*\\(\\s*"
+        "(?:[A-Za-z_][A-Za-z0-9_.>-]*\\s*,\\s*)?(?:/\\*[^*]*\\*/\\s*)?false\\s*,[^;]*?"
+        "(?:TEXT\\(\\s*\"([A-Z][A-Z0-9_]+)\"\\s*\\)|ErrorCodes::ERR_([A-Z0-9_]+))\\s*\\)\\s*;"));
+    int32 Sites = 0;
+    for (const FString& File : Files)
+    {
+        if (File.Contains(TEXT("/Tests/")))
+        {
+            continue;
+        }
+        FString Raw;
+        if (!FFileHelper::LoadFileToString(Raw, *File))
+        {
+            continue;
+        }
+        FRegexMatcher Matcher(Pattern, NeutralizeSourceText(Raw));
+        while (Matcher.FindNext())
+        {
+            ++Sites;
+            FString Code = Matcher.GetCaptureGroup(1);
+            if (Code.IsEmpty())
+            {
+                Code = Matcher.GetCaptureGroup(2);
+            }
+            auto Payload = MakeShared<FJsonObject>();
+            Payload->SetStringField(TEXT("error"), Code);
+            const FJobRegistry::FTerminalResponse Response =
+                FJobRegistry::MakeTerminalResponse(TEXT("j_scan"), TEXT("failed"), Payload, nullptr);
+            TestEqual(FString::Printf(TEXT("%s (%s) reaches the caller as its own code"),
+                    *Code, *FPaths::GetCleanFilename(File)),
+                Response.ErrorCode, Code);
+        }
+    }
+    // Liveness: an ICU-less build or a moved tree matches nothing and would pass vacuously.
+    TestTrue(FString::Printf(TEXT("scan found completion sites (%d)"), Sites), Sites >= 10);
     return true;
 }

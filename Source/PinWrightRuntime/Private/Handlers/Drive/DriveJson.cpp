@@ -326,9 +326,10 @@ bool FDriveJson::ParseCondition(const TSharedPtr<FJsonObject>& Json, FDriveCondi
     OutCondition.ExpectedCount = GetJsonIntField(Json, TEXT("expected_count"), OutCondition.ExpectedCount);
 
     const FString OpToken = GetJsonStringField(Json, TEXT("count_op"));
-    if (!OpToken.IsEmpty())
+    if (!OpToken.IsEmpty() && !CompareOpFromString(OpToken, OutCondition.CountOp))
     {
-        CompareOpFromString(OpToken, OutCondition.CountOp);
+        return Fail(FString::Printf(
+            TEXT("Unrecognized count_op '%s'. Accepted: eq, ne, lt, lte, gt, gte."), *OpToken));
     }
 
     const TSharedPtr<FJsonObject>* BoundsObj = nullptr;
