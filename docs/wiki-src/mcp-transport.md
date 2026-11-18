@@ -257,6 +257,8 @@ The direct in-editor endpoint has exactly one tool, `call`. A client configured 
 
 `call` also takes `instance` (`{"pid": N}`, `{"name": "..."}` or `{"port": N}`; `{}` = the primary) to reach any instance `editor_instance_list` shows, with that instance's own token; the proxy consumes it before forwarding. No match: `INSTANCE_NOT_FOUND` / `INSTANCE_AMBIGUOUS`. Instance discovery is described in [`cli`](cli.md#instances).
 
+A proxy-local call that carries `params._meta.progressToken` gets a `notifications/progress` frame (that token, a rising `progress` count, a `message`) every 15 s until it returns, so a long `slot_wait`, `wait: ready` or `wait: exit` does not trip the client's idle timeout. Without a token, and from the CLI, nothing is emitted.
+
 - **`mode` and `reason` have no default.** Missing: `MISSING_REQUIRED_PARAM`. Any `mode` other than the three words below, including a boolean: `INVALID_MODE`, whose message lists all three. A `reason` that is not a string, is blank after whitespace runs collapse to one space, or exceeds 300 characters: `INVALID_REASON` (refused, never truncated). `editor_restart` validates both before stopping anything.
 - **Modes** (the same three words in `editor_list`):
 

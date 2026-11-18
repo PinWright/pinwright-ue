@@ -497,6 +497,51 @@ namespace
         (*Contact)->TryGetNumberField(Field, Value);
         return Value;
     }
+
+    // Asserts a batch-level provenanceSummary exists on Holder and that ONE component class,
+    // ExpectedClass, answered every supported column; bScatterExpected says whether that
+    // class is an instanced scatter (all columns) or not (none). Context prefixes each message.
+    void GroundTestExpectProvenanceSummary(FAutomationTestBase& Test, const TCHAR* Context,
+                                           const TSharedPtr<FJsonObject>& Holder,
+                                           const FString& ExpectedClass, bool bScatterExpected)
+    {
+        const TSharedPtr<FJsonObject>* Summary = nullptr;
+        if (!Holder.IsValid() || !Holder->TryGetObjectField(TEXT("provenanceSummary"), Summary)
+            || !Summary)
+        {
+            Test.AddError(FString::Printf(TEXT("%s: no provenanceSummary - which surface answered "
+                "is unreachable without per-subject rows"), Context));
+            return;
+        }
+        double Total = 0.0;
+        double Scatter = -1.0;
+        (*Summary)->TryGetNumberField(TEXT("totalSupportedColumns"), Total);
+        (*Summary)->TryGetNumberField(TEXT("instancedScatterColumns"), Scatter);
+        Test.TestTrue(*FString::Printf(TEXT("%s: the batch found ground (totalSupportedColumns %.0f)"),
+            Context, Total), Total > 0.0);
+        Test.TestEqual(*FString::Printf(TEXT("%s: instancedScatterColumns"), Context),
+            Scatter, bScatterExpected ? Total : 0.0);
+
+        const TArray<TSharedPtr<FJsonValue>>* Classes = nullptr;
+        if (!(*Summary)->TryGetArrayField(TEXT("byComponentClass"), Classes) || !Classes
+            || Classes->Num() != 1 || !(*Classes)[0].IsValid())
+        {
+            Test.AddError(FString::Printf(TEXT("%s: byComponentClass is not exactly one row"), Context));
+            return;
+        }
+        const TSharedPtr<FJsonObject> Row = (*Classes)[0]->AsObject();
+        FString Class;
+        double Columns = 0.0;
+        if (Row.IsValid())
+        {
+            Row->TryGetStringField(TEXT("componentClass"), Class);
+            Row->TryGetNumberField(TEXT("columns"), Columns);
+        }
+        Test.TestEqual(*FString::Printf(TEXT("%s: the answering component class"), Context),
+            Class, ExpectedClass);
+        Test.TestEqual(*FString::Printf(TEXT("%s: ...answered every supported column"), Context),
+            Columns, Total);
+    }
 }
 
 // ---- The required-surface guarantee ----
@@ -4173,5 +4218,180 @@ bool FGroundInstancesMoveBoundsRefuseTest::RunTest(const FString& Parameters)
         Receipt.IsValid() && Receipt->TryGetNumberField(TEXT("deltaZCm"), ReceiptDelta));
     TestEqual(TEXT("...equal to the measured move"), ReceiptDelta,
         After.GetLocation().Z - Before[2].GetLocation().Z, 0.01);
+    return true;
+}
+
+// ---- Which surface answered must survive detail levels that emit no rows ----
+//
+// groundProvenance lives on a subject's contact block, which lives on a results[] row, and rows
+// are gated by `detail`: none at "summary", none for a successful subject at the default
+// "failures". So a batch seated onto a scatter and one seated onto the floor beneath it - both
+// clean, both `placed` - were byte-identical at exactly the levels a caller asks a cheap question
+// at. The fixture is the answering-component one above (a static-mesh floor, a HISM scatter
+// 200 cm over it, a prop resting on the scatter), asked at detail:"summary", and the batch-level
+// provenanceSummary must name the scatter; with the scatter peeled off, the floor. Red before the
+// fix: no provenanceSummary existed, at any level.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGroundProvenanceSummaryWithoutRowsTest,
+    "PinWright.spatial.verify_grounding.ProvenanceSummaryWithoutRows",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FGroundProvenanceSummaryWithoutRowsTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GroundTestEditorWorld();
+    if (!World)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no_editor_world"),
+            TEXT("GEditor->GetEditorWorldContext().World() returned null; the provenance-summary "
+                 "assertions were stepped over."));
+        return true;
+    }
+
+    constexpr double ScatterPivotZ = 200.0;
+    const FString FloorLabel = GroundTestLabel(TEXT("SumFloor"));
+    const FString ScatterLabel = GroundTestLabel(TEXT("SumScatter"));
+    const FString PropLabel = GroundTestLabel(TEXT("SumProp"));
+
+    AActor* Floor = GroundTestSpawnWideFloor(*this, World, FloorLabel,
+        FVector(GroundTestColX, GroundTestColY, 0.0), 6.0);
+    // One instance, so the holder is not a scatter holder in the seat-refusal sense.
+    AActor* Scatter = GroundTestSpawnScatterHolder(*this, World, ScatterLabel,
+        FVector(GroundTestColX, GroundTestColY, ScatterPivotZ), 1, 0.0);
+    AActor* Prop = nullptr;
+    ON_SCOPE_EXIT
+    {
+        if (Prop) { Prop->Destroy(); }
+        if (Scatter) { Scatter->Destroy(); }
+        if (Floor) { Floor->Destroy(); }
+    };
+    UInstancedStaticMeshComponent* ScatterComponent = GroundTestScatterComponent(Scatter);
+    UStaticMeshComponent* FloorComponent =
+        Floor ? Floor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+    if (!Floor || !ScatterComponent || !FloorComponent)
+    {
+        AddError(TEXT("the floor / scatter fixtures did not spawn"));
+        return true;
+    }
+    ScatterComponent->SetCollisionProfileName(TEXT("BlockAll"));
+    Prop = GroundTestSpawnCube(*this, World, PropLabel,
+        FVector(GroundTestColX, GroundTestColY, ScatterPivotZ + GroundTestCubeHalf * 2.0));
+    if (!Prop)
+    {
+        AddError(TEXT("the prop fixture did not spawn"));
+        return true;
+    }
+    GroundTestFlushPhysics(World);
+
+    const FString ScatterClass = ScatterComponent->GetClass()->GetName();
+    const TArray<TSharedPtr<FJsonValue>>* NoRows = nullptr;
+
+    // ---- verify_grounding at summary: top-level provenanceSummary names the scatter ----
+    TSharedPtr<FJsonObject> Verify = GroundTestPayloadFor(PropLabel);
+    Verify->SetStringField(TEXT("detail"), TEXT("summary"));
+    FTestResponseCapture VerifyCapture;
+    TestTrue(TEXT("spatial.verify_grounding handler registered"),
+        InvokeHandlerWithCapture(TEXT("spatial.verify_grounding"), Verify, VerifyCapture));
+    TestTrue(TEXT("the verify call succeeds"), VerifyCapture.bSuccess);
+    if (VerifyCapture.bSuccess && VerifyCapture.Result.IsValid())
+    {
+        TestFalse(TEXT("detail:summary emits no rows"),
+            VerifyCapture.Result->TryGetArrayField(TEXT("results"), NoRows));
+        GroundTestExpectProvenanceSummary(*this, TEXT("verify_grounding over the scatter"),
+            VerifyCapture.Result, ScatterClass, true);
+    }
+
+    // ---- the other direction: scatter excluded, the same prop reports the floor ----
+    TSharedPtr<FJsonObject> Peeled = GroundTestPayloadFor(PropLabel);
+    Peeled->SetStringField(TEXT("detail"), TEXT("summary"));
+    TSharedPtr<FJsonObject> Surface = GroundTestAnySolidSurface();
+    TArray<TSharedPtr<FJsonValue>> Excluded;
+    Excluded.Add(MakeShared<FJsonValueString>(ScatterClass));
+    Surface->SetArrayField(TEXT("excludeComponentClasses"), Excluded);
+    Peeled->SetObjectField(TEXT("surface"), Surface);
+    FTestResponseCapture PeeledCapture;
+    InvokeHandlerWithCapture(TEXT("spatial.verify_grounding"), Peeled, PeeledCapture);
+    TestTrue(TEXT("the peeled verify call succeeds"), PeeledCapture.bSuccess);
+    if (PeeledCapture.bSuccess && PeeledCapture.Result.IsValid())
+    {
+        GroundTestExpectProvenanceSummary(*this, TEXT("verify_grounding with the scatter excluded"),
+            PeeledCapture.Result, FloorComponent->GetClass()->GetName(), false);
+    }
+
+    // ---- ground_actors at summary: seat.provenanceSummary names the scatter it seated onto ----
+    TSharedPtr<FJsonObject> Seat = GroundTestPayloadFor(PropLabel);
+    Seat->SetStringField(TEXT("detail"), TEXT("summary"));
+    FTestResponseCapture SeatCapture;
+    TestTrue(TEXT("spatial.ground_actors handler registered"),
+        InvokeHandlerWithCapture(TEXT("spatial.ground_actors"), Seat, SeatCapture));
+    TestTrue(TEXT("the seat call succeeds"), SeatCapture.bSuccess);
+    if (SeatCapture.bSuccess && SeatCapture.Result.IsValid())
+    {
+        TestFalse(TEXT("ground_actors detail:summary emits no rows"),
+            SeatCapture.Result->TryGetArrayField(TEXT("results"), NoRows));
+        const TSharedPtr<FJsonObject>* SeatEcho = nullptr;
+        SeatCapture.Result->TryGetObjectField(TEXT("seat"), SeatEcho);
+        GroundTestExpectProvenanceSummary(*this, TEXT("ground_actors seat echo"),
+            SeatEcho ? *SeatEcho : TSharedPtr<FJsonObject>(), ScatterClass, true);
+    }
+    return true;
+}
+
+// The instance verb's half: a clean dry run at detail:"summary" emits no rows, so the floor the
+// instances would seat onto is named only by seat.provenanceSummary.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGroundInstancesProvenanceSummaryTest,
+    "PinWright.spatial.ground_instances.ProvenanceSummaryInSeatEcho",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FGroundInstancesProvenanceSummaryTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GroundTestEditorWorld();
+    if (!World)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no_editor_world"),
+            TEXT("GEditor->GetEditorWorldContext().World() returned null; the "
+                 "spatial.ground_instances provenance-summary assertions were stepped over."));
+        return true;
+    }
+
+    const FString FloorLabel = GroundTestLabel(TEXT("SumIFloor"));
+    const FString HolderLabel = GroundTestLabel(TEXT("SumInstances"));
+    AActor* Floor = GroundTestSpawnWideFloor(*this, World, FloorLabel,
+        FVector(GroundTestColX, GroundTestColY, -GroundTestCubeHalf), 20.0);
+    AActor* Holder = GroundTestSpawnScatterHolder(*this, World, HolderLabel,
+        FVector(GroundTestColX, GroundTestColY, 300.0), 3, 600.0);
+    ON_SCOPE_EXIT
+    {
+        if (Floor) { Floor->Destroy(); }
+        if (Holder) { Holder->Destroy(); }
+    };
+    UStaticMeshComponent* FloorComponent =
+        Floor ? Floor->FindComponentByClass<UStaticMeshComponent>() : nullptr;
+    if (!FloorComponent || !Holder)
+    {
+        AddError(TEXT("instance provenance-summary fixture did not spawn"));
+        return true;
+    }
+    GroundTestFlushPhysics(World);
+
+    TSharedPtr<FJsonObject> Payload = GroundTestHolderPayload(HolderLabel);
+    Payload->SetObjectField(TEXT("surface"), GroundTestAnySolidSurface());
+    Payload->SetStringField(TEXT("detail"), TEXT("summary"));
+    Payload->SetBoolField(TEXT("apply"), false);
+
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("spatial.ground_instances handler registered"),
+        InvokeHandlerWithCapture(TEXT("spatial.ground_instances"), Payload, Capture));
+    TestTrue(TEXT("the dry run succeeds"), Capture.bSuccess);
+    if (!Capture.bSuccess || !Capture.Result.IsValid())
+    {
+        return true;
+    }
+    const TArray<TSharedPtr<FJsonValue>>* NoRows = nullptr;
+    TestFalse(TEXT("detail:summary emits no rows"),
+        Capture.Result->TryGetArrayField(TEXT("results"), NoRows));
+    const TSharedPtr<FJsonObject>* SeatEcho = nullptr;
+    Capture.Result->TryGetObjectField(TEXT("seat"), SeatEcho);
+    GroundTestExpectProvenanceSummary(*this, TEXT("ground_instances seat echo"),
+        SeatEcho ? *SeatEcho : TSharedPtr<FJsonObject>(),
+        FloorComponent->GetClass()->GetName(), false);
     return true;
 }

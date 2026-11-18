@@ -6,6 +6,7 @@
 #include "Compat/EngineVersionCompat.h"
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
+#include "Handlers/UI/WidgetAnimationBindingRemoval.h"
 #include "Handlers/UI/WidgetAnimationEventIntrospection.h"
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Handlers/UI/WidgetAnimationTestHooks.h"
@@ -24,6 +25,7 @@
 #include "Animation/WidgetAnimation.h"
 #include "MovieScene.h"
 #include "MovieSceneBinding.h"
+#include "MovieSceneFolder.h"
 #include "MovieScenePossessable.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Tracks/MovieSceneFloatTrack.h"
@@ -1177,12 +1179,102 @@ REGISTER_RPC_HANDLER("widget.get_animation_info", "widget", "Get information abo
 }
 
 // ---- widget.remove_animation_binding ----
-REGISTER_RPC_HANDLER("widget.remove_animation_binding", "widget", "Remove a specific widget binding from an animation",
+TArray<FGuid> WidgetAnimationBindingRemoval::CollectWidgetBindingGuids(
+    UWidgetAnimation* Animation, const TSet<FName>& WidgetNames)
+{
+    TArray<FGuid> Guids;
+    if (!Animation || WidgetNames.Num() == 0)
+    {
+        return Guids;
+    }
+
+    for (const FWidgetAnimationBinding& Binding : Animation->AnimationBindings)
+    {
+        if (WidgetNames.Contains(Binding.WidgetName))
+        {
+            Guids.AddUnique(Binding.AnimationGuid);
+        }
+    }
+
+    if (UMovieScene* MovieScene = Animation->GetMovieScene())
+    {
+        for (int32 Index = 0; Index < MovieScene->GetPossessableCount(); ++Index)
+        {
+            const FMovieScenePossessable& Possessable = MovieScene->GetPossessable(Index);
+            if (WidgetNames.Contains(FName(*Possessable.GetName())))
+            {
+                Guids.AddUnique(Possessable.GetGuid());
+            }
+        }
+    }
+    return Guids;
+}
+
+int32 WidgetAnimationBindingRemoval::RemoveAnimationBindings(
+    UWidgetAnimation* Animation, const TArray<FGuid>& Guids)
+{
+    if (!Animation || Guids.Num() == 0)
+    {
+        return 0;
+    }
+
+    Animation->Modify();
+    UMovieScene* MovieScene = Animation->GetMovieScene();
+    if (MovieScene)
+    {
+        MovieScene->Modify();
+    }
+
+    int32 FolderReferencesRemoved = 0;
+    for (const FGuid& Guid : Guids)
+    {
+        Animation->AnimationBindings.RemoveAll([&Guid](const FWidgetAnimationBinding& Binding)
+        {
+            return Binding.AnimationGuid == Guid;
+        });
+        if (!MovieScene)
+        {
+            continue;
+        }
+
+        // Also removes every track on the binding.
+        MovieScene->RemovePossessable(Guid);
+
+        // Range-for only: GetRootFolders/GetChildFolders return an array view on current engines and
+        // an array reference on older ones, and both iterate the same way.
+        TArray<UMovieSceneFolder*> Folders;
+        for (UMovieSceneFolder* Folder : MovieScene->GetRootFolders())
+        {
+            Folders.Add(Folder);
+        }
+        while (Folders.Num() > 0)
+        {
+            UMovieSceneFolder* Folder = Folders.Pop();
+            if (!Folder)
+            {
+                continue;
+            }
+            for (UMovieSceneFolder* Child : Folder->GetChildFolders())
+            {
+                Folders.Add(Child);
+            }
+            // RemoveChildObjectBinding Modify()s unconditionally; only touch folders that hold the GUID.
+            if (Folder->GetChildObjectBindings().Contains(Guid))
+            {
+                Folder->RemoveChildObjectBinding(Guid);
+                ++FolderReferencesRemoved;
+            }
+        }
+    }
+    return FolderReferencesRemoved;
+}
+
+REGISTER_RPC_HANDLER("widget.remove_animation_binding", "widget", "Remove a binding (by GUID) or every binding of a widget (by name) from an animation, including its MovieScene folder references",
     RPC_PARAMS(
         WidgetAssetPathParamReq(TEXT("Path to the widget blueprint")),
         RPC_PARAM_REQ("animationName", "string", "Name of the animation"),
         RPC_PARAM_OPT("bindingGuid", "string", "GUID of the binding to remove"),
-        RPC_PARAM_OPT("widgetName", "string", "Widget name to remove (first match)")
+        RPC_PARAM_OPT("widgetName", "string", "Widget whose bindings to remove (every AnimationBindings entry and possessable with that name)")
     ))
 {
     FString WidgetPath = Ctx.GetStringFirstOf(WidgetAssetPathParamNames());
@@ -1223,56 +1315,43 @@ REGISTER_RPC_HANDLER("widget.remove_animation_binding", "widget", "Remove a spec
         return true;
     }
 
-    // Resolve which binding to remove
+    // Resolve which bindings to remove: the one GUID, or every binding of the widget.
+    TArray<FGuid> TargetGuids;
+    FString RemovedWidgetName = WidgetName;
+
     FGuid TargetGuid;
-    FString RemovedWidgetName;
-
-    if (!BindingGuidStr.IsEmpty())
+    if (!BindingGuidStr.IsEmpty() && FGuid::Parse(BindingGuidStr, TargetGuid) && TargetGuid.IsValid())
     {
-        FGuid::Parse(BindingGuidStr, TargetGuid);
-    }
-
-    if (!TargetGuid.IsValid() && !WidgetName.IsEmpty())
-    {
-        for (const FWidgetAnimationBinding& Binding : Animation->AnimationBindings)
+        const FWidgetAnimationBinding* Entry = Animation->AnimationBindings.FindByPredicate(
+            [&TargetGuid](const FWidgetAnimationBinding& Binding) { return Binding.AnimationGuid == TargetGuid; });
+        const FMovieScenePossessable* Possessable = MovieScene->FindPossessable(TargetGuid);
+        if (Entry || Possessable || MovieScene->FindBinding(TargetGuid))
         {
-            if (Binding.WidgetName.ToString().Equals(WidgetName, ESearchCase::IgnoreCase))
-            {
-                TargetGuid = Binding.AnimationGuid;
-                RemovedWidgetName = Binding.WidgetName.ToString();
-                break;
-            }
+            TargetGuids.Add(TargetGuid);
+        }
+        if (Entry)
+        {
+            RemovedWidgetName = Entry->WidgetName.ToString();
+        }
+        else if (Possessable)
+        {
+            RemovedWidgetName = Possessable->GetName();
         }
     }
+    else if (!WidgetName.IsEmpty())
+    {
+        TargetGuids = WidgetAnimationBindingRemoval::CollectWidgetBindingGuids(Animation, {FName(*WidgetName)});
+    }
 
-    if (!TargetGuid.IsValid())
+    if (TargetGuids.Num() == 0)
     {
         Ctx.SendError(TEXT("BINDING_NOT_FOUND"), TEXT("Could not find a matching binding to remove"));
         return true;
     }
 
-    // Get widget name for response if resolved by GUID
-    if (RemovedWidgetName.IsEmpty())
-    {
-        for (const FWidgetAnimationBinding& Binding : Animation->AnimationBindings)
-        {
-            if (Binding.AnimationGuid == TargetGuid)
-            {
-                RemovedWidgetName = Binding.WidgetName.ToString();
-                break;
-            }
-        }
-    }
-
-    // Remove possessable from MovieScene (also removes all tracks on this binding)
     FScopedTransaction Transaction(FText::FromString(TEXT("MCP: widget.remove_animation_binding")));
-    MovieScene->RemovePossessable(TargetGuid);
-
-    // Remove matching entry from AnimationBindings
-    Animation->AnimationBindings.RemoveAll([&](const FWidgetAnimationBinding& B)
-    {
-        return B.AnimationGuid == TargetGuid;
-    });
+    const int32 FolderReferencesRemoved =
+        WidgetAnimationBindingRemoval::RemoveAnimationBindings(Animation, TargetGuids);
 
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(WidgetBP);
     McpSafeAssetSave(WidgetBP);
@@ -1280,9 +1359,23 @@ REGISTER_RPC_HANDLER("widget.remove_animation_binding", "widget", "Remove a spec
     TSharedPtr<FJsonObject> ResultJson = MakeShared<FJsonObject>();
     ResultJson->SetBoolField(TEXT("success"), true);
     ResultJson->SetStringField(TEXT("animationName"), AnimationName);
-    ResultJson->SetStringField(TEXT("removedBindingGuid"), TargetGuid.ToString());
+    ResultJson->SetStringField(TEXT("removedBindingGuid"), TargetGuids[0].ToString());
+    TArray<TSharedPtr<FJsonValue>> RemovedGuidsJson;
+    for (const FGuid& Guid : TargetGuids)
+    {
+        RemovedGuidsJson.Add(MakeShared<FJsonValueString>(Guid.ToString()));
+    }
+    ResultJson->SetArrayField(TEXT("removedBindingGuids"), RemovedGuidsJson);
     ResultJson->SetStringField(TEXT("removedWidgetName"), RemovedWidgetName);
-    ResultJson->SetNumberField(TEXT("remainingBindings"), Animation->AnimationBindings.Num());
+    ResultJson->SetNumberField(TEXT("removedFolderReferences"), FolderReferencesRemoved);
+    // Same count widget.get_animation_info lists as bindingCount / bindings.
+    ResultJson->SetNumberField(TEXT("remainingBindings"),
+        static_cast<const UMovieScene*>(MovieScene)->GetBindings().Num());
+    if (!RemovedWidgetName.IsEmpty())
+    {
+        ResultJson->SetNumberField(TEXT("remainingForWidget"),
+            WidgetAnimationBindingRemoval::CollectWidgetBindingGuids(Animation, {FName(*RemovedWidgetName)}).Num());
+    }
 
     Ctx.SendSuccess(ResultJson);
     return true;

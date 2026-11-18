@@ -4,6 +4,7 @@
 
 #include "AutomationControllerSettings.h"
 #include "Dom/JsonValue.h"
+#include "HAL/PlatformOutputDevices.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
@@ -487,13 +488,24 @@ namespace PinWrightRunTests
         TArray<TSharedPtr<FJsonValue>> TestResults;
         for (const FTestOutcome& Outcome : Outcomes)
         {
-            if (Outcome.State == TEXT("success")) { ++Succeeded; }
-            else if (Outcome.State == TEXT("fail")) { ++Failed; }
-            else if (Outcome.State == TEXT("skipped")) { ++Skipped; }
-            else { ++NotRun; }
             TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
             Entry->SetStringField(TEXT("name"), Outcome.Name);
             Entry->SetStringField(TEXT("state"), Outcome.State);
+            if (Outcome.State == TEXT("success")) { ++Succeeded; }
+            else if (Outcome.State == TEXT("fail"))
+            {
+                // Failed tests past the cap carry no errors key; failedErrorsTruncated says so.
+                if (Failed++ < MaxFailedTestsWithErrors)
+                {
+                    TArray<FString> FirstErrors(Outcome.Errors.GetData(),
+                        FMath::Min(Outcome.Errors.Num(), MaxErrorsPerFailedTest));
+                    Entry->SetArrayField(TEXT("errors"), MakeStringJsonArray(FirstErrors));
+                    Entry->SetBoolField(TEXT("errorsTruncated"),
+                        Outcome.Errors.Num() > MaxErrorsPerFailedTest);
+                }
+            }
+            else if (Outcome.State == TEXT("skipped")) { ++Skipped; }
+            else { ++NotRun; }
             TestResults.Add(MakeShared<FJsonValueObject>(Entry));
         }
         Result->SetNumberField(TEXT("succeeded"), Succeeded);
@@ -501,6 +513,9 @@ namespace PinWrightRunTests
         Result->SetNumberField(TEXT("skipped"), Skipped);
         Result->SetNumberField(TEXT("notRun"), NotRun);
         Result->SetArrayField(TEXT("testResults"), TestResults);
+        Result->SetBoolField(TEXT("failedErrorsTruncated"), Failed > MaxFailedTestsWithErrors);
+        Result->SetStringField(TEXT("logPath"),
+            FPaths::ConvertRelativePathToFull(FPlatformOutputDevices::GetAbsoluteLogFilename()));
         return Result;
     }
 }

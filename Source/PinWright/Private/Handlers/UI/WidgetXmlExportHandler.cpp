@@ -16,10 +16,13 @@
 #include "Handlers/UI/WidgetXmlExporter.h"
 #include "Handlers/UI/WidgetGeometryResolver.h"
 #include "Utils/AssetDumpSuggestion.h"
+#include "Utils/AtomicFileWriter.h"
+#include "Utils/PathUtils.h"
 #include "Blueprint/WidgetTree.h"
 #include "WidgetBlueprint.h"
 #include "Components/PanelWidget.h"
 #include "Misc/EngineVersionComparison.h"
+#include "Misc/Paths.h"
 
 using namespace WidgetAuthoringHelpers;
 using namespace WidgetHandlerUtils;
@@ -28,6 +31,49 @@ using namespace WidgetXmlHelpers;
 namespace
 {
     using WidgetInspectHelpers::GeoFloat;
+
+    // Without filePath the markup goes inline as `xml`. With it the markup is written to that
+    // project-relative file (sanitized like the geometry.export_* filePath) and the response carries
+    // the absolute `path` instead, so a large export never has to pass through the caller.
+    // Returns false after sending the error.
+    bool PutExportedXml(const FHandlerContext& Ctx, const FString& Xml, const TSharedPtr<FJsonObject>& Result)
+    {
+        const FString FilePathParam = Ctx.GetString(TEXT("filePath"));
+        if (FilePathParam.IsEmpty())
+        {
+            Result->SetStringField(TEXT("xml"), Xml);
+            return true;
+        }
+        FString Safe = SanitizeProjectFilePath(FilePathParam);
+        if (Safe.IsEmpty())
+        {
+            Ctx.SendError(TEXT("SECURITY_VIOLATION"), FString::Printf(
+                TEXT("Invalid or unsafe filePath: %s. Path must be project-relative (e.g. /Saved/PinWright/Widgets/W_Panel.xml)"),
+                *FilePathParam));
+            return false;
+        }
+        Safe.RemoveFromStart(TEXT("/"));
+        const FString FullPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / Safe);
+        const bool bOverwrite = Ctx.GetBool(TEXT("overwrite"), false);
+        const AtomicFileWriter::FResult WriteResult = AtomicFileWriter::WriteUtf8(FullPath, Xml, bOverwrite
+            ? AtomicFileWriter::EExistingFilePolicy::ReplaceExisting
+            : AtomicFileWriter::EExistingFilePolicy::FailIfExists);
+        if (WriteResult.Status == AtomicFileWriter::EStatus::AlreadyExists)
+        {
+            Ctx.SendError(TEXT("ALREADY_EXISTS"), FString::Printf(
+                TEXT("XML output already exists: %s. Pass overwrite=true to replace it."), *FullPath));
+            return false;
+        }
+        if (!WriteResult.IsSuccess())
+        {
+            Ctx.SendError(TEXT("WRITE_FAILED"), FString::Printf(
+                TEXT("Failed to write XML file: %s. %s"), *FullPath, *WriteResult.Error));
+            return false;
+        }
+        Result->SetStringField(TEXT("path"), FullPath);
+        Result->SetBoolField(TEXT("replaced"), WriteResult.bReplaced);
+        return true;
+    }
 }
 
 // ---- widget.export_xml ----
@@ -65,7 +111,12 @@ REGISTER_RPC_HANDLER("widget.export_xml", "widget",
         RPC_PARAM_OPT("omit_slot_chain", "boolean",
             "Drop the Slot.Parent/Slot.Content sibling-chain expansion that causes O(N^2) blow-up on panel-heavy widgets (default false)"),
         RPC_PARAM_OPT("compact", "boolean",
-            "Alias for omit_slot_chain")
+            "Alias for omit_slot_chain"),
+        RPC_PARAM_OPT("filePath", "filepath",
+            "Write the markup to this project-relative file and return its absolute 'path' instead of inline 'xml' "
+            "(e.g. /Saved/PinWright/Widgets/W_Panel.xml); widget.import_xml reads it back with its own filePath"),
+        RPC_PARAM_DEF("overwrite", "boolean",
+            "With filePath: replace an existing file instead of returning ALREADY_EXISTS", "false")
     ))
 {
     const TSharedPtr<FJsonObject>& Payload = Ctx.GetRawPayload();
@@ -116,7 +167,10 @@ REGISTER_RPC_HANDLER("widget.export_xml", "widget",
         }
 
         TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
-        Result->SetStringField(TEXT("xml"), FLiveUiSnapshotXmlWriter::Write(Snapshot));
+        if (!PutExportedXml(Ctx, FLiveUiSnapshotXmlWriter::Write(Snapshot), Result))
+        {
+            return true;
+        }
         Ctx.SendSuccess(Result);
         return true;
     }
@@ -174,7 +228,10 @@ REGISTER_RPC_HANDLER("widget.export_xml", "widget",
             if (RootResolution.bEmptyByDesign)
             {
                 TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
-                Result->SetStringField(TEXT("xml"), FString());
+                if (!PutExportedXml(Ctx, FString(), Result))
+                {
+                    return true;
+                }
                 Result->SetNumberField(TEXT("widget_count"), 0);
                 if (FString DumpHint = AssetDumpSuggestion::BuildDumpSuggestionHint(WidgetPath, AssetDumpSuggestion::EDumpSubjectKind::Asset); !DumpHint.IsEmpty())
                 {
@@ -330,7 +387,10 @@ REGISTER_RPC_HANDLER("widget.export_xml", "widget",
 
     // Build result
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
-    Result->SetStringField(TEXT("xml"), XmlOutput);
+    if (!PutExportedXml(Ctx, XmlOutput, Result))
+    {
+        return true;
+    }
     Result->SetNumberField(TEXT("widget_count"), WidgetCount);
 
     if (FString DumpHint = AssetDumpSuggestion::BuildDumpSuggestionHint(WidgetPath, AssetDumpSuggestion::EDumpSubjectKind::Asset); !DumpHint.IsEmpty())

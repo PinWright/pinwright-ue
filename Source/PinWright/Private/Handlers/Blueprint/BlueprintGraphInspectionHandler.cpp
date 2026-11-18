@@ -263,7 +263,8 @@ enum class EMcpSearchMatchMode : uint8
     Contains,
     Prefix,
     Exact,
-    Word
+    Word,
+    Phrase
 };
 
 static EMcpSearchMatchMode ParseSearchMatchMode(const FString& MatchModeRaw)
@@ -281,6 +282,10 @@ static EMcpSearchMatchMode ParseSearchMatchMode(const FString& MatchModeRaw)
     {
         return EMcpSearchMatchMode::Word;
     }
+    if (MatchMode == TEXT("phrase"))
+    {
+        return EMcpSearchMatchMode::Phrase;
+    }
     return EMcpSearchMatchMode::Contains;
 }
 
@@ -291,6 +296,7 @@ static FString SearchMatchModeToString(const EMcpSearchMatchMode MatchMode)
         case EMcpSearchMatchMode::Exact: return TEXT("exact");
         case EMcpSearchMatchMode::Prefix: return TEXT("prefix");
         case EMcpSearchMatchMode::Word: return TEXT("word");
+        case EMcpSearchMatchMode::Phrase: return TEXT("phrase");
         case EMcpSearchMatchMode::Contains:
         default:
             return TEXT("contains");
@@ -334,6 +340,22 @@ static bool ContainsWholeWord(const FString& FieldValue, const FString& Term)
     return false;
 }
 
+// Display titles insert spaces ("On Health Changed") that identifier-style
+// queries ("OnHealthChanged") and phrase queries must see through.
+static FString RemoveWhitespace(const FString& Value)
+{
+    FString Out;
+    Out.Reserve(Value.Len());
+    for (const TCHAR Ch : Value)
+    {
+        if (!FChar::IsWhitespace(Ch))
+        {
+            Out.AppendChar(Ch);
+        }
+    }
+    return Out;
+}
+
 static bool SearchFieldMatchesTerm(
     const FString& FieldValue,
     const FString& Term,
@@ -352,6 +374,8 @@ static bool SearchFieldMatchesTerm(
             return FieldValue.StartsWith(Term, ESearchCase::CaseSensitive);
         case EMcpSearchMatchMode::Word:
             return ContainsWholeWord(FieldValue, Term);
+        case EMcpSearchMatchMode::Phrase:
+            return RemoveWhitespace(FieldValue).Contains(RemoveWhitespace(Term), ESearchCase::CaseSensitive);
         case EMcpSearchMatchMode::Contains:
         default:
             return FieldValue.Contains(Term, ESearchCase::CaseSensitive);
@@ -941,10 +965,10 @@ REGISTER_RPC_HANDLER("blueprint.graph.find_nodes", "blueprint.graph",
     "Search for nodes matching a query string",
     RPC_PARAMS(
         BlueprintHandlerUtils::BlueprintPathParamReq(TEXT("assetPath"), TEXT("path"), TEXT("Blueprint asset path")),
-        RPC_PARAM_REQ("query", "string", "Search query (matches name, type, title, comments, pin metadata/defaults)"),
+        RPC_PARAM_REQ("query", "string", "Search query (matches name, type, title, comments, pin metadata/defaults). Split on whitespace into terms; a node matches when every term hits some field. Titles also match with their spaces removed."),
         RPC_PARAM_OPT("graphName", "string", "Graph name; if omitted, all graphs in the blueprint are searched and each match is tagged with graphName/graphKind."),
         RPC_PARAM_OPT("caseSensitive", "boolean", "Case-sensitive search"),
-        RPC_PARAM_OPT("matchMode", "string", "Text match mode: contains|prefix|exact|word (default contains)"),
+        RPC_PARAM_OPT("matchMode", "string", "Text match mode: contains|prefix|exact|word apply per term (default contains); phrase matches the whole query, whitespace-insensitive, inside one field"),
         RPC_PARAM_OPT("searchFields", "array", "Optional allowlist of fields to search"),
         RPC_PARAM_OPT("includePinNames", "boolean", "Include pin name fields in matching (default true)"),
         RPC_PARAM_OPT("includePinTypes", "boolean", "Include pin type/subtype fields in matching (default true)"),
@@ -1052,7 +1076,14 @@ REGISTER_RPC_HANDLER("blueprint.graph.find_nodes", "blueprint.graph",
 
     const FString QueryNormalized = bCaseSensitive ? Query : Query.ToLower();
     TArray<FString> QueryTerms;
-    QueryNormalized.ParseIntoArrayWS(QueryTerms);
+    if (MatchMode == EMcpSearchMatchMode::Phrase)
+    {
+        QueryTerms.Add(QueryNormalized.TrimStartAndEnd());
+    }
+    else
+    {
+        QueryNormalized.ParseIntoArrayWS(QueryTerms);
+    }
     if (QueryTerms.Num() == 0) QueryTerms.Add(QueryNormalized);
 
     // Build the list of graphs to search
@@ -1109,6 +1140,11 @@ REGISTER_RPC_HANDLER("blueprint.graph.find_nodes", "blueprint.graph",
             AddSearchField(TEXT("nodeName"), NodeName);
             AddSearchField(TEXT("nodeType"), NodeType);
             AddSearchField(TEXT("nodeTitle"), NodeTitle);
+            const FString CompactTitle = RemoveWhitespace(NodeTitle);
+            if (CompactTitle.Len() != NodeTitle.Len())
+            {
+                AddSearchField(TEXT("nodeTitle"), CompactTitle);
+            }
             AddSearchField(TEXT("nodeComment"), NodeComment);
 
             // Raw underlying function name for call nodes. The ListView title is

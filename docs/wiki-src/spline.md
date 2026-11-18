@@ -19,6 +19,15 @@ Confirm a scatter with its `meshesCreated` count, or use
 `StaticMeshComponent` entries. `get_splines_info` returning zero scatter rows is an absence, not a
 wrong value, and cannot confirm one.
 
+## Separate actors along a spline
+
+To line a spline with separate, individually placeable actors (each one an actor that
+`actor.find_by_name` finds), use [`geometry.duplicate_along_spline`](geometry.duplicate_along_spline.md):
+one call with `count`, `alignToSpline` and `scaleVariation`. Its source must be a DynamicMeshActor
+(author it with `geometry.create_cylinder` or another `geometry.create_*` verb), and `geometry.*`
+needs the GeometryScripting plugin. `spline.scatter_meshes_along_spline` makes mesh components on
+the spline actor, not actors.
+
 ## Derived point scale (water splines)
 
 `spline.set_spline_point_scale` **refuses** with `DERIVED_PROPERTY` when

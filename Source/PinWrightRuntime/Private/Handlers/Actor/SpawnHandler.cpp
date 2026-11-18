@@ -27,12 +27,14 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Blueprint.h"
+#include "Engine/Level.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Volume.h"
+#include "UObject/Package.h"
 
 namespace
 {
@@ -41,18 +43,85 @@ namespace
     return PinWright::GetTargetWorld();
   }
 
+  // bOutLevelWasDirty: the spawn level's package dirty flag before the spawn dirtied it, so a
+  // refusal that destroys the actor can put it back (SpawnRefuseRootlessPlacement).
   static AActor* SpawnActorInWorld(UWorld* World, UClass* ClassToSpawn,
                                    const FVector& Location,
-                                   const FRotator& Rotation)
+                                   const FRotator& Rotation,
+                                   bool& bOutLevelWasDirty)
   {
     if (!World || !ClassToSpawn) {
       return nullptr;
     }
+    const ULevel* Level = World->GetCurrentLevel();
+    bOutLevelWasDirty = Level && Level->GetOutermost()->IsDirty();
 
     FActorSpawnParameters SpawnParams;
     SpawnParams.SpawnCollisionHandlingOverride =
         ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
     return World->SpawnActor(ClassToSpawn, &Location, &Rotation, SpawnParams);
+  }
+
+  // An actor's transform lives on its root scene component: with none, UWorld::SpawnActor and
+  // SetActorTransform both drop location/rotation/scale silently and GetActorLocation() reads
+  // (0,0,0). So a rootless spawn that was asked to be placed is destroyed (it was created by this
+  // call and never returned) and refused; one that was not asked to be placed spawns as before.
+  // In an editor world it goes through EditorDestroyActor (as misc.create_camera's refusal does)
+  // and restores the level package's pre-spawn dirty flag, so the refused call leaves the map as
+  // it found it. Returns true when it sent the refusal.
+  bool SpawnRefuseRootlessPlacement(const FHandlerContext& Ctx, AActor* Spawned, bool bLevelWasDirty)
+  {
+    const TSharedPtr<FJsonObject>& Payload = Ctx.GetRawPayload();
+    if (!Spawned || Spawned->GetRootComponent() || !Payload.IsValid() ||
+        !(Payload->HasField(TEXT("location")) || Payload->HasField(TEXT("rotation")) ||
+          Payload->HasField(TEXT("scale")))) {
+      return false;
+    }
+    const FString ClassPath = Spawned->GetClass()->GetPathName();
+    UWorld* World = Spawned->GetWorld();
+    UPackage* LevelPackage = Spawned->GetLevel() ? Spawned->GetLevel()->GetOutermost() : nullptr;
+#if WITH_EDITOR
+    if (World && !World->IsGameWorld()) {
+      World->EditorDestroyActor(Spawned, /*bShouldModifyLevel=*/false);
+      if (LevelPackage) {
+        LevelPackage->SetDirtyFlag(bLevelWasDirty);
+      }
+    } else
+#endif
+    {
+      Spawned->Destroy();
+    }
+    Ctx.SendError(ErrorCodes::ERR_ROOT_MISSING,
+        FString::Printf(TEXT("Class '%s' has no RootComponent, so location/rotation/scale cannot place "
+                             "it (an actor's transform lives on its root scene component; without one "
+                             "the engine drops it and the actor stays at the origin). The spawned "
+                             "actor was destroyed. Spawn a class that has a scene root instead (e.g. "
+                             "/Script/Engine.TargetPoint, or give a Blueprint one with "
+                             "blueprint.scs.add_component componentClass=SceneComponent), or omit "
+                             "location/rotation/scale to spawn this class unplaced. actor.add_component "
+                             "does not help: it never makes the new component the root."),
+                        *ClassPath));
+    return true;
+  }
+
+  // Achieved world transform, in actor.get_transform's array shape: location [x,y,z] (cm),
+  // rotation [pitch,yaw,roll] (degrees), scale [x,y,z].
+  TSharedPtr<FJsonObject> SpawnTransformEcho(const AActor* Spawned)
+  {
+    const FTransform Xf = Spawned->GetActorTransform();
+    const FRotator Rot = Xf.GetRotation().Rotator();
+    auto Triple = [](double A, double B, double C) {
+      TArray<TSharedPtr<FJsonValue>> Arr;
+      Arr.Add(MakeShared<FJsonValueNumber>(A));
+      Arr.Add(MakeShared<FJsonValueNumber>(B));
+      Arr.Add(MakeShared<FJsonValueNumber>(C));
+      return Arr;
+    };
+    TSharedPtr<FJsonObject> Obj = MakeShared<FJsonObject>();
+    Obj->SetArrayField(TEXT("location"), Triple(Xf.GetLocation().X, Xf.GetLocation().Y, Xf.GetLocation().Z));
+    Obj->SetArrayField(TEXT("rotation"), Triple(Rot.Pitch, Rot.Yaw, Rot.Roll));
+    Obj->SetArrayField(TEXT("scale"), Triple(Xf.GetScale3D().X, Xf.GetScale3D().Y, Xf.GetScale3D().Z));
+    return Obj;
   }
 }
 
@@ -186,7 +255,11 @@ REGISTER_RPC_HANDLER("actor.spawn", "actor", "Spawn an actor in the editor world
     return true;
   }
 #endif
-  Spawned = SpawnActorInWorld(TargetWorld, ClassToSpawn, Location, Rotation);
+  bool bLevelWasDirty = false;
+  Spawned = SpawnActorInWorld(TargetWorld, ClassToSpawn, Location, Rotation, bLevelWasDirty);
+  if (SpawnRefuseRootlessPlacement(Ctx, Spawned, bLevelWasDirty)) {
+    return true;
+  }
 
   if (Spawned) {
     Spawned->SetActorTransform(FTransform(Rotation, Location, Scale), false,
@@ -285,6 +358,7 @@ REGISTER_RPC_HANDLER("actor.spawn", "actor", "Spawn an actor in the editor world
   Data->SetObjectField(TEXT("actor"), ActorObj);
 
   Data->SetStringField(TEXT("actorPath"), Spawned->GetPathName());
+  Data->SetObjectField(TEXT("transform"), SpawnTransformEcho(Spawned));
 
   if (ResolvedClass)
     Data->SetStringField(TEXT("classPath"), ResolvedClass->GetPathName());
@@ -375,7 +449,11 @@ REGISTER_RPC_HANDLER("actor.spawn_from_blueprint", "actor", "Spawn an instance o
     return true;
   }
 
-  Spawned = SpawnActorInWorld(TargetWorld, ResolvedClass, Location, Rotation);
+  bool bLevelWasDirty = false;
+  Spawned = SpawnActorInWorld(TargetWorld, ResolvedClass, Location, Rotation, bLevelWasDirty);
+  if (SpawnRefuseRootlessPlacement(Ctx, Spawned, bLevelWasDirty)) {
+    return true;
+  }
   if (Spawned) {
     Spawned->SetActorTransform(FTransform(Rotation, Location, Scale), false,
                                nullptr, ETeleportType::TeleportPhysics);
@@ -407,6 +485,7 @@ REGISTER_RPC_HANDLER("actor.spawn_from_blueprint", "actor", "Spawn an instance o
 
   Resp->SetStringField(TEXT("actorPath"), Spawned->GetPathName());
   Resp->SetStringField(TEXT("classPath"), ResolvedClass->GetPathName());
+  Resp->SetObjectField(TEXT("transform"), SpawnTransformEcho(Spawned));
 
   AddActorVerification(Resp, Spawned);
 

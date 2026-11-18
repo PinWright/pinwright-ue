@@ -1860,6 +1860,18 @@ bool CaptureEditorViewportToPng(
         OutErrorMessage = TEXT("Editor preview viewport is not available");
         return false;
     }
+    // While PIE plays inside a Level Editor viewport (not ejected), that viewport is drawn by the
+    // game viewport client and the level client stays bound to the editor world: a pose applied
+    // to the level client never reaches the pixels, which show the game camera instead.
+    if (SceneViewport->GetClient() != &ViewportClient)
+    {
+        OutErrorCode = ErrorCodes::ERR_PIE_ACTIVE;
+        OutErrorMessage = TEXT("This viewport is currently drawn by a Play-In-Editor session, not by ")
+            TEXT("the editor camera, so a requested pose could not be applied and the frame would show ")
+            TEXT("the game camera. Call editor.eject to detach the camera (the capture then aims inside ")
+            TEXT("the PIE world), or use editor.screenshot for the game camera's pixels.");
+        return false;
+    }
 
     FViewportCaptureRestoreReceipt DirectRestoreReceipt;
     const bool bOwnCaptureSetContext = Request.ViewportCaptureSetContext == nullptr;

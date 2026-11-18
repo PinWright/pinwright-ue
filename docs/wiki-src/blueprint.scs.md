@@ -48,6 +48,12 @@ This matches [`actor.spawn`](actor.spawn.md)'s resolve-then-mutate rule. Previou
 
 On success, `material_applied: false` / `mesh_applied: false` means the created template was null or an unexpected type, an engine-side condition visible only after node creation. The response then adds `warnings` naming the dropped slot; it is absent otherwise.
 
+### blueprint.scs.get
+
+Each row's `properties` lists only the values that differ from its diff base: the same-named template of an ancestor Blueprint when there is one (a `native` row: the parent class's default subobject), otherwise the component class CDO. A row with no such difference has no `properties` field at all. A scene component's `transform` is reported separately, always.
+
+So a property set to its default value never shows up here, even though the write succeeded: `blueprint.scs.set_property` of `bAutoActivate: true` on an `AudioComponent`, or `spline.create_spline_mesh_component` with `forwardAxis: "X"`, both leave the row without that key. To confirm such a value, read it with [`property.get`](property.get.md) on the template (`objectPath` `/Game/BP_Torch.BP_Torch_C:CrackleAudio_GEN_VARIABLE` for component `CrackleAudio` of `/Game/BP_Torch`) with `includeDefault: true`, which returns the effective `value` next to `defaultValue` / `defaultSource`.
+
 ### blueprint.scs.reparent_component
 
 Emptying `newParentName` on such a node is typically a no-op: `ValidateSceneRootNodes` re-promotes the first scene component to `RootComponent`, and the handler short-circuits an already-correct parent with `"Component already under requested parent; no changes made"`. See the namespace note.

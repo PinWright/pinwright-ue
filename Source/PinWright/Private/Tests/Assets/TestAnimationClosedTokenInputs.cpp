@@ -520,7 +520,7 @@ bool FAnimationGenericSettersPinDefaultsTest::RunTest(const FString& /*Parameter
         FMath::IsNearlyEqual(PinFloat(IkNode, TEXT("Alpha")), 0.25f, 1e-4f));
 
     // 1b) #364: a linked Alpha pin compiles from the link, so a static write is refused, not faked.
-    // Counterfactual: drop CheckAnimNodeFieldPinsUnlinked and the set succeeds with Alpha 0.9.
+    // Counterfactual: drop CheckScalarFieldPinUnlinked and the set succeeds with Alpha 0.9.
     UEdGraphPin* AlphaPin = IkNode->FindPin(TEXT("Alpha"), EGPD_Input);
     FGraphNodeCreator<UK2Node_CallFunction> SourceCreator(*IkNode->GetGraph());
     UK2Node_CallFunction* Source = SourceCreator.CreateNode(/*bSelectNewNode=*/false);
@@ -542,6 +542,8 @@ bool FAnimationGenericSettersPinDefaultsTest::RunTest(const FString& /*Parameter
             TEXT("set Alpha on a linked pin"), SetPayload, bSuccess, Result, Code);
         TestFalse(TEXT("write to a linked Alpha pin is refused"), bSuccess);
         TestEqual(TEXT("linked-pin refusal code"), Code, FString(TEXT("PROPERTY_SET_FAILED")));
+        TestTrue(FString::Printf(TEXT("linked-pin refusal names the pin and its link ('%s')"), *Sink->Message),
+            Sink->Message.Contains(TEXT("'Alpha' is driven by its linked input pin")));
         TestTrue(TEXT("linked-pin refusal leaves struct Alpha at 0.25"), FMath::IsNearlyEqual(IkNode->Node.Alpha, 0.25f, 1e-4f));
     }
     AlphaPin->BreakAllPinLinks();

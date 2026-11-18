@@ -12,10 +12,12 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Handlers/UI/WidgetHierarchyTestHooks.h"
 #endif
+#include "Handlers/UI/WidgetAnimationBindingRemoval.h"
 #include "Handlers/UI/WidgetAuthoringUtils.h"
 #include "Handlers/UI/WidgetHandlerUtils.h"
 #include "ScopedTransaction.h"
 
+#include "Animation/WidgetAnimation.h"
 #include "Blueprint/WidgetTree.h"
 #include "WidgetBlueprint.h"
 #include "Components/PanelWidget.h"
@@ -232,6 +234,17 @@ REGISTER_RPC_HANDLER("widget.remove_widget", "widget", "Delete a child widget fr
     const int32 CascadedBoundEventsRemoved = CascadeRemoveBoundEvents(WidgetBP, RemovedNames,
         CascadedCreateDelegatesRemoved);
 
+    // Cascade: drop every animation binding (possessable, AnimationBindings entry, folder
+    // references) of the removed widgets, which would otherwise dangle in each animation.
+    int32 CascadedAnimationBindingsRemoved = 0;
+    for (UWidgetAnimation* Animation : WidgetBP->Animations)
+    {
+        const TArray<FGuid> Guids =
+            WidgetAnimationBindingRemoval::CollectWidgetBindingGuids(Animation, RemovedNames);
+        WidgetAnimationBindingRemoval::RemoveAnimationBindings(Animation, Guids);
+        CascadedAnimationBindingsRemoved += Guids.Num();
+    }
+
     const BlueprintHandlerUtils::FBlueprintOrphanDeltaCleanupResult OrphanCleanup =
         BlueprintHandlerUtils::CleanupNewBlueprintOrphans(WidgetBP, OrphansBefore, bCleanupNewOrphans, true);
 
@@ -247,6 +260,7 @@ REGISTER_RPC_HANDLER("widget.remove_widget", "widget", "Delete a child widget fr
     Result->SetStringField(TEXT("removedWidget"), SlotName);
     Result->SetNumberField(TEXT("cascadedBoundEventsRemoved"), CascadedBoundEventsRemoved);
     Result->SetNumberField(TEXT("cascadedCreateDelegatesRemoved"), CascadedCreateDelegatesRemoved);
+    Result->SetNumberField(TEXT("cascadedAnimationBindingsRemoved"), CascadedAnimationBindingsRemoved);
     Result->SetNumberField(TEXT("compactedPanelSlots"), CompactedPanelSlots);
     BlueprintHandlerUtils::AddOrphanDeltaCleanupResultToJson(OrphanCleanup, Result);
 

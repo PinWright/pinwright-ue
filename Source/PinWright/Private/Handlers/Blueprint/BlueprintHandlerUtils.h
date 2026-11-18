@@ -120,6 +120,9 @@ struct FBlueprintOrphanNodeInfo
     FString Title;
     FString SourceGraphName;
     bool bHasExecPins = false;
+    // Pure node with no linked data output: an orphan for the finder and deletion, but
+    // kept by CleanupNewBlueprintOrphans.
+    bool bStandalonePure = false;
     TWeakObjectPtr<UEdGraphNode> WeakNodePtr;
 };
 
@@ -148,8 +151,9 @@ struct FBlueprintOrphanNodeShape
 
 // Authored graph-family orphan analysis shared by the finder and BPIR warning pass. The
 // exec set is the canonical seed/BFS result; the data set is that same result extended
-// backward over non-exec inputs for includeDataOnly callers. StandalonePureNodes makes
-// BPIR's round-trip preservation exception explicit instead of re-deriving it in BPIR.
+// backward over non-exec inputs for includeDataOnly callers. StandalonePureNodes names the
+// pure nodes with no data consumer. IsOrphan counts them; BPIR (round-trip preservation)
+// and delta cleanup keep them, so those two callers exclude them explicitly.
 struct FBlueprintOrphanReachability
 {
     TSet<FBlueprintOrphanNodeKey> ExecReachableNodes;
@@ -161,7 +165,8 @@ struct FBlueprintOrphanReachability
     // so their candidacy is controlled by includeDataOnly and the reachability sets below.
     bool IsStructuralNode(UEdGraphNode* Node) const;
 
-    // Authoritative candidate + reachability decision shared by finder, deletion, and BPIR.
+    // Authoritative candidate + reachability decision shared by finder, deletion, compile's
+    // orphan report, delta cleanup, and BPIR (the last two also skip IsStandalonePure).
     bool IsOrphan(UEdGraphNode* Node, bool bIncludeDataOnly) const;
 
     bool HasExecPins(const UEdGraphNode* Node) const

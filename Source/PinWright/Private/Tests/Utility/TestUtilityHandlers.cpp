@@ -12,6 +12,10 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Tests/TestUtils.h"
+#include "Tests/TestWorldUtils.h"
+#include "Handlers/ErrorCodes.h"
+#include "CineCameraActor.h"
+#include "CineCameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Engine/Blueprint.h"
@@ -134,6 +138,158 @@ bool FMiscSetCameraFovValidParamsTest::RunTest(const FString& Parameters)
     Payload->SetStringField(TEXT("cameraName"), TEXT("NonExistentCamera"));
     Payload->SetNumberField(TEXT("fov"), 75.0);
     TestTrue(TEXT("misc.set_camera_fov invoked"), InvokeHandler(TEXT("misc.set_camera_fov"), Payload));
+    return true;
+}
+
+// Regression for #305: on a CineCamera, FieldOfView is derived. RecalcDerivedData (PostLoad, every
+// PostEditChangeProperty) clamps CurrentFocalLength to LensSettings and recomputes FieldOfView, so a
+// plain SetFieldOfView the lens cannot reach read back fine, was echoed as requested, and reverted
+// on the next load. RecalcDerivedData is protected; SetCurrentFocalLength(CurrentFocalLength) is its
+// public entry and stands in for the reload here.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMiscSetCameraFovCineSurvivesRecalcTest,
+    "PinWright.misc.set_camera_fov.CineFovSurvivesRecalcDerivedData",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMiscSetCameraFovCineSurvivesRecalcTest::RunTest(const FString& Parameters)
+{
+    FScopedEditorWorldActorGuard ActorGuard;
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("editor world"), World))
+    {
+        return false;
+    }
+    ACineCameraActor* Camera = World->SpawnActor<ACineCameraActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+    UCineCameraComponent* Cine = Camera ? Camera->GetCineCameraComponent() : nullptr;
+    if (!TestNotNull(TEXT("cine camera spawned"), Cine))
+    {
+        return false;
+    }
+    const FString Label = FString::Printf(TEXT("PW_CineFov_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+    Camera->SetActorLabel(Label);
+
+    auto SetFov = [&](double Fov, FTestResponseCapture& Capture)
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("cameraName"), Label);
+        Payload->SetNumberField(TEXT("fov"), Fov);
+        InvokeHandlerWithCapture(TEXT("misc.set_camera_fov"), Payload, Capture);
+    };
+    auto Recalc = [Cine]() { Cine->SetCurrentFocalLength(Cine->CurrentFocalLength); };
+
+    // Zoom lens that reaches 60 degrees: forwarded through the focal length, and survives the recalc.
+    Cine->LensSettings.MinFocalLength = 10.f;
+    Cine->LensSettings.MaxFocalLength = 200.f;
+    Cine->SetCurrentFocalLength(50.f);
+    {
+        FTestResponseCapture Capture;
+        SetFov(60.0, Capture);
+        TestTrue(TEXT("zoom: succeeds"), Capture.bSuccess);
+        double Reported = 0.0;
+        TestTrue(TEXT("zoom: reports fov"), Capture.Result.IsValid() && Capture.Result->TryGetNumberField(TEXT("fov"), Reported));
+        Recalc();
+        TestEqual(TEXT("zoom: FieldOfView survives RecalcDerivedData"), Cine->FieldOfView, 60.f, 0.01f);
+        TestEqual(TEXT("zoom: reported fov is the component's"), Reported, static_cast<double>(Cine->FieldOfView), 0.01);
+    }
+
+    // Prime lens: any other FOV is unreachable and must be refused, leaving the camera as it was.
+    Cine->LensSettings.MinFocalLength = 50.f;
+    Cine->LensSettings.MaxFocalLength = 50.f;
+    Cine->SetCurrentFocalLength(50.f);
+    const float PrimeFov = Cine->FieldOfView;
+    {
+        FTestResponseCapture Capture;
+        SetFov(90.0, Capture);
+        TestFalse(TEXT("prime: unreachable fov refused"), Capture.bSuccess);
+        TestEqual(TEXT("prime: error code"), Capture.ErrorCode, FString(ErrorCodes::ERR_DERIVED_PROPERTY));
+        TestTrue(TEXT("prime: error names the lens range"), Capture.Message.Contains(TEXT("[50, 50]")));
+        TestEqual(TEXT("prime: FieldOfView untouched"), Cine->FieldOfView, PrimeFov, 0.0001f);
+        TestEqual(TEXT("prime: focal length untouched"), Cine->CurrentFocalLength, 50.f, 0.0001f);
+    }
+    // The fov a prime reports round-trips through the verb.
+    {
+        FTestResponseCapture Capture;
+        SetFov(PrimeFov, Capture);
+        TestTrue(TEXT("prime: its own fov is accepted"), Capture.bSuccess);
+        Recalc();
+        TestEqual(TEXT("prime: FieldOfView unchanged after recalc"), Cine->FieldOfView, PrimeFov, 0.01f);
+    }
+    return true;
+}
+
+// Sibling of the test above for misc.create_camera: a cine camera spawned without an explicit fov
+// keeps its lens's FOV (the plain-camera default of 90 used to be written into it and reverted on
+// load), the reported fov is the component's, and an fov the lens cannot reach spawns nothing.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMiscCreateCameraCineFovReadBackTest,
+    "PinWright.misc.create_camera.CineFovReadBackSurvivesRecalc",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMiscCreateCameraCineFovReadBackTest::RunTest(const FString& Parameters)
+{
+    FScopedEditorWorldActorGuard ActorGuard;
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!TestNotNull(TEXT("editor world"), World))
+    {
+        return false;
+    }
+    const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    auto FindCine = [World](const FString& Label) -> ACineCameraActor*
+    {
+        for (TActorIterator<ACineCameraActor> It(World); It; ++It)
+        {
+            if (It->GetActorLabel() == Label)
+            {
+                return *It;
+            }
+        }
+        return nullptr;
+    };
+
+    // The FOV a cine camera's lens gives it: an untouched spawn, recalculated. A fresh spawn's
+    // FieldOfView still holds UCameraComponent's 90 until RecalcDerivedData runs, so the raw field
+    // is not a baseline.
+    ACineCameraActor* Reference = World->SpawnActor<ACineCameraActor>(FVector::ZeroVector, FRotator::ZeroRotator);
+    if (!TestNotNull(TEXT("reference cine camera spawned"), Reference))
+    {
+        return false;
+    }
+    UCineCameraComponent* ReferenceCine = Reference->GetCineCameraComponent();
+    ReferenceCine->SetCurrentFocalLength(ReferenceCine->CurrentFocalLength);
+    const float LensFov = ReferenceCine->FieldOfView;
+    // Without this the "not 90" assertion below could not tell the lens's FOV from the stale default.
+    TestFalse(TEXT("lens baseline differs from 90"), FMath::IsNearlyEqual(LensFov, 90.f, 0.5f));
+    {
+        const FString Label = TEXT("PW_CineNoFov_") + Suffix;
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("cameraName"), Label);
+        Payload->SetBoolField(TEXT("cine"), true);
+        FTestResponseCapture Capture;
+        InvokeHandlerWithCapture(TEXT("misc.create_camera"), Payload, Capture);
+        TestTrue(TEXT("no fov: succeeds"), Capture.bSuccess);
+        double Reported = 0.0;
+        TestTrue(TEXT("no fov: reports fov"), Capture.Result.IsValid() && Capture.Result->TryGetNumberField(TEXT("fov"), Reported));
+        TestEqual(TEXT("no fov: reported fov is the lens's"), Reported, static_cast<double>(LensFov), 0.01);
+        TestFalse(TEXT("no fov: reported fov is not the stale 90"), FMath::IsNearlyEqual(Reported, 90.0, 0.5));
+        ACineCameraActor* Camera = FindCine(Label);
+        if (TestNotNull(TEXT("no fov: camera spawned"), Camera))
+        {
+            UCineCameraComponent* Cine = Camera->GetCineCameraComponent();
+            Cine->SetCurrentFocalLength(Cine->CurrentFocalLength);
+            TestEqual(TEXT("no fov: reported fov survives RecalcDerivedData"), static_cast<double>(Cine->FieldOfView), Reported, 0.01);
+        }
+    }
+    {
+        // 0.001 degrees needs a focal length of ~10^6 mm, past any lens preset's maximum.
+        const FString Label = TEXT("PW_CineBadFov_") + Suffix;
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("cameraName"), Label);
+        Payload->SetBoolField(TEXT("cine"), true);
+        Payload->SetNumberField(TEXT("fov"), 0.001);
+        FTestResponseCapture Capture;
+        InvokeHandlerWithCapture(TEXT("misc.create_camera"), Payload, Capture);
+        TestFalse(TEXT("unreachable fov: refused"), Capture.bSuccess);
+        TestEqual(TEXT("unreachable fov: error code"), Capture.ErrorCode, FString(ErrorCodes::ERR_DERIVED_PROPERTY));
+        TestNull(TEXT("unreachable fov: nothing left spawned"), FindCine(Label));
+    }
     return true;
 }
 

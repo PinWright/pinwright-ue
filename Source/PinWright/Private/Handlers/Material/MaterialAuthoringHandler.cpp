@@ -3276,12 +3276,63 @@ REGISTER_RPC_HANDLER("material.authoring.add_landscape_layer", "material.authori
         RPC_PARAM_OPT("path", "path", "Content path (default /Game/Landscape/Layers)"),
         RPC_PARAM_OPT("hardness", "number", "Layer hardness (default 0.5)"),
         RPC_PARAM_OPT("physicalMaterialPath", "path", "Physical material asset path"),
-        RPC_PARAM_OPT("noWeightBlend", "boolean", "Disable weight blending"),
+        RPC_PARAM_DEF("blendMethod", "string", "Target layer blend method (ELandscapeTargetLayerBlendMethod): \"FinalWeightBlending\" (the engine's \"Weight Blending (Legacy)\"), \"PremultipliedAlphaBlending\" (\"Advanced Weight Blending\", the one that blends per edit layer; UE 5.7+ only) or \"None\" (no weight blending: the layer's weight is unaffected by its siblings). Echoed back as blendMethod, read off the created asset.", "FinalWeightBlending"),
+        RPC_PARAM_OPT("noWeightBlend", "boolean", "Legacy alias for blendMethod: true means \"None\", false means \"FinalWeightBlending\". Omitting it does NOT disable blending. Supplying it alongside a blendMethod that disagrees is refused with INVALID_ARGUMENT"),
         RPC_PARAM_OPT("save", "boolean", "Save after creation (default true)")
     ))
 {
     FString LayerName;
     if (!Ctx.RequireString(TEXT("layerName"), LayerName)) return true;
+
+    // Resolve the blend method before anything is created. It used to be written only inside a
+    // TryGetBoolField("noWeightBlend") guard, so omitting the flag left the constructor's value —
+    // ULandscapeSettings::TargetLayerDefaultBlendMethod, compiled default None ("No Weight
+    // Blending") — and omission produced the same asset as noWeightBlend=true. The default now
+    // matches the paint verb's auto-create (landscape.create_procedural_terrain weightBlended=true).
+    const auto& Payload = Ctx.GetRawPayload();
+    static const TCHAR* const BlendMethodTokens[] = {
+        TEXT("FinalWeightBlending"), TEXT("PremultipliedAlphaBlending"), TEXT("None") };
+    const FString RequestedBlendMethod = Ctx.GetString(TEXT("blendMethod")).TrimStartAndEnd();
+    FString BlendMethod;
+    for (const TCHAR* Token : BlendMethodTokens)
+    {
+        if (RequestedBlendMethod.Equals(Token, ESearchCase::IgnoreCase))
+        {
+            BlendMethod = Token;
+        }
+    }
+    if (!RequestedBlendMethod.IsEmpty() && BlendMethod.IsEmpty())
+    {
+        Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+            FString::Printf(TEXT("Unknown blendMethod '%s'. Accepted: FinalWeightBlending, PremultipliedAlphaBlending, None."),
+                *RequestedBlendMethod));
+        return true;
+    }
+    bool bNoWeightBlend = false;
+    if (Payload.IsValid() && Payload->TryGetBoolField(TEXT("noWeightBlend"), bNoWeightBlend))
+    {
+        const FString Implied = bNoWeightBlend ? TEXT("None") : TEXT("FinalWeightBlending");
+        if (!BlendMethod.IsEmpty() && BlendMethod != Implied)
+        {
+            Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+                FString::Printf(TEXT("noWeightBlend=%s means blendMethod '%s', which contradicts blendMethod '%s'. Pass blendMethod alone; noWeightBlend is its legacy alias."),
+                    bNoWeightBlend ? TEXT("true") : TEXT("false"), *Implied, *BlendMethod));
+            return true;
+        }
+        BlendMethod = Implied;
+    }
+    if (BlendMethod.IsEmpty())
+    {
+        BlendMethod = TEXT("FinalWeightBlending");
+    }
+#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+    if (BlendMethod == TEXT("PremultipliedAlphaBlending"))
+    {
+        Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"),
+            TEXT("blendMethod 'PremultipliedAlphaBlending' (Advanced Weight Blending) exists from UE 5.7; this engine's layer info has only the bNoWeightBlend switch. Use FinalWeightBlending or None."));
+        return true;
+    }
+#endif
 
     FString Path = Ctx.GetString(TEXT("path"), TEXT("/Game/Landscape/Layers"));
 
@@ -3321,7 +3372,6 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
     LayerInfo->LayerName = FName(*LayerName);
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-    const auto& Payload = Ctx.GetRawPayload();
     double Hardness = 0.5;
     if (Payload.IsValid() && Payload->TryGetNumberField(TEXT("hardness"), Hardness))
     {
@@ -3342,15 +3392,16 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
         }
     }
 
-    bool bNoWeightBlend = false;
-    if (Payload.IsValid() && Payload->TryGetBoolField(TEXT("noWeightBlend"), bNoWeightBlend))
-    {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
-        LayerInfo->SetBlendMethod(bNoWeightBlend ? ELandscapeTargetLayerBlendMethod::None : ELandscapeTargetLayerBlendMethod::FinalWeightBlending, false);
+    const UEnum* BlendMethodEnum = StaticEnum<ELandscapeTargetLayerBlendMethod>();
+    LayerInfo->SetBlendMethod(static_cast<ELandscapeTargetLayerBlendMethod>(
+        BlendMethodEnum->GetValueByNameString(BlendMethod)), /*bInModify=*/false);
+    const FString AppliedBlendMethod =
+        BlendMethodEnum->GetNameStringByValue(static_cast<int64>(LayerInfo->GetBlendMethod()));
 #else
-        LayerInfo->bNoWeightBlend = bNoWeightBlend;
+    LayerInfo->bNoWeightBlend = BlendMethod == TEXT("None");
+    const FString AppliedBlendMethod = LayerInfo->bNoWeightBlend ? TEXT("None") : TEXT("FinalWeightBlending");
 #endif
-    }
 
     bool bSave = Ctx.GetBool(TEXT("save"), true);
     if (bSave)
@@ -3363,6 +3414,7 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
     TSharedPtr<FJsonObject> Result = MakeShareable(new FJsonObject());
     PinWright::Material::AddMaterialVerification(Result, LayerInfo);
     Result->SetStringField(TEXT("layerName"), LayerName);
+    Result->SetStringField(TEXT("blendMethod"), AppliedBlendMethod);
     Ctx.SendSuccess(Result);
     return true;
 }

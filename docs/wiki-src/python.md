@@ -231,6 +231,8 @@ The call is routed through the plugin's safe point, so it never begins executing
 
 The response uses the RPC success envelope even when Python code fails. Check the returned Python `success`, `result`, and `log` fields instead of treating transport success as script success.
 
+**`print()` output is in `log`, not `result`.** Each `print` arrives as a `log` entry with `type: "Info"` (`unreal.log_warning` / `unreal.log_error` arrive as `Warning` / `Error`), in every mode and with or without PIE. `result` is the value of the expression in `evaluate_statement` mode and `"None"` otherwise, so a script that only prints returns `result: "None"`; read the `Info` entries, or return a value through `evaluate_statement`.
+
 **The response also carries `leakedCallbacks`: how many editor callbacks this call left registered.** A nonzero value means a tick or shutdown callback is still running with nobody holding its handle — clear it with `call("python.callbacks")` before releasing the editor. The field is present whenever tracking is installed; when it could not be installed the `log` array says so instead, so an absent field never reads as zero. A leaking `private` call additionally reports `retainedScript`, the temp file it kept so the leaked callbacks' `source` line still resolves; delete it yourself once they are cleared. Full contract under "Callbacks a script leaves behind" on `call("python")`.
 
 For UMG tree edits, prefer typed `call("widget")` handlers before Python. UE Python blocks some protected/editor-only widget surfaces: `UWidgetTree.RootWidget` cannot be assigned from Python, and `UWidgetBlueprint.WidgetTree` may not be readable directly. Use `call("widget.replace_class")` for root swaps.

@@ -136,7 +136,9 @@ call("system.console.search", {
 ```
 
 The response contains `results`, `totalMatches`, and `truncated`. Each result has `name`, `kind`
-(`variable` or `command`), `help`, `flags`, and variable `currentValue`. Matching is case-insensitive
+(`variable` or `command`), `help`, `flags`, and for variables `currentValue` and `setBy` (the priority the
+value is held at). To read known names exactly, in one call, pass `names: [...]` instead of `query` (see
+`system.console.search`). Matching is case-insensitive
 and sorts exact, prefix, then other substring matches.
 
 A broad query such as `ScreenPercentage` can spill multi-line `help` text beyond the inline budget.
@@ -262,7 +264,9 @@ Every in-process run (exact names, filter, RunAll) then runs exactly the resolve
 `requestedTests` (exact-name mode only), `resolvedTests`, `missingTests` (requested names with no
 such test), the counts `succeeded`, `failed`, `skipped`, `notRun` (not run or unfinished), and
 `testResults[]` with each test's `name` and `state` (`success`, `fail`, `skipped`, `notRun`,
-`inProcess`). A selection that resolves no test fails with `NO_TESTS_MATCHED` instead of waiting for
+`inProcess`), and `logPath`, the editor log holding every test's full output. A failed test's entry
+also carries `errors[]`, its first 3 error messages, and `errorsTruncated` when it had more; only the
+first 20 failed tests list errors, and `failedErrorsTruncated` is true when more failed. A selection that resolves no test fails with `NO_TESTS_MATCHED` instead of waiting for
 a completion that never comes; failing tests end the job `TESTS_FAILED` with the same result.
 
 Only one `system.run_tests` job may own the process-wide UE automation controller at a time. A

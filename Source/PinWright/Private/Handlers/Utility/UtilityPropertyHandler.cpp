@@ -1911,7 +1911,7 @@ REGISTER_RPC_HANDLER("asset.references", "asset", "Get both directions for one a
 // ===========================================================================
 // asset.dependencies
 // ===========================================================================
-REGISTER_RPC_HANDLER("asset.dependencies", "asset", "Get assets that reference this asset (inbound referencers). For the inverse (what this asset references) use asset.references.",
+REGISTER_RPC_HANDLER("asset.dependencies", "asset", "Get assets that reference this asset (inbound referencers), under referencers / referencerCount. For the inverse (what this asset references) use asset.get_dependencies, or asset.references for both directions.",
     RPC_PARAMS(
         RPC_PARAM_REQ("assetPath", "path", "Asset path to query. Both the /Game/Foo/Bar and /Game/Foo/Bar.Bar spellings resolve to the same package, exactly as asset.exists accepts them.")
     ))
@@ -1940,32 +1940,27 @@ REGISTER_RPC_HANDLER("asset.dependencies", "asset", "Get assets that reference t
     TArray<FAssetIdentifier> Referencers;
     AssetRegistry.GetReferencers(FAssetIdentifier(Resolved.PackageName), Referencers);
 
-    TArray<TSharedPtr<FJsonValue>> DependenciesArray;
+    TArray<TSharedPtr<FJsonValue>> ReferencerRows;
     for (const FAssetIdentifier& Ref : Referencers)
     {
-        TSharedPtr<FJsonObject> DepObj = MakeShared<FJsonObject>();
-        DepObj->SetStringField(TEXT("packageName"), Ref.PackageName.ToString());
+        TSharedPtr<FJsonObject> RefObj = MakeShared<FJsonObject>();
+        RefObj->SetStringField(TEXT("packageName"), Ref.PackageName.ToString());
         if (!Ref.ObjectName.IsNone())
         {
-            DepObj->SetStringField(TEXT("objectName"), Ref.ObjectName.ToString());
+            RefObj->SetStringField(TEXT("objectName"), Ref.ObjectName.ToString());
         }
-        DependenciesArray.Add(MakeShared<FJsonValueObject>(DepObj));
+        ReferencerRows.Add(MakeShared<FJsonValueObject>(RefObj));
     }
 
     TSharedPtr<FJsonObject> ResultPayload = MakeShared<FJsonObject>();
     ResultPayload->SetStringField(TEXT("assetPath"), AssetPath);
     ResultPayload->SetStringField(TEXT("packageName"), Resolved.PackageName.ToString());
-    // Legacy keys (kept for wire compat) — these report the asset's INBOUND
-    // referencers (who references this asset), as the GetReferencers call above
-    // produces. The legacy "dependencies"/"dependencyCount" names are direction-
-    // misleading, so emit direction-true aliases alongside them.
-    const int32 InboundCount = DependenciesArray.Num();
-    ResultPayload->SetNumberField(TEXT("dependencyCount"), InboundCount);
-    ResultPayload->SetNumberField(TEXT("referencerCount"), InboundCount);
-    ResultPayload->SetArrayField(TEXT("dependencies"), DependenciesArray);
-    // Direction-true alias is the last array write — move the now-dead local
-    // rather than forcing a third copy of the element array.
-    ResultPayload->SetArrayField(TEXT("referencers"), MoveTemp(DependenciesArray));
+    // Inbound only, under the direction-true key. The legacy "dependencies" /
+    // "dependencyCount" aliases of this same list were dropped: every other verb
+    // uses "dependencies" for the OUTBOUND direction, so callers read referencers
+    // as dependencies. Outbound lives on asset.get_dependencies / asset.references.
+    ResultPayload->SetNumberField(TEXT("referencerCount"), ReferencerRows.Num());
+    ResultPayload->SetArrayField(TEXT("referencers"), MoveTemp(ReferencerRows));
 
     Ctx.SendSuccess(ResultPayload);
     return true;

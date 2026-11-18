@@ -2,6 +2,97 @@
 
 ## 1.0.0
 
+- Changed: `asset.dependencies` no longer emits the legacy `dependencies` / `dependencyCount` keys.
+  **Breaking change:** they repeated the inbound referencers under the name every other verb uses
+  for the outbound direction, so callers read "who references this" as "what this references"
+  (#381). Read `referencers` / `referencerCount`; for outbound dependencies use
+  `asset.get_dependencies`, or `asset.references` for both directions.
+- Fixed: `blueprint.graph.find_orphaned_nodes`, `delete_orphaned_nodes` and `blueprint.compile`'s
+  `orphanedNodes` now include unconsumed pure K2 nodes (e.g. an unwired `integer > integer`);
+  documentation nodes, anim states and other non-K2 nodes are never swept. BPIR still emits them as
+  statements without a warning, and edit-time `cleanupNewOrphans` still keeps them. (#443)
+- Fixed: `blueprint.graph.find_nodes` matches node titles with their whitespace removed too, so
+  `PrintString` finds "Print String" (#449). New `matchMode:"phrase"` matches the whole query,
+  whitespace-insensitive, inside one field instead of as separate terms across fields; the wiki now
+  documents how the query is split into terms (#121).
+- Added: `spatial.ground_actors` / `spatial.ground_instances` / `spatial.verify_grounding` emit a
+  batch-level `provenanceSummary` (`totalSupportedColumns`, `triangleColumns`,
+  `instancedScatterColumns`, `byComponentClass[]`) at every `detail` level: in `seat` for the two
+  seat verbs, top-level for verify_grounding. A clean batch now says which surface answered without
+  needing `detail: "all"` rows (#128).
+- Fixed: `niagara.graph.create_node`: `payload.inputType` on a `NiagaraNodeInput` is now applied. It
+  types the input variable and its `Input` pin, which reads back as `niagaraType` in the response
+  and as the pin's `type.subCategoryObject` in `niagara.graph.get`. An unrecognized spelling is
+  refused with `INVALID_PARAMETER_TYPE` and the accepted spellings. Previously the field was
+  accepted and ignored, leaving the input untyped (#145).
+- Added: `system.console.search` rows for variables carry `setBy`, the engine priority the current
+  value is held at (`Constructor`/`Scalability`/`Console`/…), projectable via `fields`/`namesOnly`
+  (#241). New `names: [string]` param does an exact, case-insensitive batch read, one row per name
+  in order with `found: false` for misses; `query` is now optional and exactly one of
+  `query`/`names` is required (#240).
+- Fixed: `actor.spawn` / `actor.spawn_from_blueprint`: a class with no root component (bare `Actor`,
+  `Info` subclasses, rootless Blueprints) used to drop `location`/`rotation`/`scale` silently and
+  land at the origin. Passing any of them for such a class now refuses with `ROOT_MISSING` and the
+  just-spawned actor is destroyed; without them it spawns as before. Both verbs now echo the
+  achieved `transform: {location, rotation, scale}` (the `actor.get_transform` array shape). (#288)
+- Fixed: `material.authoring.add_landscape_layer` no longer creates a non-blended layer when
+  `noWeightBlend` is omitted; the default is now `FinalWeightBlending`, matching the paint verb's
+  auto-created layers. New `blendMethod` param (`FinalWeightBlending` | `PremultipliedAlphaBlending`
+  (UE 5.7+) | `None`) with `noWeightBlend` kept as its legacy alias (conflicting values →
+  `INVALID_ARGUMENT`). The response echoes `blendMethod` read back from the asset (#289).
+- Fixed: `misc.set_camera_fov` and `misc.create_camera` on a CineCamera now set the focal length
+  (converted from the FOV through the filmback) instead of the derived `FieldOfView`, which
+  `RecalcDerivedData` overwrote on load. An FOV outside the lens's focal range is refused with
+  `DERIVED_PROPERTY` naming the range; a refused `create_camera` spawns nothing, and `create_camera`
+  with `cine` and no `fov` reports the lens's FOV. The response `fov` (plus `focalLength` on cine)
+  is read back from the component (#305).
+- Tests: `PinWright.AGIR.PinBindings.PropertyBindingRoundTrip` builds its own skeleton instead of
+  borrowing a host Mannequin AnimBP, so the property-bound refusal of #364 runs on every host; the
+  linked-pin refusal test also asserts the error names the pin (#364).
+- Docs: `blueprint.scs.get` documents that per-node properties are diff-only against the parent
+  template or component CDO and routes confirmation to `property.get` `includeDefault` (#184). The
+  spline and geometry array pages cross-link `geometry.duplicate_along_spline` for separate actors
+  along a spline, and its page states the DynamicMeshActor source requirement (#117).
+- Added: `system.run_tests` in-process results include `logPath` (the editor log), and each failed
+  test in `testResults[]` lists its first 3 error messages in `errors[]` with `errorsTruncated`.
+  Only the first 20 failed tests list errors; `failedErrorsTruncated` is set when more failed
+  (#375).
+- Fixed: `render.capture_actor_preview` frames (and reports bounds for) only the primitives it
+  draws: visible, not hidden in game, not excluded from editor focus. Hidden helper components such
+  as camera frustums, billboards and arrows no longer shrink the subject to a speck (#391).
+- Docs: `python.execute`: `print()` output arrives in `log` as `Info` entries (with
+  `unreal.log_warning`/`log_error` as `Warning`/`Error`), in every mode and with or without PIE, not
+  in `result` (#462).
+- Fixed: captures through a Level Editor viewport (`render.capture_open_level`,
+  `render.capture_annotated`, …) now refuse with `PIE_ACTIVE` while PIE plays inside that viewport
+  without an eject, instead of returning the game camera's frame as the requested pose (#414).
+- Fixed: stdio proxy: a proxy-local tool call (`editor_start`, `editor_restart`, `editor_run_tests`,
+  ...) that carries `params._meta.progressToken` now gets a `notifications/progress` heartbeat every
+  15 s while it runs, so a long `slot_wait`, `wait: ready` or `wait: exit` no longer trips the MCP
+  client's idle timeout (#395). Calls without a token, and the CLI, are unchanged.
+- Added: `widget.export_xml` takes `filePath` (plus `overwrite`) to write the markup to a
+  project-relative file instead of returning it inline. `widget.import_xml` takes `filePath` as an
+  alternative to `xml`: exactly one of the two, both or neither is `INVALID_ARGUMENT`, and a path
+  outside the project is `SECURITY_VIOLATION`. Together they copy a widget subtree between Widget
+  Blueprints without passing the markup through the call (#454).
+- Fixed: `widget.remove_animation_binding` with `widgetName` now removes every binding of that
+  widget: each `AnimationBindings` entry, stale ones included, plus each possessable named after it.
+  It also drops the removed GUIDs from MovieScene folders, nested ones included, so loading no
+  longer warns and no re-save is needed. The removal is one undoable transaction.
+  `remainingBindings` now counts what `widget.get_animation_info` lists; new fields are
+  `removedBindingGuids`, `removedFolderReferences` and `remainingForWidget`. An unknown
+  `bindingGuid` returns `BINDING_NOT_FOUND`. `widget.remove_widget` also removes the animation
+  bindings of the removed widget and its descendants, reported as `cascadedAnimationBindingsRemoved`
+  `widget.import_xml` in `replace` mode does the same for every replaced widget the markup drops or
+  renames (a widget re-created under the same name keeps its bindings) and reports
+  `cascadedAnimationBindingsRemoved`. Replaced widgets the markup drops are moved out of the widget
+  tree, so the structural recompile after a replace no longer raises "Widget [X] was added but did
+  not get a GUID" (#468).
+- Fixed: `asset.list` returns its empty-result `diagnostics` whenever a `filter.class` or
+  `filter.tag` matched nothing, even next to a non-empty `folders` array; it used to explain only a
+  page with no subfolders either. With a class filter the diagnostics also carry `classResolved`
+  and, when resolved, `resolvedClassPath` (the registry spelling the rows were compared against)
+  (#95).
 - Added: `pinwright_cli.py` and the MCP proxy have full parity on one implementation in
   `mcp_proxy.py`. `pinwright_cli.py tools` lists every proxy tool with its schema, and
   `pinwright_cli.py tool <name> '<json>'` runs any of them (`editor_start`, `editor_restart`,

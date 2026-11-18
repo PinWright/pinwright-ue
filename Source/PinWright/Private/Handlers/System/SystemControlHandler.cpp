@@ -431,7 +431,19 @@ namespace
             {
                 if (Report.IsValid())
                 {
-                    Outcomes.Add({Report->GetFullTestPath(), AutomationStateName(*Report, PassIndex)});
+                    PinWrightRunTests::FTestOutcome& Outcome = Outcomes.Add_GetRef(
+                        {Report->GetFullTestPath(), AutomationStateName(*Report, PassIndex)});
+                    if (Outcome.State == TEXT("fail"))
+                    {
+                        for (const FAutomationExecutionEntry& Entry :
+                             Report->GetResults(0, PassIndex).GetEntries())
+                        {
+                            if (Entry.Event.Type == EAutomationEventType::Error)
+                            {
+                                Outcome.Errors.Add(Entry.Event.Message);
+                            }
+                        }
+                    }
                 }
             }
             TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
@@ -781,7 +793,7 @@ namespace
 }
 
 // ---- system.run_tests ----
-REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Long-running; runs as a job. Select exact test name(s) via test/tests, a filter pattern, or neither to run all tests. Every in-process run resolves its test names first and returns has_errors, requestedTests, resolvedTests, missingTests (exact names only), the counts succeeded, failed, skipped and notRun, and testResults[] with each test's name and state; a selection that resolves no test fails with NO_TESTS_MATCHED. Set isolateGroups for a fail-closed process boundary per '+'-separated filter group; that mode returns counts per completed group in groups[] (found, started, succeeded, failed, skipped, performed); a timed-out group carries timedOut instead of counts.",
+REGISTER_RPC_HANDLER("system.run_tests", "system", "Run UE automation tests. Long-running; runs as a job. Select exact test name(s) via test/tests, a filter pattern, or neither to run all tests. Every in-process run resolves its test names first and returns has_errors, requestedTests, resolvedTests, missingTests (exact names only), the counts succeeded, failed, skipped and notRun, testResults[] with each test's name and state (a failed test also carries its first 3 errors and errorsTruncated; failedErrorsTruncated when over 20 failed tests), and logPath (the editor log); a selection that resolves no test fails with NO_TESTS_MATCHED. Set isolateGroups for a fail-closed process boundary per '+'-separated filter group; that mode returns counts per completed group in groups[] (found, started, succeeded, failed, skipped, performed); a timed-out group carries timedOut instead of counts.",
     RPC_PARAMS(
         RPC_PARAM_OPT("filter", "string", "Test-name filter with the console 'Automation RunTests' grammar: '+'-separated case-insensitive substrings, '^'/'$' anchors, 'StartsWith:Prefix', 'Group:Name'. Use 'PinWright' / 'EditorTests' to scope to project tests."),
         RPC_PARAM_OPT("test", "string", "Exact name of a single automation test to run. Mutually exclusive with filter."),

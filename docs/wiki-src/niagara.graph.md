@@ -43,6 +43,14 @@ side. Without them the node has only its add pins: the HLSL text never creates p
 HLSL identifiers (`INVALID_ARGUMENT`); types take the `niagara.set_parameter` spellings
 (`INVALID_PARAMETER_TYPE`). Every returned pin carries `niagaraType`, read back off the node.
 
+For `nodeClass: "NiagaraNodeInput"`, `payload.inputType` types the input variable and its `Input`
+output pin. It takes the `niagara.set_parameter` spellings (`float`, `vec3`, `NiagaraInt32`, ...); any
+other value is `INVALID_PARAMETER_TYPE`, which lists the accepted spellings. Without it the input stays
+untyped. Read the type back from the input node's own `Input` pin: `niagaraType` in the response, or
+`type.subCategoryObject` (for `float`, `/Script/Niagara.NiagaraFloat`) in `niagara.graph.get`. A
+downstream op's numeric wildcard pins (such as `Numeric::Mul` A/B) can still read `NiagaraNumeric`, so
+they do not show what the input was typed as. Before this, `inputType` was accepted and ignored.
+
 For `nodeClass: "NiagaraNodeOp"`, `payload.opName` accepts either `niagara.graph.search_ops` form: bare `opName` (`"Mul"`) or qualified `signature` (`"Numeric::Mul"`). A bare leaf is canonicalized to the engine's `Category::Leaf` key, so both forms resolve to the real op and its pins (for `Mul`, A/B/Result). An unknown op returns `INVALID_OP`. Previously, storing the bare leaf verbatim created a pinless `Unknown` node but reported success.
 
 A `nodeClass` outside the v1 list is refused with `UNSUPPORTED_NODE_CLASS` before anything is

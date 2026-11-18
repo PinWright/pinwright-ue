@@ -6,6 +6,8 @@
 
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
+#include "Handlers/ErrorCodes.h"
+#include "Utils/DerivedStateReport.h"
 #include "PinWrightHelpers.h"
 #include "PinWrightSubsystem.h"
 
@@ -15,6 +17,7 @@
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
 #include "CineCameraActor.h"
+#include "CineCameraComponent.h"
 #include "Engine/PostProcessVolume.h"
 #include "Components/PostProcessComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -51,6 +54,79 @@ namespace MiscHelpers
             return GEditor->GetEditorWorldContext().World();
         return nullptr;
     }
+
+    // Writes a camera's field of view where it survives a reload, and returns false (after
+    // sending the error) when it cannot. On a UCineCameraComponent FieldOfView is derived:
+    // RecalcDerivedData (PostLoad, PostEditChangeProperty, SetCurrentFocalLength) clamps
+    // CurrentFocalLength to LensSettings and recomputes FieldOfView from it, which is why the
+    // engine hides SetFieldOfView on that class. So the write goes through the focal length:
+    // the engine's own SetFieldOfView override back-solves it from the filmback (squeeze and
+    // crop included) without clamping, and SetCurrentFocalLength then runs RecalcDerivedData.
+    // A focal length the lens cannot reach is refused rather than clamped into another FOV
+    // (docs/rpc-design.md §5a). Callers report the FOV read back off the component.
+    bool ApplyCameraFov(FHandlerContext& Ctx, ACameraActor* Camera, double FOV)
+    {
+        UCameraComponent* CamComp = Camera->GetCameraComponent();
+        UCineCameraComponent* CineComp = Cast<UCineCameraComponent>(CamComp);
+        if (!CineComp)
+        {
+            if (CamComp)
+                CamComp->SetFieldOfView(static_cast<float>(FOV));
+            return true;
+        }
+
+        const float PrevFieldOfView = CineComp->FieldOfView;
+        const float PrevFocalLength = CineComp->CurrentFocalLength;
+        CineComp->SetFieldOfView(static_cast<float>(FOV));
+        const float FocalLength = CineComp->CurrentFocalLength;
+        // RecalcDerivedData's own bounds (it first raises Max to Min). The 0.001 mm slack lets a
+        // FOV read back off a prime lens round-trip through the float back-solve.
+        const float MinFocal = CineComp->LensSettings.MinFocalLength;
+        const float MaxFocal = FMath::Max(MinFocal, CineComp->LensSettings.MaxFocalLength);
+        if (FocalLength < MinFocal - 0.001f || FocalLength > MaxFocal + 0.001f)
+        {
+            // SetFieldOfView wrote only these two fields; put them back.
+            CineComp->FieldOfView = PrevFieldOfView;
+            CineComp->CurrentFocalLength = PrevFocalLength;
+
+            const FString Explanation = FString::Printf(
+                TEXT("fov %g on cine camera '%s' needs a focal length of %g mm, outside its lens range [%g, %g] mm. "
+                     "A cine camera's FieldOfView is derived from CurrentFocalLength clamped to LensSettings, "
+                     "so the engine would clamp it on the next load or edit and render a different FOV. "
+                     "Widen LensSettings.MinFocalLength/MaxFocalLength on its CineCameraComponent with property.set, "
+                     "or pass an fov the lens can reach. Nothing was changed."),
+                FOV, *Camera->GetActorLabel(), FocalLength, MinFocal, MaxFocal);
+            TSharedPtr<FJsonObject> ErrorData = MakeShared<FJsonObject>();
+            ErrorData->SetStringField(TEXT("cameraName"), Camera->GetActorLabel());
+            ErrorData->SetNumberField(TEXT("requestedFov"), FOV);
+            ErrorData->SetNumberField(TEXT("requiredFocalLength"), FocalLength);
+            ErrorData->SetNumberField(TEXT("minFocalLength"), MinFocal);
+            ErrorData->SetNumberField(TEXT("maxFocalLength"), MaxFocal);
+            PinWright::DerivedState::AddDerivedWriteReport(
+                ErrorData,
+                TEXT("FieldOfView"),
+                TEXT("UCineCameraComponent::CurrentFocalLength clamped to LensSettings.MinFocalLength/MaxFocalLength"),
+                TEXT("property.set"),
+                Explanation);
+            Ctx.SendError(ErrorCodes::ERR_DERIVED_PROPERTY, Explanation, ErrorData);
+            return false;
+        }
+
+        CineComp->SetCurrentFocalLength(FocalLength);
+        return true;
+    }
+
+    // The FOV the component holds after the write (for a cine camera, the one RecalcDerivedData
+    // derived), plus the authoritative focal length on a cine camera.
+    void AddCameraFovReadBack(const TSharedPtr<FJsonObject>& Response, ACameraActor* Camera)
+    {
+        if (UCameraComponent* CamComp = Camera->GetCameraComponent())
+        {
+            Response->SetNumberField(TEXT("fov"), CamComp->FieldOfView);
+            if (UCineCameraComponent* CineComp = Cast<UCineCameraComponent>(CamComp))
+                Response->SetNumberField(TEXT("focalLength"), CineComp->CurrentFocalLength);
+        }
+    }
 }
 
 // ---- misc.create_post_process_volume ----
@@ -77,7 +153,7 @@ REGISTER_RPC_HANDLER("misc.create_post_process_volume", "misc", "Spawn an APostP
     UWorld* World = MiscHelpers::GetEditorWorld();
     if (!World)
     {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("Editor world not available"));
+        Ctx.SendError(ErrorCodes::ERR_NO_WORLD, TEXT("Editor world not available"));
         return true;
     }
 
@@ -87,7 +163,7 @@ REGISTER_RPC_HANDLER("misc.create_post_process_volume", "misc", "Spawn an APostP
     APostProcessVolume* Volume = World->SpawnActor<APostProcessVolume>(Location, FRotator::ZeroRotator, SpawnParams);
     if (!Volume)
     {
-        Ctx.SendError(TEXT("SPAWN_FAILED"), TEXT("Failed to spawn PostProcessVolume"));
+        Ctx.SendError(ErrorCodes::ERR_SPAWN_FAILED, TEXT("Failed to spawn PostProcessVolume"));
         return true;
     }
 
@@ -152,12 +228,12 @@ REGISTER_RPC_HANDLER("misc.create_post_process_volume", "misc", "Spawn an APostP
 }
 
 // ---- misc.create_camera ----
-REGISTER_RPC_HANDLER("misc.create_camera", "misc", "Spawn an ACameraActor (or, with cine=true / cameraClass=\"cine\", an ACineCameraActor) in the active level. Use misc.set_camera_fov afterward to configure FOV.",
+REGISTER_RPC_HANDLER("misc.create_camera", "misc", "Spawn an ACameraActor (or, with cine=true / cameraClass=\"cine\", an ACineCameraActor) in the active level. fov follows misc.set_camera_fov's rules, including its DERIVED_PROPERTY refusal on a cine camera (nothing is spawned then); the response fov is read back off the camera component.",
     RPC_PARAMS(
         RPC_PARAM_OPT("cameraName", "string", "Label for the camera"),
         RPC_PARAM_OPT("location", "object", "Location {x, y, z}"),
         RPC_PARAM_OPT("rotation", "object", "Rotation {pitch, yaw, roll}"),
-        RPC_PARAM_OPT("fov", "number", "Field of view (default 90)"),
+        RPC_PARAM_OPT("fov", "number", "Horizontal field of view in degrees (default 90 for a plain camera; a cine camera keeps its lens's FOV when omitted)"),
         RPC_PARAM_OPT("cine", "boolean", "Spawn an ACineCameraActor (cinematic camera with filmback/focus/exposure) instead of a plain ACameraActor"),
         RPC_PARAM_OPT("cameraClass", "string", "Camera variant to spawn: \"camera\" (default) or \"cine\" (ACineCameraActor). Alias for cine=true")
     ))
@@ -180,7 +256,7 @@ REGISTER_RPC_HANDLER("misc.create_camera", "misc", "Spawn an ACameraActor (or, w
     UWorld* World = MiscHelpers::GetEditorWorld();
     if (!World)
     {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("Editor world not available"));
+        Ctx.SendError(ErrorCodes::ERR_NO_WORLD, TEXT("Editor world not available"));
         return true;
     }
 
@@ -194,20 +270,32 @@ REGISTER_RPC_HANDLER("misc.create_camera", "misc", "Spawn an ACameraActor (or, w
         : World->SpawnActor<ACameraActor>(Location, Rotation, SpawnParams);
     if (!Camera)
     {
-        Ctx.SendError(TEXT("SPAWN_FAILED"), TEXT("Failed to spawn camera actor"));
+        Ctx.SendError(ErrorCodes::ERR_SPAWN_FAILED, TEXT("Failed to spawn camera actor"));
         return true;
     }
 
     Camera->SetActorLabel(CameraName);
-    if (UCameraComponent* CamComp = Camera->GetCameraComponent())
-        CamComp->SetFieldOfView(static_cast<float>(FOV));
+    // A cine camera's FOV comes from its lens; the plain-camera default of 90 is not a request.
+    // A fresh spawn still holds UCameraComponent's 90 in FieldOfView until RecalcDerivedData runs
+    // (measured: 90 read back on a lens that gives ~37.5), so derive it before reading it back.
+    const bool bHasFov = Ctx.GetRawPayload().IsValid() && Ctx.GetRawPayload()->HasField(TEXT("fov"));
+    if (bCine && !bHasFov)
+    {
+        if (UCineCameraComponent* CineComp = Cast<UCineCameraComponent>(Camera->GetCameraComponent()))
+            CineComp->SetCurrentFocalLength(CineComp->CurrentFocalLength);
+    }
+    else if (!MiscHelpers::ApplyCameraFov(Ctx, Camera, FOV))
+    {
+        World->EditorDestroyActor(Camera, /*bShouldModifyLevel=*/false);
+        return true;
+    }
 
     World->MarkPackageDirty();
 
     TSharedPtr<FJsonObject> ResponseJson = MakeShared<FJsonObject>();
     ResponseJson->SetStringField(TEXT("cameraName"), Camera->GetActorLabel());
     ResponseJson->SetStringField(TEXT("cameraPath"), Camera->GetPathName());
-    ResponseJson->SetNumberField(TEXT("fov"), FOV);
+    MiscHelpers::AddCameraFovReadBack(ResponseJson, Camera);
     // The spawned variant is reported by the shared "actorClass" field that
     // AddActorVerification emits next (CameraActor vs CineCameraActor) — a more
     // precise single source of truth than a separate bool, so no "cine" field here.
@@ -217,7 +305,7 @@ REGISTER_RPC_HANDLER("misc.create_camera", "misc", "Spawn an ACameraActor (or, w
 }
 
 // ---- misc.set_camera_fov ----
-REGISTER_RPC_HANDLER("misc.set_camera_fov", "misc", "Set the FieldOfView property on an existing camera actor (degrees). Targets the actor's camera component.",
+REGISTER_RPC_HANDLER("misc.set_camera_fov", "misc", "Set the horizontal field of view (degrees) of an existing camera actor's camera component. On a CineCameraActor the FOV is derived from the focal length, so the write goes through SetCurrentFocalLength (converted via the filmback) and an FOV whose focal length is outside LensSettings Min/MaxFocalLength is refused with DERIVED_PROPERTY naming the range. The response fov (and focalLength on a cine camera) is read back off the component.",
     RPC_PARAMS(
         RPC_PARAM_REQ("cameraName", "string", "Camera actor label or name"),
         RPC_PARAM_OPT("fov", "number", "Field of view (default 90)")
@@ -228,14 +316,14 @@ REGISTER_RPC_HANDLER("misc.set_camera_fov", "misc", "Set the FieldOfView propert
 
     if (CameraName.IsEmpty())
     {
-        Ctx.SendError(TEXT("INVALID_PARAMS"), TEXT("cameraName is required"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, TEXT("cameraName is required"));
         return true;
     }
 
     UWorld* World = MiscHelpers::GetEditorWorld();
     if (!World)
     {
-        Ctx.SendError(TEXT("NO_WORLD"), TEXT("Editor world not available"));
+        Ctx.SendError(ErrorCodes::ERR_NO_WORLD, TEXT("Editor world not available"));
         return true;
     }
 
@@ -252,19 +340,19 @@ REGISTER_RPC_HANDLER("misc.set_camera_fov", "misc", "Set the FieldOfView propert
 
     if (!Camera)
     {
-        Ctx.SendError(TEXT("NOT_FOUND"),
+        Ctx.SendError(ErrorCodes::ERR_NOT_FOUND,
             FString::Printf(TEXT("Camera not found: %s"), *CameraName));
         return true;
     }
 
-    if (UCameraComponent* CamComp = Camera->GetCameraComponent())
-        CamComp->SetFieldOfView(static_cast<float>(FOV));
+    if (!MiscHelpers::ApplyCameraFov(Ctx, Camera, FOV))
+        return true;
 
     World->MarkPackageDirty();
 
     TSharedPtr<FJsonObject> ResponseJson = MakeShared<FJsonObject>();
     ResponseJson->SetStringField(TEXT("cameraName"), Camera->GetActorLabel());
-    ResponseJson->SetNumberField(TEXT("fov"), FOV);
+    MiscHelpers::AddCameraFovReadBack(ResponseJson, Camera);
     Ctx.SendSuccess(ResponseJson);
     return true;
 }
@@ -283,21 +371,21 @@ REGISTER_RPC_HANDLER("misc.set_replication", "misc", "Set bReplicates and bRepli
 
     if (BlueprintPath.IsEmpty())
     {
-        Ctx.SendError(TEXT("INVALID_PARAMS"), TEXT("blueprintPath is required"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, TEXT("blueprintPath is required"));
         return true;
     }
 
     UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *BlueprintPath);
     if (!Blueprint)
     {
-        Ctx.SendError(TEXT("NOT_FOUND"),
+        Ctx.SendError(ErrorCodes::ERR_NOT_FOUND,
             FString::Printf(TEXT("Blueprint not found: %s"), *BlueprintPath));
         return true;
     }
 
     if (!Blueprint->GeneratedClass)
     {
-        Ctx.SendError(TEXT("INVALID_BLUEPRINT"), TEXT("Blueprint has no generated class"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_BLUEPRINT, TEXT("Blueprint has no generated class"));
         return true;
     }
 
@@ -306,7 +394,7 @@ REGISTER_RPC_HANDLER("misc.set_replication", "misc", "Set bReplicates and bRepli
     AActor* CDO = Cast<AActor>(Blueprint->GeneratedClass->GetDefaultObject());
     if (!CDO)
     {
-        Ctx.SendError(TEXT("INVALID_BLUEPRINT_CLASS"),
+        Ctx.SendError(ErrorCodes::ERR_INVALID_BLUEPRINT_CLASS,
             FString::Printf(TEXT("Blueprint %s generates %s, which is not an Actor class; replication flags exist only on Actor Blueprints. Nothing was modified."),
                 *BlueprintPath, *Blueprint->GeneratedClass->GetPathName()));
         return true;

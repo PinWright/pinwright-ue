@@ -380,8 +380,8 @@ bool FBpirFinderAndDecompilerOrphanModelContractTest::RunTest(const FString& Par
     {
         TestTrue(TEXT("handler response carries orphanedCount"),
             Capture.Result->TryGetNumberField(TEXT("orphanedCount"), OrphanedCount));
-        TestEqual(TEXT("finder reports the nested impure orphan and disconnected knot"),
-            OrphanedCount, 2.0);
+        TestEqual(TEXT("finder reports the nested impure orphan, standalone pure node, and disconnected knot"),
+            OrphanedCount, 3.0);
         TestTrue(TEXT("handler response carries orphanedNodes"),
             Capture.Result->TryGetArrayField(TEXT("orphanedNodes"), OrphanedNodes));
     }
@@ -435,7 +435,8 @@ bool FBpirFinderAndDecompilerOrphanModelContractTest::RunTest(const FString& Par
         }
     }
     TestTrue(TEXT("finder includes the nested orphan GUID"), bFinderFoundInnerOrphan);
-    TestFalse(TEXT("finder excludes the shared standalone pure GUID"), bFinderFoundStandalonePure);
+    // An unconsumed pure node is an orphan to the finder; only BPIR keeps it as a statement.
+    TestTrue(TEXT("finder includes the standalone pure GUID"), bFinderFoundStandalonePure);
     TestTrue(TEXT("finder includes the disconnected data-only knot GUID"), bFinderFoundDisconnectedKnot);
 
     FBpirDecompiler Decompiler(Fixture.BP);
@@ -493,10 +494,12 @@ bool FBpirFinderAndDecompilerOrphanModelContractTest::RunTest(const FString& Par
     TestFalse(TEXT("BPIR excludes the shared standalone pure GUID"), bBpirFoundStandalonePure);
     TestTrue(TEXT("BPIR warning includes the disconnected data-only knot GUID"),
         bBpirFoundDisconnectedKnot);
-    TestEqual(TEXT("finder and BPIR produce the same orphan-set size"),
-        BpirOrphanKeys.Num(), FinderOrphanKeys.Num());
+    const FString StandaloneKey = Fixture.EventGraph->GetName() + TEXT("|") + StandaloneGuid;
+    TestEqual(TEXT("BPIR orphan set is the finder set minus the standalone pure node"),
+        BpirOrphanKeys.Num(), FinderOrphanKeys.Num() - 1);
     for (const FString& OrphanKey : FinderOrphanKeys)
     {
+        if (OrphanKey.Equals(StandaloneKey, ESearchCase::IgnoreCase)) continue;
         TestTrue(
             FString::Printf(TEXT("BPIR orphan set contains finder key %s"), *OrphanKey),
             BpirOrphanKeys.Contains(OrphanKey));
@@ -548,7 +551,8 @@ bool FBlueprintGraphDeleteNamedNestedScopeTest::RunTest(const FString& Parameter
         TestTrue(TEXT("default named delete skips the nested graph"), NestedGraphsSkipped >= 1.0);
         TestTrue(TEXT("default named delete reports deletedCount"),
             DefaultCapture.Result->TryGetNumberField(TEXT("deletedCount"), DeletedCount));
-        TestEqual(TEXT("default named delete removes only the root-graph knot"), DeletedCount, 1.0);
+        TestEqual(TEXT("default named delete removes only the root-graph knot and standalone pure node"),
+            DeletedCount, 2.0);
     }
     else
     {

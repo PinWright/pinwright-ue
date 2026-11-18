@@ -11,6 +11,7 @@
 #include "Utils/PackageDirtyUtils.h"
 #include "Utils/ScreenshotUtils.h"
 
+#include "Components/PrimitiveComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
 #include "HAL/IConsoleManager.h"
@@ -48,11 +49,32 @@ namespace ActorPreviewCaptureLocal
         }
     };
 
+    // The bounds of what the capture draws: GetComponentsBoundingBox unions every registered
+    // primitive, so a hidden helper mesh or an editor-focus-ignored component (the F-key rule,
+    // EditorServer.cpp) sized the camera for an actor many times the visible one. The capture's
+    // game show flags skip !IsVisible() (which covers bHiddenInGame) and hidden owners. Falls back
+    // to every primitive when nothing visible has bounds, so such an actor still frames.
+    FBox ComputeVisibleBounds(const AActor* Actor)
+    {
+        FBox Box(ForceInit);
+        Actor->ForEachComponent<UPrimitiveComponent>(/*bIncludeFromChildActors=*/true,
+            [&Box](const UPrimitiveComponent* Primitive)
+            {
+                if (Primitive->IsRegistered() && Primitive->IsVisible()
+                    && !Primitive->GetOwner()->IsHidden()
+                    && !Primitive->GetIgnoreBoundsForEditorFocus())
+                {
+                    Box += Primitive->Bounds.GetBox();
+                }
+            });
+        return Box.IsValid ? Box
+            : Actor->GetComponentsBoundingBox(/*bNonColliding=*/true, /*bIncludeFromChildActors=*/true);
+    }
+
     bool CaptureInWorld(UWorld* World, AActor* Actor, const FActorCaptureRequest& Request,
         FActorCaptureOutput& Out, FString& OutErrCode, FString& OutErrMsg)
     {
-        const FBox Box = Actor->GetComponentsBoundingBox(/*bNonColliding=*/true,
-            /*bIncludeFromChildActors=*/true);
+        const FBox Box = ComputeVisibleBounds(Actor);
         const FBoxSphereBounds Bounds(Box);
         if (!Box.IsValid || Bounds.ContainsNaN() || Bounds.SphereRadius <= 0.0)
         {

@@ -202,6 +202,10 @@ Aliases: `classPath` → `assetPath`, `class_name`, `className`; `meshPath` → 
 
 Pass `scale` directly for a non-unit prop, such as `scale:{x:2,y:2,z:0.5}`, instead of following unit spawn with `actor.set_transform`. For Blueprint-only input prefer `actor.spawn_from_blueprint`.
 
+**Placement needs a root component.** An actor's transform lives on its root scene component, so for a class with none (bare `Actor`, `Info` subclasses, a Blueprint whose SCS has no scene root) the engine drops `location`/`rotation`/`scale` and the actor sits at the origin. Passing any of the three for such a class is refused with `ROOT_MISSING` and the just-spawned actor is destroyed; omit them and the class spawns unplaced as before. To place it, spawn a class with a scene root (`/Script/Engine.TargetPoint` is the nearest empty marker) or give the Blueprint one with `blueprint.scs.add_component`; `actor.add_component` never makes its component the root. The same rule applies to `actor.spawn_from_blueprint`.
+
+The response echoes the achieved world transform as `transform: {location:[x,y,z], rotation:[pitch,yaw,roll], scale:[x,y,z]}` (the `actor.get_transform` shape), read back from the actor rather than copied from the request; `actor.spawn_from_blueprint` adds the same field.
+
 **Volume classes get brush geometry.** An `AVolume` subclass (`BlockingVolume`, `TriggerVolume`, `PCGVolume`, …) carries its shape in a `UModel` brush, not in its transform, so this verb builds one: the engine's default 200 uu box — the same geometry the place-actors panel gives a dragged-in volume — with `scale` multiplying it. Without that the actor spawns with bounds extent `(0,0,0)` and no collision, every containment query against it answers empty, and the spawn still reports success. Resize afterwards with `volume.set_volume_extent`, or prefer the typed `volume.create_*` verb where one exists for the class.
 
 Materials are settable at spawn: `materialPath` binds **slot 0**; `materialPaths` maps index `i` to slot `i` and takes precedence. This replaces the two-step spawn plus `actor.set_component_properties {OverrideMaterials:[…]}` flow without duplicating the mesh asset.
@@ -238,6 +242,8 @@ Use it for a `/Game/.../BP_Foo` path: it requires a `UBlueprint` and returns `CL
 The label slot is `actorName`, which also accepts `label`, `name` and `actor_name`; omit it and UE generates one.
 
 Seed BP variables afterward with `call("actor.set_blueprint_variables")` on the returned actor; spawn has no property bag.
+
+`location`/`rotation`/`scale` need a scene root: a class without one is refused with `ROOT_MISSING` when any is passed (see `actor.spawn`). The response echoes the achieved `transform`.
 
 ### actor.add_component
 

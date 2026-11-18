@@ -250,7 +250,11 @@ chained `widget.add` calls and easier to review as a diff. See [`widget.xml-mark
 **Params:**
 
 - `widgetPath` (required) — widget blueprint asset path.
-- `xml` (required) — XML markup string.
+- `xml` — XML markup string. Pass this **or** `filePath`, exactly one; both or neither is
+  `INVALID_ARGUMENT`.
+- `filePath` — project-relative path of a markup file, such as one `widget.export_xml` wrote. A path
+  that leaves the project (`..`, a drive letter) is `SECURITY_VIOLATION`; a missing file is
+  `FILE_NOT_FOUND`. The response echoes the absolute file in `path`.
 - `mode` (optional) — `"replace"` (default) or `"add"`.
 - `targetName` (optional) — widget to replace (subtree) or parent to add under.
 
@@ -274,7 +278,11 @@ lists the top-level widgets it built in `rootWidgets`.
 3. **The new subtree owns all its slot data.** `targetName` keeps the replaced widget's position in
    its parent, but its slot is rebuilt: slot values (including the root's `Slot.*`) come only from
    the XML.
-4. **New XML names replace old names.** Keep names stable when BP graphs reference them.
+4. **New XML names replace old names.** Keep names stable when BP graphs reference them. Animation
+   bindings follow the name too: a widget the markup re-creates under the same name keeps them, and
+   every binding of a replaced widget the markup drops or renames is removed (possessable, tracks,
+   `AnimationBindings` entry, MovieScene folder references), counted in
+   `cascadedAnimationBindingsRemoved`.
 5. **Unknown types can become empty Overlays.** Verify with `widget.export_xml`.
 
 Prefer `widget.add` + `widget.reparent_widget` + `widget.set` for small changes. Use `widget.import_xml`
@@ -307,6 +315,31 @@ Compact XML emits reflected `bOverride_*` booleans, including `false`. `FSlateBr
 - `capture_source` (optional, default `"asset"`) — `"asset"` or `"live"`.
 - `verbose` / `include_geometry` (optional, default `false`) — live mode only.
 - `resolve_geometry` (optional bool/object) — emit resolved Slate geometry.
+- `filePath` (optional) — write the markup to this project-relative file and return its absolute
+  `path` (plus `replaced`) instead of the inline `xml`. A path that leaves the project is
+  `SECURITY_VIOLATION`.
+- `overwrite` (optional, default `false`) — with `filePath`, replace an existing file; otherwise an
+  existing file is `ALREADY_EXISTS`.
+
+#### Copying widgets between blueprints
+
+`widget.duplicate` copies only within one blueprint. To copy a subtree into another Widget Blueprint,
+export it to a file and import that file, so a large style literal never passes through the call:
+
+1. `widget.export_xml` with `widgetPath` = the source, `widgetName` = the subtree root, and
+   `filePath` = for example `/Saved/PinWright/Widgets/Field.xml`.
+2. `widget.import_xml` with `widgetPath` = the target, `filePath` = the same file, and either
+   `mode: "add"` + `widgetName` = the parent panel to append under, or `mode: "replace"` +
+   `widgetName` = the widget to swap out.
+3. Compile the target and check it with `widget.export_xml`.
+
+Carried over: every exported property, including struct and Instanced-subobject values in their
+`{Key=Value,...}` form (`Brush`, `Font`, `WidgetStyle`, `Navigation`), slot values, names and
+`IsVariable`. Not carried over: what [`widget.xml-markup`](widget.xml-markup.md) lists as not
+round-trippable (array leaves, text containing `{`/`}`, bound delegates, nested Instanced
+subobjects), the source's graph (event handlers, and the functions its `Bind.*` attributes name,
+which must exist in the target or be removed from the file first), and widget animations. Widgets get
+fresh GUIDs, and names must not clash with widgets already in the target (`mode: "add"`).
 
 #### Live runtime UI snapshot
 
@@ -619,15 +652,17 @@ Cascade-deletes `UK2Node_ComponentBoundEvent` entry nodes and exec-reachable sub
 the removed widget **or any descendant**. The scan follows `RemoveWidget`'s panel-child cascade and
 covers both `UbergraphPages` and `FunctionGraphs`.
 
-Two fields are added to the response payload:
+These fields are added to the response payload:
 
 | Field | Type | Meaning |
 |---|---|---|
 | `cascadedBoundEventsRemoved` | int | Deleted `UK2Node_ComponentBoundEvent` entries plus exec subgraphs |
+| `cascadedAnimationBindingsRemoved` | int | Animation bindings of the removed widget and its descendants, removed from every animation (possessable and tracks, AnimationBindings entry, MovieScene folder references) |
 | `removedWidgets` | array<string> | Variable names of the target widget + all descendants that were removed |
 
 No `widget.remove_widget` → `blueprint.graph.find_nodes` → `blueprint.graph.delete_node` cleanup is
-needed; one call leaves no orphan `BndEvt__*` nodes and a compile-clean blueprint.
+needed; one call leaves no orphan `BndEvt__*` nodes and a compile-clean blueprint. It also leaves no animation
+binding pointing at a removed widget, so no `widget.remove_animation_binding` follow-up is needed.
 
 ### widget.screenshot_designer
 
@@ -864,6 +899,22 @@ Response fields that expose the invariant: `create_widget_animation` returns `mo
 a taken name, so it may differ from the request). `widget.get_animation_info` returns
 `movieSceneName` and `movieSceneNameMatchesAnimation` for each animation — the latter is the
 diagnosis field for "the animation exists and nothing plays".
+
+### widget.remove_animation_binding
+
+`widgetName` removes **every** binding of that widget in the animation: each `AnimationBindings`
+entry for it (slot bindings included) and each MovieScene possessable named after it. A duplicated
+or hand-edited asset can carry one half without the other, so both are collected.
+`bindingGuid` removes that one binding; an unknown GUID is `BINDING_NOT_FOUND`. Removed GUIDs are
+also dropped from every MovieScene folder, nested folders included, so the next load does not warn
+about a folder referencing a missing binding. The removal is one undoable transaction.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `removedBindingGuids` | array<string> | Every GUID removed (`removedBindingGuid` is the first) |
+| `removedFolderReferences` | int | Folder references dropped |
+| `remainingBindings` | int | MovieScene bindings left: the count `widget.get_animation_info` lists |
+| `remainingForWidget` | int | Bindings still matching the widget (0 after a `widgetName` removal); present when a widget name is known |
 
 ### widget.add_animation_track
 

@@ -264,6 +264,63 @@ bool FActorPreviewExistingActorTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPreviewHiddenPrimitivesNotFramedTest,
+    "PinWright.render.capture_actor_preview.HiddenPrimitivesDoNotWidenFraming",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FActorPreviewHiddenPrimitivesNotFramedTest::RunTest(const FString& Parameters)
+{
+    using namespace TestActorPreviewCaptureHelpers;
+    if (SkipWithoutGpu(*this))
+    {
+        return true;
+    }
+    // A small visible cube plus large primitives the capture never draws: hidden in game,
+    // invisible, and visible but excluded from editor focus. Framing on all of them put the
+    // visible part at a fraction of a percent of the frame.
+    FPreviewScene::ConstructionValues Values;
+    Values.SetCreatePhysicsScene(false).ShouldSimulatePhysics(false).SetTransactional(false);
+    FPreviewScene Scene(Values);
+    AStaticMeshActor* Subject = SpawnCube(Scene.GetWorld(), FVector::ZeroVector);
+    if (!TestNotNull(TEXT("subject spawned"), Subject))
+    {
+        return false;
+    }
+    UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, CubePath);
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        UStaticMeshComponent* Large = NewObject<UStaticMeshComponent>(Subject);
+        Large->SetStaticMesh(Cube);
+        Large->SetupAttachment(Subject->GetRootComponent());
+        Large->SetRelativeScale3D(FVector(20.0));
+        Large->SetHiddenInGame(Index == 0);
+        Large->SetVisibility(Index != 1);
+        Large->SetIgnoreBoundsForEditorFocus(Index == 2);
+        Large->RegisterComponent();
+    }
+    const double VisibleRadius = Subject->GetStaticMeshComponent()->Bounds.SphereRadius;
+
+    PinWrightActorPreviewCapture::FActorCaptureRequest Request;
+    Request.Actor = Subject;
+    Request.Capture.Width = 64;
+    Request.Capture.Height = 64;
+    Request.bWriteFile = false;
+    Request.bMeasureCoverage = false;
+    PinWrightActorPreviewCapture::FActorCaptureOutput Output;
+    FString Code;
+    FString Message;
+    if (!TestTrue(*FString::Printf(TEXT("capture succeeds: %s %s"), *Code, *Message),
+            PinWrightActorPreviewCapture::CaptureActorPreview(Request, Output, Code, Message)))
+    {
+        return false;
+    }
+    TestTrue(*FString::Printf(TEXT("framed radius %f is the visible cube's %f"), Output.BoundsRadius,
+            VisibleRadius),
+        FMath::IsNearlyEqual(Output.BoundsRadius, VisibleRadius, 1.0));
+    Scene.GetWorld()->EditorDestroyActor(Subject, false);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorPreviewExposurePinTest,
     "PinWright.render.capture_actor_preview.ExposurePinChangesLuminance",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

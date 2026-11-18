@@ -725,12 +725,63 @@ bool FSystemRunTestsSummaryNamesResultKeysTest::RunTest(const FString& Parameter
         {{TEXT("A"), TEXT("success")}, {TEXT("B"), TEXT("fail")}, {TEXT("C"), TEXT("inProcess")}});
     CheckKeys(TEXT("in-process"), Result,
         {TEXT("has_errors"), TEXT("requestedTests"), TEXT("resolvedTests"), TEXT("missingTests"),
-         TEXT("succeeded"), TEXT("failed"), TEXT("skipped"), TEXT("notRun"), TEXT("testResults")});
+         TEXT("succeeded"), TEXT("failed"), TEXT("skipped"), TEXT("notRun"), TEXT("testResults"),
+         TEXT("failedErrorsTruncated"), TEXT("logPath")});
     TestEqual(TEXT("succeeded tally"), Result->GetNumberField(TEXT("succeeded")), 1.0);
     TestEqual(TEXT("failed tally"), Result->GetNumberField(TEXT("failed")), 1.0);
     TestEqual(TEXT("an unfinished test counts as notRun"), Result->GetNumberField(TEXT("notRun")), 1.0);
     TestEqual(TEXT("one testResults entry per outcome"),
         Result->GetArrayField(TEXT("testResults")).Num(), 3);
+    return true;
+}
+
+// A failing filter run once answered a bare JOB_FAILED: no failing test's error text and no
+// log to read it in. Pins that each failed test carries its first errors (capped per test and
+// across tests, with both truncations flagged) and that the result names the editor log.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSystemRunTestsFailedTestsCarryErrorsTest,
+    "PinWright.system.run_tests.FailedTestsCarryErrors",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSystemRunTestsFailedTestsCarryErrorsTest::RunTest(const FString& Parameters)
+{
+    using PinWrightRunTests::FTestOutcome;
+    TArray<FTestOutcome> Outcomes;
+    Outcomes.Add({TEXT("Pass"), TEXT("success"), {}});
+    Outcomes.Add({TEXT("Fail.0"), TEXT("fail"), {TEXT("E1"), TEXT("E2"), TEXT("E3"), TEXT("E4")}});
+    for (int32 Index = 1; Index <= PinWrightRunTests::MaxFailedTestsWithErrors; ++Index)
+    {
+        Outcomes.Add({FString::Printf(TEXT("Fail.%d"), Index), TEXT("fail"), {TEXT("Only")}});
+    }
+    const TSharedPtr<FJsonObject> Result = PinWrightRunTests::MakeRunTestsResult(
+        {}, {}, {}, true, Outcomes);
+    const TArray<TSharedPtr<FJsonValue>>& Entries = Result->GetArrayField(TEXT("testResults"));
+    if (!TestEqual(TEXT("one entry per outcome"), Entries.Num(), Outcomes.Num()))
+    {
+        return false;
+    }
+
+    TestFalse(TEXT("a passed test carries no errors"), Entries[0]->AsObject()->HasField(TEXT("errors")));
+
+    const TSharedPtr<FJsonObject> First = Entries[1]->AsObject();
+    const TArray<TSharedPtr<FJsonValue>>& FirstErrors = First->GetArrayField(TEXT("errors"));
+    TestEqual(TEXT("errors capped per failed test"), FirstErrors.Num(),
+        PinWrightRunTests::MaxErrorsPerFailedTest);
+    TestEqual(TEXT("errors keep report order"), FirstErrors[0]->AsString(), FString(TEXT("E1")));
+    TestTrue(TEXT("per-test truncation flagged"), First->GetBoolField(TEXT("errorsTruncated")));
+
+    const TSharedPtr<FJsonObject> LastListed = Entries[PinWrightRunTests::MaxFailedTestsWithErrors]->AsObject();
+    TestEqual(TEXT("last listed failed test keeps its error"),
+        LastListed->GetArrayField(TEXT("errors")).Num(), 1);
+    TestFalse(TEXT("an untruncated test is not flagged"), LastListed->GetBoolField(TEXT("errorsTruncated")));
+    TestFalse(TEXT("failed tests past the cap list no errors"),
+        Entries.Last()->AsObject()->HasField(TEXT("errors")));
+    TestTrue(TEXT("cross-test truncation flagged"), Result->GetBoolField(TEXT("failedErrorsTruncated")));
+    TestFalse(TEXT("logPath names the editor log"), Result->GetStringField(TEXT("logPath")).IsEmpty());
+
+    Outcomes.Pop();
+    const TSharedPtr<FJsonObject> AtCap = PinWrightRunTests::MakeRunTestsResult({}, {}, {}, true, Outcomes);
+    TestFalse(TEXT("exactly the cap of failed tests is not truncated"),
+        AtCap->GetBoolField(TEXT("failedErrorsTruncated")));
     return true;
 }
 

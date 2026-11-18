@@ -50,6 +50,41 @@ namespace
         }
         return false;
     }
+
+    // Live bare AActor instances (exact class, not subclasses): the rootless spawn fixture.
+    int32 CountBareActors(UWorld* World)
+    {
+        int32 Count = 0;
+        for (TActorIterator<AActor> It(World); It; ++It)
+        {
+            Count += It->GetClass() == AActor::StaticClass() ? 1 : 0;
+        }
+        return Count;
+    }
+
+    // Asserts a successful spawn response echoes transform.{location,rotation,scale} as 3-arrays
+    // and returns transform.location (zero when absent).
+    FVector ExpectTransformEcho(FAutomationTestBase& Test, const FTestResponseCapture& Capture)
+    {
+        const TSharedPtr<FJsonObject>* Xf = nullptr;
+        if (!Test.TestTrue(TEXT("response carries a transform object"),
+                Capture.Result.IsValid() && Capture.Result->TryGetObjectField(TEXT("transform"), Xf)))
+        {
+            return FVector::ZeroVector;
+        }
+        const TArray<TSharedPtr<FJsonValue>>* Loc = nullptr;
+        for (const TCHAR* Key : { TEXT("location"), TEXT("rotation"), TEXT("scale") })
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+            Test.TestTrue(FString::Printf(TEXT("transform.%s is a 3-array"), Key),
+                (*Xf)->TryGetArrayField(Key, Arr) && Arr->Num() == 3);
+        }
+        if (!(*Xf)->TryGetArrayField(TEXT("location"), Loc) || Loc->Num() != 3)
+        {
+            return FVector::ZeroVector;
+        }
+        return FVector((*Loc)[0]->AsNumber(), (*Loc)[1]->AsNumber(), (*Loc)[2]->AsNumber());
+    }
 }
 
 // ============================================================================
@@ -155,6 +190,82 @@ bool FActorSpawnAppliesScaleTest::RunTest(const FString& Parameters)
     return true;
 }
 
+// Regression test for #288 (B-actor-spawn-rootless-actor-ignores-location): an actor's transform
+// lives on its root scene component, so a class with none (bare AActor here) silently dropped
+// location/rotation/scale and landed at the origin with a success reply carrying no transform.
+// With a placement param the spawn must now be refused with ROOT_MISSING and leave no actor
+// behind; without one it must still spawn, and every success echoes the achieved transform.
+// The PointLight fixture of AppliesScale has a root and cannot see this branch.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorSpawnRootlessPlacementRefusedTest,
+    "PinWright.actor.spawn.RootlessPlacementRefused",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FActorSpawnRootlessPlacementRefusedTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!World)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no-editor-world"),
+            TEXT("No editor world available; skipping actor.spawn rootless test."));
+        return true;
+    }
+    FScopedEditorWorldActorGuard WorldGuard;
+    const int32 Before = CountBareActors(World);
+    // The refusal must leave the level package as clean as it found it (spawn/destroy dirty it).
+    // Cleared here and checked right after the call: the guard restores the real flag on exit,
+    // so this measures the handler, not the guard. Only when the spawn level is the persistent
+    // level, the one package whose flag the guard restores.
+    UPackage* LevelPackage = World->GetCurrentLevel() && World->GetCurrentLevel() == World->PersistentLevel
+        ? World->PersistentLevel->GetOutermost() : nullptr;
+    if (LevelPackage)
+    {
+        LevelPackage->SetDirtyFlag(false);
+    }
+
+    TSharedPtr<FJsonObject> LocObj = MakeShared<FJsonObject>();
+    LocObj->SetNumberField(TEXT("x"), 1700000.0);
+    LocObj->SetNumberField(TEXT("y"), 0.0);
+    LocObj->SetNumberField(TEXT("z"), 0.0);
+    TSharedPtr<FJsonObject> Placed = MakeShared<FJsonObject>();
+    Placed->SetStringField(TEXT("classPath"), TEXT("/Script/Engine.Actor"));
+    Placed->SetObjectField(TEXT("location"), LocObj);
+
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("actor.spawn handler is registered"),
+        InvokeHandlerWithCapture(TEXT("actor.spawn"), Placed, Capture));
+    TestFalse(TEXT("a rootless class with a location is refused"), Capture.bSuccess);
+    TestEqual(TEXT("the refusal is ROOT_MISSING"), Capture.ErrorCode, FString(TEXT("ROOT_MISSING")));
+    TestTrue(TEXT("the message names RootComponent"), Capture.Message.Contains(TEXT("RootComponent")));
+    TestEqual(TEXT("the refused spawn left no actor behind"), CountBareActors(World), Before);
+    if (LevelPackage)
+    {
+        TestFalse(TEXT("the refused spawn left the level package clean"), LevelPackage->IsDirty());
+    }
+
+    // No placement param: the bare-actor container pattern keeps working, and echoes its transform.
+    TSharedPtr<FJsonObject> Unplaced = MakeShared<FJsonObject>();
+    Unplaced->SetStringField(TEXT("classPath"), TEXT("/Script/Engine.Actor"));
+    Capture.Reset();
+    InvokeHandlerWithCapture(TEXT("actor.spawn"), Unplaced, Capture);
+    TestTrue(TEXT("a rootless class without placement params still spawns"), Capture.bSuccess);
+    TestEqual(TEXT("exactly one bare actor was spawned"), CountBareActors(World), Before + 1);
+    ExpectTransformEcho(*this, Capture);
+
+    // A rooted class echoes the location it actually achieved.
+    TSharedPtr<FJsonObject> Rooted = MakeShared<FJsonObject>();
+    Rooted->SetStringField(TEXT("classPath"), TEXT("/Script/Engine.PointLight"));
+    LocObj->SetNumberField(TEXT("x"), 100.0);
+    LocObj->SetNumberField(TEXT("y"), 200.0);
+    LocObj->SetNumberField(TEXT("z"), 300.0);
+    Rooted->SetObjectField(TEXT("location"), LocObj);
+    Capture.Reset();
+    InvokeHandlerWithCapture(TEXT("actor.spawn"), Rooted, Capture);
+    TestTrue(TEXT("a rooted class with a location spawns"), Capture.bSuccess);
+    TestTrue(TEXT("transform.location echoes the achieved location"),
+        ExpectTransformEcho(*this, Capture).Equals(FVector(100.0, 200.0, 300.0), 1.0));
+    return true;
+}
+
 // ============================================================================
 // SpawnHandler — actor.spawn_from_blueprint
 // ============================================================================
@@ -241,6 +352,51 @@ bool FActorSpawnFromBlueprintWithPathTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("a missing Blueprint path is refused"), Capture.bSuccess);
     TestEqual(TEXT("the refusal is typed CLASS_NOT_FOUND"),
         Capture.ErrorCode, FString(TEXT("CLASS_NOT_FOUND")));
+    return true;
+}
+
+// #288 on the sibling verb: spawn_from_blueprint shares the same placement path, and a class
+// with no scene root (bare AActor, reached through the class-name fallback the alias tests also
+// use) must be refused with ROOT_MISSING when a placement param is given, and spawn with a
+// transform echo when none is.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorSpawnFromBlueprintRootlessPlacementRefusedTest,
+    "PinWright.actor.spawn_from_blueprint.RootlessPlacementRefused",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FActorSpawnFromBlueprintRootlessPlacementRefusedTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!World)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no-editor-world"),
+            TEXT("No editor world available; skipping actor.spawn_from_blueprint rootless test."));
+        return true;
+    }
+    FScopedEditorWorldActorGuard WorldGuard;
+    const int32 Before = CountBareActors(World);
+
+    TSharedPtr<FJsonObject> RotObj = MakeShared<FJsonObject>();
+    RotObj->SetNumberField(TEXT("pitch"), 0.0);
+    RotObj->SetNumberField(TEXT("yaw"), 90.0);
+    RotObj->SetNumberField(TEXT("roll"), 0.0);
+    TSharedPtr<FJsonObject> Placed = MakeShared<FJsonObject>();
+    Placed->SetStringField(TEXT("blueprintPath"), TEXT("Actor"));
+    Placed->SetObjectField(TEXT("rotation"), RotObj);
+
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("actor.spawn_from_blueprint handler is registered"),
+        InvokeHandlerWithCapture(TEXT("actor.spawn_from_blueprint"), Placed, Capture));
+    TestFalse(TEXT("a rootless class with a rotation is refused"), Capture.bSuccess);
+    TestEqual(TEXT("the refusal is ROOT_MISSING"), Capture.ErrorCode, FString(TEXT("ROOT_MISSING")));
+    TestEqual(TEXT("the refused spawn left no actor behind"), CountBareActors(World), Before);
+
+    TSharedPtr<FJsonObject> Unplaced = MakeShared<FJsonObject>();
+    Unplaced->SetStringField(TEXT("blueprintPath"), TEXT("Actor"));
+    Capture.Reset();
+    InvokeHandlerWithCapture(TEXT("actor.spawn_from_blueprint"), Unplaced, Capture);
+    TestTrue(TEXT("a rootless class without placement params still spawns"), Capture.bSuccess);
+    TestEqual(TEXT("exactly one bare actor was spawned"), CountBareActors(World), Before + 1);
+    ExpectTransformEcho(*this, Capture);
     return true;
 }
 

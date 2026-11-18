@@ -44,6 +44,7 @@
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
 #include "TestAGIRFixtures.h"
+#include "Tests/Gameplay/TestAnimationFixtures.h"
 #include "Tests/TestUtils.h"
 #include "UObject/UnrealType.h"
 
@@ -252,11 +253,10 @@ bool FAGIRPinBindingsPropertyBindingRoundTripTest::RunTest(const FString& Parame
 {
     using namespace AGIRPinBindingTestHelpers;
 
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(AGIRTestFixtures::LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadLyraMannequinAnimBP();
-    if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
-    if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
-    USkeleton* Skeleton = Fixture->TargetSkeleton;
+    // A self-built skeleton is enough here (ApplyAdditive reads no bones), so this runs on any host.
+    PinWrightAnimationTestFixtures::FRegisteredAnimationFixture AnimationFixture;
+    if (!TestTrue(TEXT("skeleton fixture created"), AnimationFixture.Create(TEXT("AGIRPropBind")))) return false;
+    USkeleton* Skeleton = AnimationFixture.Skeleton;
 
     const FString Guid = FGuid::NewGuid().ToString(EGuidFormats::Digits);
     const FString TargetPath = FString::Printf(TEXT("/Game/PinWrightTests/ABP_AGIR_PropBind_%s"), *Guid);

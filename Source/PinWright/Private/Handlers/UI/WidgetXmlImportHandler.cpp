@@ -4,20 +4,27 @@
 // Imports XML/HTML-like markup to build or replace a widget tree in a widget blueprint.
 
 
+#include "Compat/EngineVersionCompat.h"
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
+#include "Handlers/UI/WidgetAnimationBindingRemoval.h"
 #include "Handlers/UI/WidgetAuthoringUtils.h"
 #include "Handlers/UI/WidgetHandlerUtils.h"
 #include "Handlers/UI/WidgetXmlUtils.h"
+#include "Utils/PathUtils.h"
 #include "Utils/PropertyUtils.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "XmlFile.h"
+#include "Animation/WidgetAnimation.h"
 #include "Blueprint/WidgetTree.h"
 #include "WidgetBlueprint.h"
 #include "Components/PanelWidget.h"
 #include "Components/PanelSlot.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "ScopedTransaction.h"
+#include "UObject/Package.h"
 #include "UObject/UnrealType.h"
 
 using namespace WidgetAuthoringHelpers;
@@ -556,7 +563,8 @@ REGISTER_RPC_HANDLER("widget.import_xml", "widget",
     "Import XML markup to build or replace a widget tree",
     RPC_PARAMS(
         WidgetAssetPathParamReq(TEXT("Path to the widget blueprint")),
-        RPC_PARAM_REQ("xml", "string", "XML markup string defining the widget tree"),
+        RPC_PARAM_OPT("xml", "string", "XML markup string defining the widget tree (provide this OR filePath)"),
+        RPC_PARAM_OPT("filePath", "filepath", "Project-relative path to a markup file, e.g. one widget.export_xml wrote with its filePath (provide this OR xml)"),
         RPC_PARAM_OPT("mode", "string", "Import mode: 'replace' (default) or 'add'"),
         RPC_PARAM_OPT("widgetName", "string", "Widget to replace (subtree) or parent to add under (canonical; aliases: name, slotName, widget_name, targetName, target_name)"),
         RPC_PARAM_OPT("targetName", "string", "Alias for widgetName"),
@@ -574,9 +582,36 @@ REGISTER_RPC_HANDLER("widget.import_xml", "widget",
         return true;
     }
 
-    FString XmlString;
-    if (!Ctx.RequireString(TEXT("xml"), XmlString))
+    // The markup comes inline (xml) or from disk (filePath), exactly one of the two.
+    FString XmlString = Ctx.GetString(TEXT("xml"));
+    const FString FilePathParam = Ctx.GetString(TEXT("filePath"));
+    if (XmlString.IsEmpty() == FilePathParam.IsEmpty())
+    {
+        Ctx.SendError(TEXT("INVALID_ARGUMENT"), XmlString.IsEmpty()
+            ? TEXT("Provide either 'xml' or 'filePath'")
+            : TEXT("Provide 'xml' or 'filePath', not both"));
         return true;
+    }
+    FString SourceFile;
+    if (!FilePathParam.IsEmpty())
+    {
+        FString Safe = SanitizeProjectFilePath(FilePathParam);
+        if (Safe.IsEmpty())
+        {
+            Ctx.SendError(TEXT("SECURITY_VIOLATION"), FString::Printf(
+                TEXT("Invalid or unsafe filePath: %s. Path must be project-relative (e.g. /Saved/PinWright/Widgets/W_Panel.xml)"),
+                *FilePathParam));
+            return true;
+        }
+        Safe.RemoveFromStart(TEXT("/"));
+        SourceFile = FPaths::ConvertRelativePathToFull(FPaths::ProjectDir() / Safe);
+        if (!FFileHelper::LoadFileToString(XmlString, *SourceFile))
+        {
+            Ctx.SendError(TEXT("FILE_NOT_FOUND"), FString::Printf(
+                TEXT("File not found or unreadable: %s"), *SourceFile));
+            return true;
+        }
+    }
 
     FString Mode = Ctx.GetString(TEXT("mode"), TEXT("replace"));
     Mode = Mode.ToLower();
@@ -733,13 +768,25 @@ REGISTER_RPC_HANDLER("widget.import_xml", "widget",
     TArray<TSharedPtr<FJsonValue>> RootWidgetValues;
     int32 WidgetCount = 0;
     int32 BindingsCreated = 0;
+    int32 CascadedAnimationBindingsRemoved = 0;
 
     {   // Inner scope — FScopedTransaction commits when this scope ends, BEFORE recompile
         FScopedTransaction Transaction(FText::FromString(TEXT("Import Widget XML")));
 
         // ---- 8. Modify tree based on mode ----
+        // Widgets a replace removes; step 10b retires the ones the markup does not re-create.
+        TArray<UWidget*> Replaced;
         if (Mode.Equals(TEXT("replace")))
         {
+            if (TargetWidget)
+            {
+                Replaced.Add(TargetWidget);
+                UWidgetTree::GetChildWidgets(TargetWidget, Replaced);
+            }
+            else
+            {
+                WidgetBP->WidgetTree->GetAllWidgets(Replaced);
+            }
             if (TargetName.IsEmpty())
             {
                 ClearWidgetTree(WidgetBP);
@@ -805,6 +852,31 @@ REGISTER_RPC_HANDLER("widget.import_xml", "widget",
             BindingsCreated = Result;
         }
 
+        // ---- 10b. Retire replaced widgets the markup did not re-create ----
+        // A widget re-created under the same name is the same object (NewObject reuses it in place)
+        // and keeps its animation bindings: UMG resolves them by name. A dropped one is still outered
+        // to the WidgetTree, where the compiler's ForEachSourceWidget finds it after
+        // EnsureAllWidgetVariableGuids has pruned its GUID ("Widget [X] was added but did not get a
+        // GUID"), so move it out like the UMG designer's delete does, and drop its animation bindings.
+        TSet<UWidget*> LiveWidgets;
+        WidgetBP->WidgetTree->ForEachWidget([&LiveWidgets](UWidget* W) { LiveWidgets.Add(W); });
+        TSet<FName> GoneNames;
+        for (UWidget* W : Replaced)
+        {
+            if (W && !LiveWidgets.Contains(W))
+            {
+                GoneNames.Add(W->GetFName());
+                W->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | MCP_REN_NO_RESET_LOADERS);
+            }
+        }
+        for (UWidgetAnimation* Animation : WidgetBP->Animations)
+        {
+            const TArray<FGuid> Guids =
+                WidgetAnimationBindingRemoval::CollectWidgetBindingGuids(Animation, GoneNames);
+            WidgetAnimationBindingRemoval::RemoveAnimationBindings(Animation, Guids);
+            CascadedAnimationBindingsRemoved += Guids.Num();
+        }
+
         // ---- 11. Finalize within transaction ----
         // WidgetVariableNameToGuidMap is the engine's guid registry, keyed on tree membership
         // rather than on bIsVariable: FWidgetBlueprintCompilerContext::ValidateAndFixUpVariableGuids
@@ -824,7 +896,12 @@ REGISTER_RPC_HANDLER("widget.import_xml", "widget",
     ResultObj->SetBoolField(TEXT("success"), true);
     ResultObj->SetNumberField(TEXT("widget_count"), WidgetCount);
     ResultObj->SetArrayField(TEXT("rootWidgets"), RootWidgetValues);
+    if (!SourceFile.IsEmpty())
+    {
+        ResultObj->SetStringField(TEXT("path"), SourceFile);
+    }
     ResultObj->SetNumberField(TEXT("bindings_created"), BindingsCreated);
+    ResultObj->SetNumberField(TEXT("cascadedAnimationBindingsRemoved"), CascadedAnimationBindingsRemoved);
     ResultObj->SetNumberField(TEXT("variablesCreated"), VariableWidgets.Num());
     if (VariableWidgets.Num() > 0)
     {

@@ -609,6 +609,64 @@ namespace
         return Obj;
     }
 
+    // Batch-level fold of every subject's groundProvenance, so "which surface answered" survives
+    // the detail levels that emit no rows. A clean batch at the default detail emits none, and a
+    // batch seated onto a scatter and one seated onto the landscape are otherwise byte-identical
+    // there. Folded over exactly the reports the row block is written for (measured, at least
+    // one supported column), so the two can never disagree about which subjects counted.
+    //
+    // byComponentClass folds the per-subject surfaceComponents rosters, which are capped, while
+    // totalSupportedColumns is not: a sum below the total is that cap (or unresolved columns)
+    // showing, never a surface that went unreported silently.
+    struct FGroundRpcProvenanceSummary
+    {
+        int32 TotalSupportedColumns = 0;
+        int32 TriangleColumns = 0;
+        int32 InstancedScatterColumns = 0;
+        TMap<FString, int32> ColumnsByClass;
+
+        void Add(const GroundPlacement::FGroundContactReport& Report)
+        {
+            if (!Report.bMeasured || Report.SupportedColumns <= 0)
+            {
+                return;
+            }
+            TotalSupportedColumns += Report.SupportedColumns;
+            TriangleColumns += Report.Provenance.TriangleColumns;
+            InstancedScatterColumns += Report.Provenance.InstancedScatterColumns;
+            for (const GroundPlacement::FGroundProvenance::FSurfaceComponent& Entry :
+                 Report.Provenance.SurfaceComponents)
+            {
+                ColumnsByClass.FindOrAdd(Entry.ComponentClass) += Entry.Columns;
+            }
+        }
+
+        TSharedPtr<FJsonObject> ToJson() const
+        {
+            TArray<TPair<FString, int32>> Classes = ColumnsByClass.Array();
+            // A distribution, largest first, never one label: a batch straddling two surfaces
+            // must not have an answer invented for whichever half lost.
+            Classes.Sort([](const TPair<FString, int32>& A, const TPair<FString, int32>& B)
+            {
+                return A.Value != B.Value ? A.Value > B.Value : A.Key < B.Key;
+            });
+            TArray<TSharedPtr<FJsonValue>> Rows;
+            for (const TPair<FString, int32>& Class : Classes)
+            {
+                TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+                Row->SetStringField(TEXT("componentClass"), Class.Key);
+                Row->SetNumberField(TEXT("columns"), Class.Value);
+                Rows.Add(MakeShared<FJsonValueObject>(Row));
+            }
+            TSharedPtr<FJsonObject> Obj = MakeShared<FJsonObject>();
+            Obj->SetNumberField(TEXT("totalSupportedColumns"), TotalSupportedColumns);
+            Obj->SetNumberField(TEXT("triangleColumns"), TriangleColumns);
+            Obj->SetNumberField(TEXT("instancedScatterColumns"), InstancedScatterColumns);
+            Obj->SetArrayField(TEXT("byComponentClass"), Rows);
+            return Obj;
+        }
+    };
+
     // "summary" | "failures" (default) | "all". Anything else is a caller error rather than a
     // silent fallback, so a typo cannot quietly halve the response.
     bool GroundRpcParseDetail(const FHandlerContext& Ctx, bool& bOutIncludeSuccesses,
@@ -924,7 +982,8 @@ REGISTER_RPC_HANDLER("spatial.ground_actors", "spatial",
             "'summary' (counts only), 'failures' (default: counts plus a full row per failed "
             "actor), or 'all' (a row per actor). Row arrays are capped; counts never are. "
             "movedActors[] - the pre-move transform of every actor this call moved - is NOT "
-            "governed by detail: it is the receipt for a mutation, not a diagnostic.", "failures")
+            "governed by detail: it is the receipt for a mutation, not a diagnostic. Neither is "
+            "seat.provenanceSummary, the batch's columns per answering component class.", "failures")
     ))
 {
     UWorld* World = GroundRpcResolveWorld();
@@ -1007,11 +1066,13 @@ REGISTER_RPC_HANDLER("spatial.ground_actors", "spatial",
     int32 MovedCount = 0;
     int32 FailedCount = 0;
     int32 DetailRowsDropped = 0;
+    FGroundRpcProvenanceSummary ProvenanceSummary;
 
     for (AActor* Actor : Actors)
     {
         const GroundPlacement::FGroundSeatResult Result =
             GroundPlacement::SeatActor(World, Actor, Surface, Config);
+        ProvenanceSummary.Add(Result.Contact);
 
         // Counters are derived from the result's own predicates, one actor at a time. There is
         // no separate "success" bookkeeping that could drift from what was reported per actor.
@@ -1068,6 +1129,8 @@ REGISTER_RPC_HANDLER("spatial.ground_actors", "spatial",
     SeatEcho->SetStringField(TEXT("undersideModel"),
         Config.UndersideModel == GroundPlacement::EUndersideModel::BoundsPlane
             ? TEXT("bounds_plane") : TEXT("mesh"));
+    // At every detail level: a clean batch has no rows to carry groundProvenance on.
+    SeatEcho->SetObjectField(TEXT("provenanceSummary"), ProvenanceSummary.ToJson());
     Data->SetObjectField(TEXT("seat"), SeatEcho);
 
     // The undo log, written before results[] because it is the more important of the two and is
@@ -1179,7 +1242,8 @@ REGISTER_RPC_HANDLER("spatial.verify_grounding", "spatial",
         RPC_PARAM_DEF("limit", "number", "Maximum actors to measure in this call (1-5000).", "512"),
         RPC_PARAM_DEF("offset", "number", "Index into the matched set to start from.", "0"),
         RPC_PARAM_DEF("detail", "string",
-            "'summary', 'failures' (default), or 'all'.", "failures")
+            "'summary', 'failures' (default), or 'all'. The top-level provenanceSummary (the "
+            "batch's columns per answering component class) is emitted at every level.", "failures")
     ))
 {
     UWorld* World = GroundRpcResolveWorld();
@@ -1240,11 +1304,13 @@ REGISTER_RPC_HANDLER("spatial.verify_grounding", "spatial",
     int32 PassCount = 0;
     int32 FailCount = 0;
     int32 DetailRowsDropped = 0;
+    FGroundRpcProvenanceSummary ProvenanceSummary;
 
     for (AActor* Actor : Actors)
     {
         const GroundPlacement::FGroundContactReport Report = GroundPlacement::MeasureContact(
             World, Actor, Surface, GridSize, Inset, Model, Thresholds, nullptr);
+        ProvenanceSummary.Add(Report);
 
         PassCount += Report.bPass ? 1 : 0;
         FailCount += Report.bPass ? 0 : 1;
@@ -1292,6 +1358,8 @@ REGISTER_RPC_HANDLER("spatial.verify_grounding", "spatial",
     Criteria->SetStringField(TEXT("undersideModel"),
         Model == GroundPlacement::EUndersideModel::BoundsPlane ? TEXT("bounds_plane") : TEXT("mesh"));
     Data->SetObjectField(TEXT("criteria"), Criteria);
+    // At every detail level: a clean batch has no rows to carry groundProvenance on.
+    Data->SetObjectField(TEXT("provenanceSummary"), ProvenanceSummary.ToJson());
 
     if (Rows.Num() > 0)
     {
@@ -1506,7 +1574,8 @@ REGISTER_RPC_HANDLER("spatial.ground_instances", "spatial",
             "'summary' (counts only), 'failures' (default: counts plus a row per instance that was "
             "not placed - which on a dry run is every one of them), or 'all'. Row arrays are "
             "capped; counts never are. movedInstances[] is NOT governed by detail: it is the "
-            "receipt for a mutation, not a diagnostic.", "failures")
+            "receipt for a mutation, not a diagnostic. Neither is seat.provenanceSummary, the "
+            "batch's columns per answering component class.", "failures")
     ))
 {
     UWorld* World = GroundRpcResolveWorld();
@@ -1706,6 +1775,7 @@ REGISTER_RPC_HANDLER("spatial.ground_instances", "spatial",
     int32 SolvedCount = 0;
     int32 FailedCount = 0;
     int32 DetailRowsDropped = 0;
+    FGroundRpcProvenanceSummary ProvenanceSummary;
 
     // ONE transaction for the whole seat, and only when this call can write. SeatInstance goes
     // through UInstancedStaticMeshComponent::UpdateInstanceTransform, whose Modify() has nowhere
@@ -1726,6 +1796,7 @@ REGISTER_RPC_HANDLER("spatial.ground_instances", "spatial",
         const GroundPlacement::FGroundInstanceSeatResult Result = GroundPlacement::SeatInstance(
             World, Component, Indices[Cursor], Surface, Config, bApply);
         ++Processed;
+        ProvenanceSummary.Add(Result.Seat.Contact);
 
         // Every counter is derived from the result's own predicates. A dry run counts as SOLVED
         // rather than failed: nothing was attempted, so nothing failed.
@@ -1871,6 +1942,8 @@ REGISTER_RPC_HANDLER("spatial.ground_instances", "spatial",
     // at once and cannot attribute a hit to one of them. A row whose mesh had no CPU-resident
     // LOD0 positions says boundsPlaneFallback: true on its contact.
     SeatEcho->SetStringField(TEXT("undersideModel"), TEXT("lowest_vertex"));
+    // At every detail level: a clean batch has no rows to carry groundProvenance on.
+    SeatEcho->SetObjectField(TEXT("provenanceSummary"), ProvenanceSummary.ToJson());
     Data->SetObjectField(TEXT("seat"), SeatEcho);
 
     // The undo log, written before results[] and deliberately NOT governed by `detail`: it is the

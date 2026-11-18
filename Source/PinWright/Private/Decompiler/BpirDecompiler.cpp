@@ -1401,14 +1401,16 @@ void FBpirDecompiler::DecompileGraphInternal(
     }
 
     // Do not consult WalkExecChain's State.VisitedNodes here — knots are not recorded there.
-    // Finder/deletion use the same shared IsOrphan decision.
+    // Finder/deletion use the same shared IsOrphan decision; a standalone pure node is
+    // emitted as a statement above, so it is not warned here.
     for (UEdGraph* SourceGraph : OrphanModelGraphs)
     {
         if (!SourceGraph) continue;
 
         for (UEdGraphNode* Node : SourceGraph->Nodes)
         {
-            if (!OrphanModel.IsOrphan(Node, /*bIncludeDataOnly=*/true)) continue;
+            if (!OrphanModel.IsOrphan(Node, /*bIncludeDataOnly=*/true)
+                || OrphanModel.IsStandalonePure(Node)) continue;
 
             // Use FullTitle so user-facing functions render with display names
             // (e.g. "Print String" not "PrintString"); strip context/RPC lines

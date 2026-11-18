@@ -847,8 +847,17 @@ namespace NiagaraGraphCreate
                 FString InputType;
                 if (Payload->TryGetStringField(TEXT("inputType"), InputType) && !InputType.IsEmpty())
                 {
-                    // Leave type as default — full NiagaraTypeDefinition resolution is complex
-                    // and not required for v1 create_node (type is set via pin wiring).
+                    // The engine constructs the input untyped and AllocateDefaultPins (run by
+                    // Finalize) types the "Input" pin from Input's type, so it has to be set here.
+                    PinWrightNiagara::FNiagaraResolvedParameterType Resolved;
+                    if (!PinWrightNiagara::ResolveNiagaraParameterType(InputType, Resolved))
+                    {
+                        return FNiagaraEditError::Make(ErrorCodes::ERR_INVALID_PARAMETER_TYPE,
+                            FString::Printf(TEXT("payload.inputType '%s' is not a Niagara value type. Accepted spellings: %s."),
+                                *InputType,
+                                *FString::Join(PinWrightNiagara::GetNiagaraParameterTypeAliases(), TEXT(", "))));
+                    }
+                    InputNode->Input.SetType(Resolved.Definition);
                 }
 
                 FString UsageStr;

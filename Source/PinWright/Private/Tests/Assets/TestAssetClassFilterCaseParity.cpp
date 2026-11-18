@@ -199,3 +199,80 @@ bool FAssetSearchUnknownClassFilterModeTest::RunTest(const FString& Parameters)
 
     return true;
 }
+
+// ============================================================================
+// #95: a class filter that matches nothing in a folder WITH subfolders still
+// explains itself. The diagnostics block used to be gated on an empty folders
+// list too, so the common scoped miss (assets one level down) came back with
+// zero rows, a populated folders array and no word on what the filter ran as.
+// ============================================================================
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetListEmptyClassFilterDiagnosticsTest,
+    "PinWright.asset.list.EmptyClassFilterDiagnosesBesideFolders",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAssetListEmptyClassFilterDiagnosticsTest::RunTest(const FString& Parameters)
+{
+    using namespace AssetClassFilterCaseTestUtils;
+
+    // Actor resolves to a native class no asset-registry row carries as its class at a
+    // mount root, and a non-recursive list of the mount root still has subfolders.
+    struct FCase { const TCHAR* ClassFilter; const TCHAR* ExpectedResolvedPath; };
+    const FCase Cases[] = {
+        { TEXT("Actor"), TEXT("/Script/Engine.Actor") },
+        { TEXT("PwNoSuchAssetListClass"), nullptr },
+    };
+
+    for (const FCase& Case : Cases)
+    {
+        TSharedPtr<FJsonObject> FilterObj = MakeShared<FJsonObject>();
+        FilterObj->SetStringField(TEXT("class"), Case.ClassFilter);
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("path"), ScopePath);
+        Payload->SetBoolField(TEXT("recursive"), false);
+        Payload->SetObjectField(TEXT("filter"), FilterObj);
+        Payload->SetBoolField(TEXT("namesOnly"), true);
+
+        FTestResponseCapture Capture;
+        TestTrue(TEXT("asset.list handler registered"),
+            InvokeHandlerWithCapture(TEXT("asset.list"), Payload, Capture));
+        if (!TestTrue(*FString::Printf(TEXT("asset.list class:'%s' succeeded"), Case.ClassFilter),
+                Capture.bSuccess && Capture.Result.IsValid()))
+        {
+            continue;
+        }
+
+        double Total = -1.0;
+        Capture.Result->TryGetNumberField(TEXT("totalCount"), Total);
+        const TArray<TSharedPtr<FJsonValue>>* Folders = nullptr;
+        Capture.Result->TryGetArrayField(TEXT("folders"), Folders);
+        if (Total != 0.0 || !Folders || Folders->Num() == 0)
+        {
+            PinWrightTestSkip::SkipAssertions(*this, TEXT("fixture-shape"),
+                FString::Printf(TEXT("asset.list %s class:'%s' returned totalCount=%d with %d "
+                                     "folders; the empty-page-beside-subfolders case needs 0 and >0."),
+                    ScopePath, Case.ClassFilter, static_cast<int32>(Total),
+                    Folders ? Folders->Num() : 0));
+            continue;
+        }
+
+        const TSharedPtr<FJsonObject>* Diag = nullptr;
+        if (!TestTrue(*FString::Printf(TEXT("class:'%s' empty page beside subfolders carries diagnostics"),
+                Case.ClassFilter), Capture.Result->TryGetObjectField(TEXT("diagnostics"), Diag) && Diag))
+        {
+            continue;
+        }
+
+        bool bResolved = !Case.ExpectedResolvedPath;
+        TestTrue(TEXT("diagnostics carry classResolved"),
+            (*Diag)->TryGetBoolField(TEXT("classResolved"), bResolved));
+        TestEqual(*FString::Printf(TEXT("class:'%s' classResolved"), Case.ClassFilter),
+            bResolved, Case.ExpectedResolvedPath != nullptr);
+        FString ResolvedPath;
+        (*Diag)->TryGetStringField(TEXT("resolvedClassPath"), ResolvedPath);
+        TestEqual(*FString::Printf(TEXT("class:'%s' resolvedClassPath names the registry spelling"),
+                Case.ClassFilter),
+            ResolvedPath, FString(Case.ExpectedResolvedPath ? Case.ExpectedResolvedPath : TEXT("")));
+    }
+
+    return true;
+}

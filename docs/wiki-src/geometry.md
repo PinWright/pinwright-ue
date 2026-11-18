@@ -389,14 +389,17 @@ It **replaces** that channel. To rearrange an existing layout, use
 
 Appends `count-1` offset copies to the source actor's dynamic mesh along a direction. The result is
 **one merged dynamic mesh** on the original actor; it does **not** spawn new actors. See
-`geometry.array_radial` for the same output contract.
+`geometry.array_radial` for the same output contract. For separate copies along a spline, use
+`geometry.duplicate_along_spline`.
 
 ### geometry.array_radial
 
 Appends `count-1` rotated copies to the source actor's dynamic mesh around a center point. The result
 is **one merged dynamic mesh** on the original actor; it does **not** spawn new actors.
 
-For N separate, individually placeable copies, use `actor.duplicate` + `actor.set_transform`.
+For N separate, individually placeable copies along a spline, use `geometry.duplicate_along_spline`
+(one call: `count`, `alignToSpline`, `scaleVariation`). Off a spline, use `actor.duplicate` +
+`actor.set_transform` per copy.
 
 ### geometry.create_box
 
@@ -947,6 +950,17 @@ Reads as the whole boolean family - `boolean_union`, `boolean_subtract`, `boolea
   the spline actor's transforms.
 - It shares `geometry.sweep`'s two `path` warnings: the same section-plane rule applies, and a spline whose frames do not turn
   with it sweeps flat.
+
+### geometry.duplicate_along_spline
+
+Spawns `count` separate actors, copies of `actorName`, spaced evenly along the spline of `splineActorName` from its start to its
+end, each rotated to the spline direction unless `alignToSpline:false` and scaled by a random factor in
+`1 ± scaleVariation` on top of the source's own scale. They are labelled `<actorName>_Dup<i>`. This is the one-call way to line
+a path with placeable actors; `spline.scatter_meshes_along_spline` instead attaches mesh components to the spline actor.
+
+The source must be a **DynamicMeshActor**: a StaticMeshActor (for example one spawned by `actor.spawn` from
+`/Engine/BasicShapes/Cylinder`) is refused with `ACTOR_NOT_FOUND`. Author the template with a `geometry.create_*` verb such as
+`geometry.create_cylinder`, or convert one with `geometry.create_from_static_mesh`.
 
 ### geometry.audit_static_meshes
 

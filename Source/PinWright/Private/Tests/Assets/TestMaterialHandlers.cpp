@@ -25,6 +25,7 @@
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureSampleParameter2D.h"
 #include "Materials/MaterialFunction.h"
+#include "LandscapeLayerInfoObject.h"
 
 namespace
 {
@@ -1049,6 +1050,100 @@ bool FMaterialAuthoringAddLandscapeLayerValidParamsNoCrashTest::RunTest(const FS
     TestTrue(TEXT("Handler found"), InvokeHandler(TEXT("material.authoring.add_landscape_layer"), Payload));
     // The handler saves the layer info asset to disk; remove it so the run leaves no artifact.
     CleanupTestAsset(TEXT("/Game/Landscape/Layers/Grass"));
+    return true;
+}
+
+// Regression for #289: the blend method was written only inside a TryGetBoolField("noWeightBlend")
+// guard, so omitting the flag left the constructor's ULandscapeSettings default (None, "No Weight
+// Blending") — the same asset as noWeightBlend=true — and nothing in the response said so. Asserts
+// the omitted default is FinalWeightBlending on the asset AND in the echo, that each spelling lands,
+// and that an unknown or contradictory request is refused before any asset is created.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialAuthoringAddLandscapeLayerBlendMethodTest,
+    "PinWright.material.authoring.add_landscape_layer.BlendMethodDefaultsToWeightBlended",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMaterialAuthoringAddLandscapeLayerBlendMethodTest::RunTest(const FString& Parameters)
+{
+    const FString Folder = TEXT("/Game/PinWrightTests/LandscapeLayerBlend");
+    const FString Suffix = FGuid::NewGuid().ToString(EGuidFormats::Digits);
+
+    // Runs the verb for one leaf and returns the created asset's measured blend method ("" when
+    // no asset exists), then discards the asset.
+    auto Create = [&](const FString& Leaf, TFunctionRef<void(FJsonObject&)> Fill, FTestResponseCapture& Capture)
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("layerName"), Leaf);
+        Payload->SetStringField(TEXT("path"), Folder);
+        Fill(*Payload);
+        InvokeHandlerWithCapture(TEXT("material.authoring.add_landscape_layer"), Payload, Capture);
+        const FString PackagePath = Folder / Leaf;
+        const ULandscapeLayerInfoObject* Info =
+            FindObject<ULandscapeLayerInfoObject>(nullptr, *(PackagePath + TEXT(".") + Leaf));
+        FString Measured;
+        if (Info)
+        {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+            Measured = StaticEnum<ELandscapeTargetLayerBlendMethod>()->GetNameStringByValue(
+                static_cast<int64>(Info->GetBlendMethod()));
+#else
+            Measured = Info->bNoWeightBlend ? TEXT("None") : TEXT("FinalWeightBlending");
+#endif
+        }
+        CleanupTestAsset(PackagePath);
+        return Measured;
+    };
+
+    auto ExpectBlend = [&](const TCHAR* Label, TFunctionRef<void(FJsonObject&)> Fill, const FString& Expected)
+    {
+        FTestResponseCapture Capture;
+        const FString Measured = Create(FString::Printf(TEXT("LI_%s_%s"), Label, *Suffix), Fill, Capture);
+        TestTrue(FString::Printf(TEXT("%s: succeeds"), Label), Capture.bSuccess);
+        TestEqual(FString::Printf(TEXT("%s: asset blend method"), Label), Measured, Expected);
+        FString Echo;
+        if (Capture.Result.IsValid())
+        {
+            Capture.Result->TryGetStringField(TEXT("blendMethod"), Echo);
+        }
+        TestEqual(FString::Printf(TEXT("%s: echoed blendMethod"), Label), Echo, Expected);
+    };
+
+    auto ExpectRefused = [&](const TCHAR* Label, TFunctionRef<void(FJsonObject&)> Fill, const FString& Code)
+    {
+        FTestResponseCapture Capture;
+        const FString Measured = Create(FString::Printf(TEXT("LI_%s_%s"), Label, *Suffix), Fill, Capture);
+        TestFalse(FString::Printf(TEXT("%s: refused"), Label), Capture.bSuccess);
+        TestEqual(FString::Printf(TEXT("%s: error code"), Label), Capture.ErrorCode, Code);
+        TestTrue(FString::Printf(TEXT("%s: no asset created"), Label), Measured.IsEmpty());
+    };
+
+    ExpectBlend(TEXT("Omitted"), [](FJsonObject&) {}, TEXT("FinalWeightBlending"));
+    ExpectBlend(TEXT("NoWeightBlendTrue"),
+        [](FJsonObject& P) { P.SetBoolField(TEXT("noWeightBlend"), true); }, TEXT("None"));
+    ExpectBlend(TEXT("NoWeightBlendFalse"),
+        [](FJsonObject& P) { P.SetBoolField(TEXT("noWeightBlend"), false); }, TEXT("FinalWeightBlending"));
+    ExpectBlend(TEXT("ExplicitNone"),
+        [](FJsonObject& P) { P.SetStringField(TEXT("blendMethod"), TEXT("none")); }, TEXT("None"));
+    ExpectBlend(TEXT("AgreeingAlias"), [](FJsonObject& P)
+        {
+            P.SetStringField(TEXT("blendMethod"), TEXT("None"));
+            P.SetBoolField(TEXT("noWeightBlend"), true);
+        }, TEXT("None"));
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+    ExpectBlend(TEXT("Advanced"),
+        [](FJsonObject& P) { P.SetStringField(TEXT("blendMethod"), TEXT("PremultipliedAlphaBlending")); },
+        TEXT("PremultipliedAlphaBlending"));
+#else
+    ExpectRefused(TEXT("Advanced"),
+        [](FJsonObject& P) { P.SetStringField(TEXT("blendMethod"), TEXT("PremultipliedAlphaBlending")); },
+        TEXT("UNSUPPORTED_ENGINE_VERSION"));
+#endif
+    ExpectRefused(TEXT("Unknown"),
+        [](FJsonObject& P) { P.SetStringField(TEXT("blendMethod"), TEXT("Weighted")); }, TEXT("INVALID_ARGUMENT"));
+    ExpectRefused(TEXT("Conflict"), [](FJsonObject& P)
+        {
+            P.SetStringField(TEXT("blendMethod"), TEXT("FinalWeightBlending"));
+            P.SetBoolField(TEXT("noWeightBlend"), true);
+        }, TEXT("INVALID_ARGUMENT"));
     return true;
 }
 

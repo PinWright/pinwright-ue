@@ -11,8 +11,9 @@
 //     outbound list byte-for-byte, so a pre-delete "who uses this?" check read the
 //     asset's own dependencies instead.
 //   - asset.dependencies calls GetReferencers (INBOUND referencers); its summary
-//     must say so and its payload must carry a direction-true "referencers" alias
-//     next to the legacy "dependencies" key.
+//     must say so and its payload carries them under "referencers" ONLY. The
+//     legacy "dependencies" / "dependencyCount" aliases of the same inbound list
+//     were dropped (#381): callers read them as outbound deps.
 //   - asset.get_dependencies's cross-ref must point at asset.dependencies (the verb
 //     that actually answers "who references this asset"), not asset.references.
 // If the fix is reverted (summaries flipped back, aliases removed, cross-ref wrong)
@@ -60,6 +61,8 @@ bool FAssetReferenceDirectionTest::RunTest(const FString& Parameters)
             || DepSummary.Contains(TEXT("inbound"), ESearchCase::IgnoreCase));
         TestFalse(TEXT("asset.dependencies summary does not claim to return outbound deps"),
             DepSummary.Contains(TEXT("outbound"), ESearchCase::IgnoreCase));
+        TestTrue(TEXT("asset.dependencies summary steers outbound callers to asset.get_dependencies"),
+            DepSummary.Contains(TEXT("use asset.get_dependencies")));
 
         // asset.get_dependencies cross-ref must steer "who references this asset"
         // to asset.dependencies, NOT to asset.references (the inverted breadcrumb).
@@ -159,8 +162,10 @@ bool FAssetReferenceDirectionTest::RunTest(const FString& Parameters)
     }
 
     // -------------------------------------------------------------------------
-    // 3. asset.dependencies(B) returns INBOUND referencers: A appears, under BOTH
-    //    the legacy "dependencies" key AND the direction-true "referencers" alias.
+    // 3. asset.dependencies(B) returns INBOUND referencers: A appears under
+    //    "referencers", and the dropped legacy "dependencies" / "dependencyCount"
+    //    keys are absent (#381: they repeated the referencers under the outbound
+    //    name, so a caller read who-references-B as what-B-references).
     // -------------------------------------------------------------------------
     {
         TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
@@ -172,15 +177,16 @@ bool FAssetReferenceDirectionTest::RunTest(const FString& Parameters)
 
         if (Capture.bSuccess && Capture.Result.IsValid())
         {
-            // Legacy field carries the inbound referencer A.
-            TestTrue(TEXT("asset.dependencies legacy 'dependencies' contains A (the referencer)"),
-                JsonArrayHasObjectWithStringField(Capture.Result, TEXT("dependencies"), TEXT("packageName"), PathA));
-            // Direction-true alias must exist and carry the same inbound referencer.
-            TestTrue(TEXT("asset.dependencies direction-true 'referencers' alias contains A"),
+            TestFalse(TEXT("asset.dependencies emits no legacy 'dependencies' key"),
+                Capture.Result->HasField(TEXT("dependencies")));
+            TestFalse(TEXT("asset.dependencies emits no legacy 'dependencyCount' key"),
+                Capture.Result->HasField(TEXT("dependencyCount")));
+            TestTrue(TEXT("asset.dependencies 'referencers' contains A"),
                 JsonArrayHasObjectWithStringField(Capture.Result, TEXT("referencers"), TEXT("packageName"), PathA));
             double ReferencerCount = -1.0;
-            TestTrue(TEXT("asset.dependencies emits 'referencerCount' alias"),
+            TestTrue(TEXT("asset.dependencies emits 'referencerCount'"),
                 Capture.Result->TryGetNumberField(TEXT("referencerCount"), ReferencerCount));
+            TestTrue(TEXT("asset.dependencies referencerCount >= 1"), ReferencerCount >= 1.0);
         }
     }
 

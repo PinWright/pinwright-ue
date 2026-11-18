@@ -116,16 +116,24 @@ namespace PinWrightRunTests
         const FString& LogPath);
 
     // One enabled test's controller state after the run: "success", "fail", "skipped",
-    // "notRun" or "inProcess" (EAutomationState).
+    // "notRun" or "inProcess" (EAutomationState). Errors holds a failed test's error messages
+    // in report order.
     struct FTestOutcome
     {
         FString Name;
         FString State;
+        TArray<FString> Errors;
     };
+
+    // A failed test's testResults entry lists its first MaxErrorsPerFailedTest errors; only the
+    // first MaxFailedTestsWithErrors failed tests list any, so a mass failure stays readable.
+    constexpr int32 MaxErrorsPerFailedTest = 3;
+    constexpr int32 MaxFailedTestsWithErrors = 20;
 
     // Terminal result of every in-process run (exact names, filter, RunAll). Its keys are named
     // in the system.run_tests registration summary; PinWright.system.run_tests.SummaryNamesResultKeys
     // pins the two together. Counts are tallied from Outcomes: notRun includes inProcess.
+    // logPath is this editor's log, where every test's full output is.
     TArray<TSharedPtr<FJsonValue>> MakeStringJsonArray(const TArray<FString>& Values);
     TSharedPtr<FJsonObject> MakeRunTestsResult(const TArray<FString>& RequestedTests,
                                                const TArray<FString>& ResolvedTests,

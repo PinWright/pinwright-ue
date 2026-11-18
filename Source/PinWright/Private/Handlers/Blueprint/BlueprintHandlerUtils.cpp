@@ -2638,9 +2638,18 @@ bool FBlueprintOrphanReachability::IsOrphan(
         return !IsExecReachable(Node);
     }
 
-    return bIncludeDataOnly
-        && !IsStandalonePure(Node)
-        && !IsDataReachable(Node);
+    // Only an unconsumed pure K2 node is garbage. Pin-less editor nodes (documentation,
+    // anim states, other non-K2 nodes) share the standalone shape and must never be swept.
+    if (IsStandalonePure(Node))
+    {
+        const UK2Node* K2Node = Cast<UK2Node>(Node);
+        if (!K2Node || !K2Node->IsNodePure())
+        {
+            return false;
+        }
+    }
+
+    return bIncludeDataOnly && !IsDataReachable(Node);
 }
 
 bool FindMacroTunnelPair(UEdGraph* Graph, UK2Node_Tunnel*& OutEntryTunnel, UK2Node_Tunnel*& OutExitTunnel)
@@ -3105,6 +3114,7 @@ static void ScanGraphForBlueprintOrphans(
             Info.Title = Node->GetNodeTitle(ENodeTitleType::ListView).ToString();
             Info.SourceGraphName = SourceGraphName;
             Info.bHasExecPins = OrphanModel.HasExecPins(Node);
+            Info.bStandalonePure = OrphanModel.IsStandalonePure(Node);
             Info.WeakNodePtr = Node;
             OutOrphans.Add(MoveTemp(Info));
         }
@@ -3187,6 +3197,13 @@ FBlueprintOrphanDeltaCleanupResult CleanupNewBlueprintOrphans(
         FindBlueprintOrphanNodes(Blueprint, bIncludeDataOnly, TargetGraph);
     for (const FBlueprintOrphanNodeInfo& Info : AfterOrphans)
     {
+        // An edit that drops a pure node's last consumer leaves a standalone pure node the
+        // caller may still want; the finder lists it, but delta cleanup neither reports
+        // nor deletes it.
+        if (Info.bStandalonePure)
+        {
+            continue;
+        }
         if (Info.NodeGuid.IsValid() && !BeforeOrphanGuids.Contains(Info.NodeGuid))
         {
             Result.NewOrphans.Add(Info);

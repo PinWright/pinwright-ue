@@ -2979,5 +2979,54 @@ class ClientIdentityHeaderTest(unittest.TestCase):
         self.assertEqual(captured["headers"].get("X-PinWright-Client"), mcp_proxy._CLIENT_ID)
 
 
+class LocalToolProgressHeartbeatTest(unittest.TestCase):
+    """A long proxy-local call (slot_wait, wait=ready, wait=exit) must not go silent past the
+    client's idle timeout: with a progress token it emits notifications/progress frames."""
+
+    def setUp(self):
+        self.out = _CapturedOutput()
+        for patcher in (mock.patch("mcp_proxy.PROGRESS_HEARTBEAT_SECONDS", 0.01),
+                        mock.patch("sys.stdout", self.out)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.proxy = Proxy("http://127.0.0.1:19880/mcp", list_timeout=0.1, call_timeout=0.1,
+                           probe_timeout=0.1, token_file=None, port_file=None)
+
+    def _call(self, tool, params_extra):
+        params = dict({"name": "editor_list", "arguments": {}}, **params_extra)
+        with mock.patch.object(self.proxy, "_editor_list", side_effect=tool):
+            return self.proxy.handle({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                                      "params": params})
+
+    def test_progress_token_gets_heartbeat_frames_until_the_tool_returns(self):
+        def slow_tool(_args):
+            self.assertTrue(self.out.wait_for_lines(3), "no heartbeat while the tool ran")
+            return {"content": []}
+
+        response = self._call(slow_tool, {"_meta": {"progressToken": "tok-1"}})
+        self.assertEqual(response["id"], 7)
+        frames = [json.loads(line) for line in self.out.getvalue().splitlines()]
+        self.assertGreaterEqual(len(frames), 3)
+        for frame in frames:
+            self.assertEqual(frame["method"], "notifications/progress")
+            self.assertEqual(frame["params"]["progressToken"], "tok-1")
+            self.assertIn("editor_list", frame["params"]["message"])
+        progress = [frame["params"]["progress"] for frame in frames]
+        self.assertEqual(progress, sorted(set(progress)))
+        # The heartbeat is joined before the result returns: nothing trails the response.
+        count = len(frames)
+        time.sleep(0.05)
+        self.assertEqual(self.out.getvalue().count("\n"), count)
+
+    def test_no_progress_token_writes_nothing(self):
+        def slow_tool(_args):
+            time.sleep(0.1)
+            return {"content": []}
+
+        response = self._call(slow_tool, {})
+        self.assertEqual(response["id"], 7)
+        self.assertEqual(self.out.getvalue(), "")
+
+
 if __name__ == "__main__":
     unittest.main()

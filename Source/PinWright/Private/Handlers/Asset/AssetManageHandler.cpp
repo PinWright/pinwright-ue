@@ -1675,6 +1675,8 @@ REGISTER_RPC_HANDLER("asset.list", "asset", "Browse a FOLDER: assets plus subfol
     }
     AssetRegistry.ScanPathsSynchronous(ScanPaths, true);
 
+    // Kept for the empty-result diagnostics: the registry spelling the filter ran on.
+    FString ResolvedClassPath;
     if (!ClassFilter.IsEmpty())
     {
         // ResolveUClass handles both full paths and short names without firing
@@ -1686,6 +1688,7 @@ REGISTER_RPC_HANDLER("asset.list", "asset", "Browse a FOLDER: assets plus subfol
             if (ClassPath.IsValid())
             {
                 Filter.ClassPaths.Add(ClassPath);
+                ResolvedClassPath = ClassPath.ToString();
             }
         }
     }
@@ -1864,8 +1867,12 @@ REGISTER_RPC_HANDLER("asset.list", "asset", "Browse a FOLDER: assets plus subfol
         Resp->SetBoolField(TEXT("classFilterCaseSensitive"), false);
     }
 
-    // Diagnostics for empty results
-    if (TotalCount == 0 && FoldersJson.Num() == 0)
+    // Diagnostics for empty results. A filtered query gets them even next to a
+    // non-empty folders list: a class filter matching nothing in a folder whose
+    // assets live one level down is the common scoped miss, and it used to come
+    // back with no explanation at all.
+    const bool bFiltered = !ClassFilter.IsEmpty() || !TagFilter.IsEmpty();
+    if (TotalCount == 0 && (FoldersJson.Num() == 0 || bFiltered))
     {
         TSharedPtr<FJsonObject> DiagObj = MakeShared<FJsonObject>();
 
@@ -1895,6 +1902,13 @@ REGISTER_RPC_HANDLER("asset.list", "asset", "Browse a FOLDER: assets plus subfol
         if (!ClassFilter.IsEmpty())
         {
             DiagObj->SetStringField(TEXT("classFilter"), ClassFilter);
+            // Resolved: rows were matched against this class path (and its short
+            // name). Unresolved: only the case-insensitive string post-filter ran.
+            DiagObj->SetBoolField(TEXT("classResolved"), !ResolvedClassPath.IsEmpty());
+            if (!ResolvedClassPath.IsEmpty())
+            {
+                DiagObj->SetStringField(TEXT("resolvedClassPath"), ResolvedClassPath);
+            }
         }
         if (!TagFilter.IsEmpty())
         {

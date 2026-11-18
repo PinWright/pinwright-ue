@@ -153,7 +153,9 @@ Both directions for one asset, as registry `FAssetIdentifier` rows (`packageName
 
 ### asset.dependencies
 
-Inbound referencers: who references this asset. Params: `assetPath` (required). Emits the legacy `dependencies` / `dependencyCount` keys and the direction-true `referencers` / `referencerCount` aliases. The legacy `dependencies` here is the **inbound** list - the opposite of the `dependencies` key on `asset.references` - so read `referencers`. This is the verb to run before a delete; `asset.references` returns the same `referencers` plus the outbound `dependencies`. Same path contract, same short-form fix, and same `[ASSET_NOT_FOUND]` verdict as [`asset.references`](#assetreferences).
+Inbound referencers: who references this asset. Params: `assetPath` (required). Emits `referencers` / `referencerCount`. For outbound dependencies (what this asset references) use [`asset.get_dependencies`](#assetget_dependencies), or [`asset.references`](#assetreferences) for both directions. This is the verb to run before a delete. Same path contract, same short-form fix, and same `[ASSET_NOT_FOUND]` verdict as [`asset.references`](#assetreferences).
+
+**Breaking change:** the legacy `dependencies` / `dependencyCount` keys are gone. They repeated the inbound `referencers` list under the name every other verb uses for the outbound direction, so callers read referencers as dependencies. Read `referencers` / `referencerCount`.
 
 ### asset.save
 
@@ -371,6 +373,17 @@ disagree, with `asset.list` case-SENSITIVE, so a merely mis-cased `filter.class`
 page that reads as "no such assets exist" while the identical string worked in `asset.search`. Read
 the echoed fields rather than assuming: a response that carries none of them came from a build
 predating the convergence.
+
+**Empty-result `diagnostics`.** A page with `totalCount: 0` carries a `diagnostics` object
+(`scannedPath`, `pathExistsInRegistry`, a `hint` when the path is unregistered, and the active
+`classFilter` / `tagFilter`) whenever a `filter.class` or `filter.tag` is active, even next to a
+non-empty `folders` array; an unfiltered empty page gets it only when there are no subfolders
+either. With a class filter it also says what the filter ran as: `classResolved: true` plus
+`resolvedClassPath` (the registry spelling rows were compared against, e.g.
+`/Script/Engine.SkeletalMesh`), or `classResolved: false` when the name resolved to no class and only
+the string post-filter ran. With `classResolved: true` and the default `recursive: true`, the
+whole subtree was searched and holds no asset of that class; with `recursive: false` or a `depth`,
+the matches may sit in the listed subfolders.
 
 **Top-level `path` parameter:** honored whether or not `filter` is supplied. If the caller passes both a top-level `path` and a `filter` object without `filter.path` / `filter.pathStartsWith`, the top-level `path` is used. (Earlier behaviour silently dropped it and defaulted to `/Game`.)
 

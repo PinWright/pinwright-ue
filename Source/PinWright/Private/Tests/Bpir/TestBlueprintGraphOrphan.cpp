@@ -20,9 +20,11 @@
 #include "K2Node_CustomEvent.h"
 #include "K2Node_MathExpression.h"
 #include "EdGraphNode_Comment.h"
+#include "EdGraph/EdGraphNode_Documentation.h"
 #include "EdGraphSchema_K2.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
+#include "Kismet/KismetMathLibrary.h"
 #include "Kismet/KismetStringLibrary.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "UObject/Package.h"
@@ -820,6 +822,139 @@ bool FDeleteNodeKeepsFeederOfKeptPureNodeTest::RunTest(const FString& Parameters
     TestTrue(TEXT("Getter feeding the kept Concat survives"),
         BpirGraphTestHelpers::FindNodeByGuid(EventGraph, FeederGuid) != nullptr);
     TestTrue(TEXT("Concat.A is still linked"), ConcatA && ConcatA->LinkedTo.Num() == 1);
+    return true;
+}
+
+// ============================================================================
+// Test: an unconsumed pure call (no link on any pin) is an orphan to the finder and is
+// removed by delete_orphaned_nodes. Only BPIR and delta cleanup keep standalone pure nodes.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOrphanDetectionUnconsumedPureCallTest,
+    "PinWright.blueprint.graph.find_orphaned_nodes.UnconsumedPureCallIsOrphan",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FOrphanDetectionUnconsumedPureCallTest::RunTest(const FString& Parameters)
+{
+    // Counterfactual: when the shared IsOrphan exempted standalone pure nodes, an unwired
+    // "integer > integer" was neither listed nor deleted.
+    UBlueprint* BP = BpirGraphTestHelpers::CreateOrphanTestBlueprint();
+    if (!BP) { AddError(TEXT("Failed to create test Blueprint")); return false; }
+
+    UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
+    if (!EventGraph) { AddError(TEXT("No EventGraph")); return false; }
+
+    UK2Node_Event* BeginPlayNode = BpirGraphTestHelpers::EnsureBeginPlayNode(EventGraph);
+    AddWiredPrintString(EventGraph, BeginPlayNode);
+
+    UK2Node_CallFunction* GreaterNode = BpirGraphTestHelpers::AddNodeToGraph<UK2Node_CallFunction>(EventGraph);
+    GreaterNode->FunctionReference.SetExternalMember(
+        GET_FUNCTION_NAME_CHECKED(UKismetMathLibrary, Greater_IntInt),
+        UKismetMathLibrary::StaticClass());
+    GreaterNode->ReconstructNode();
+    TestTrue(TEXT("Fixture: Greater_IntInt is pure"), GreaterNode->IsNodePure());
+    const FGuid GreaterGuid = GreaterNode->NodeGuid;
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("assetPath"), BP->GetPathName());
+
+    FTestResponseCapture FindCapture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.find_orphaned_nodes"), Payload, FindCapture);
+    TestTrue(TEXT("find_orphaned_nodes succeeded"), FindCapture.bSuccess);
+    bool bListed = false;
+    const TArray<TSharedPtr<FJsonValue>>* OrphanedNodes = nullptr;
+    if (FindCapture.Result.IsValid()
+        && FindCapture.Result->TryGetArrayField(TEXT("orphanedNodes"), OrphanedNodes) && OrphanedNodes)
+    {
+        for (const TSharedPtr<FJsonValue>& Val : *OrphanedNodes)
+        {
+            const TSharedPtr<FJsonObject> Obj = Val.IsValid() ? Val->AsObject() : nullptr;
+            FString NodeId;
+            bListed |= Obj.IsValid() && Obj->TryGetStringField(TEXT("nodeId"), NodeId)
+                && NodeId == GreaterGuid.ToString();
+        }
+    }
+    TestTrue(TEXT("Unconsumed pure call is listed by find_orphaned_nodes"), bListed);
+
+    FTestResponseCapture DeleteCapture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.delete_orphaned_nodes"), Payload, DeleteCapture);
+    TestTrue(TEXT("delete_orphaned_nodes succeeded"), DeleteCapture.bSuccess);
+    if (DeleteCapture.Result.IsValid())
+    {
+        TestEqual(TEXT("delete_orphaned_nodes removes the pure call"),
+            DeleteCapture.Result->GetNumberField(TEXT("deletedCount")), 1.0);
+    }
+    TestTrue(TEXT("Unconsumed pure call is gone"),
+        BpirGraphTestHelpers::FindNodeByGuid(EventGraph, GreaterGuid) == nullptr);
+    return true;
+}
+
+// ============================================================================
+// Test: a pin-less non-K2 node (documentation node) shares the standalone shape but is never
+// an orphan: not listed by find_orphaned_nodes, not deleted by delete_orphaned_nodes.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOrphanDetectionDocumentationNodeKeptTest,
+    "PinWright.blueprint.graph.delete_orphaned_nodes.DocumentationNodeSurvives",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FOrphanDetectionDocumentationNodeKeptTest::RunTest(const FString& Parameters)
+{
+    // Counterfactual: counting every standalone node as an orphan swept documentation
+    // nodes (and anim states) along with unconsumed pure calls.
+    UBlueprint* BP = BpirGraphTestHelpers::CreateOrphanTestBlueprint();
+    if (!BP) { AddError(TEXT("Failed to create test Blueprint")); return false; }
+
+    UEdGraph* EventGraph = (BP->UbergraphPages.Num() > 0) ? BP->UbergraphPages[0] : nullptr;
+    if (!EventGraph) { AddError(TEXT("No EventGraph")); return false; }
+
+    UK2Node_Event* BeginPlayNode = BpirGraphTestHelpers::EnsureBeginPlayNode(EventGraph);
+    AddWiredPrintString(EventGraph, BeginPlayNode);
+
+    UEdGraphNode_Documentation* DocNode = NewObject<UEdGraphNode_Documentation>(EventGraph);
+    DocNode->CreateNewGuid();
+    DocNode->PostPlacedNewNode();
+    DocNode->AllocateDefaultPins();
+    EventGraph->AddNode(DocNode, /*bFromUI=*/false, /*bSelectNewNode=*/false);
+    const FGuid DocGuid = DocNode->NodeGuid;
+
+    // Anchor: a genuinely dead node, so the sweep cannot pass by being a no-op.
+    UK2Node_IfThenElse* DeadBranch = BpirGraphTestHelpers::AddNodeToGraph<UK2Node_IfThenElse>(EventGraph);
+    const FGuid DeadGuid = DeadBranch->NodeGuid;
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetStringField(TEXT("assetPath"), BP->GetPathName());
+
+    FTestResponseCapture FindCapture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.find_orphaned_nodes"), Payload, FindCapture);
+    TestTrue(TEXT("find_orphaned_nodes succeeded"), FindCapture.bSuccess);
+    bool bDocListed = false;
+    const TArray<TSharedPtr<FJsonValue>>* OrphanedNodes = nullptr;
+    if (FindCapture.Result.IsValid()
+        && FindCapture.Result->TryGetArrayField(TEXT("orphanedNodes"), OrphanedNodes) && OrphanedNodes)
+    {
+        for (const TSharedPtr<FJsonValue>& Val : *OrphanedNodes)
+        {
+            const TSharedPtr<FJsonObject> Obj = Val.IsValid() ? Val->AsObject() : nullptr;
+            FString NodeId;
+            bDocListed |= Obj.IsValid() && Obj->TryGetStringField(TEXT("nodeId"), NodeId)
+                && NodeId == DocGuid.ToString();
+        }
+    }
+    TestFalse(TEXT("Documentation node is not listed as an orphan"), bDocListed);
+
+    FTestResponseCapture DeleteCapture;
+    InvokeHandlerWithCapture(TEXT("blueprint.graph.delete_orphaned_nodes"), Payload, DeleteCapture);
+    TestTrue(TEXT("delete_orphaned_nodes succeeded"), DeleteCapture.bSuccess);
+    if (DeleteCapture.Result.IsValid())
+    {
+        TestEqual(TEXT("Only the dead Branch is deleted"),
+            DeleteCapture.Result->GetNumberField(TEXT("deletedCount")), 1.0);
+    }
+    TestTrue(TEXT("Dead Branch is gone"),
+        BpirGraphTestHelpers::FindNodeByGuid(EventGraph, DeadGuid) == nullptr);
+    TestTrue(TEXT("Documentation node survives"),
+        BpirGraphTestHelpers::FindNodeByGuid(EventGraph, DocGuid) != nullptr);
     return true;
 }
 

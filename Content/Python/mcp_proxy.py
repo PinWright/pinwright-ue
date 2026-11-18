@@ -2861,6 +2861,10 @@ SLOT_WAIT_MAX = 3600
 # Ceiling on editor_start / editor_restart timeout (the wait=ready readiness wait): an hour, so
 # one call can outwait the slowest boot measured (637 s, F-editor-start-readiness-timeout-override).
 READY_TIMEOUT_MAX = 3600
+# A proxy-local tool call that carries a progress token gets a notifications/progress frame this
+# often while it runs, so a long slot_wait / wait=ready / wait=exit keeps the client's idle
+# timer alive (an MCP client aborted a silent 1800 s slot_wait).
+PROGRESS_HEARTBEAT_SECONDS = 15.0
 # Pre-launch memory check (_launch_capacity_guard). Expected peaks: a full suite 12-18 GB and an
 # editor 3.1-5.4 GB, both from F-memory-aware-editor-launch's watchdog log; a build is UBT plus
 # compilers, which UBT throttles to available memory itself. The 3 GiB default reserve is that
@@ -4937,6 +4941,36 @@ class Proxy:
             log("tools/list refresh failed (%s); serving cached descriptor" % exc)
         return self.cached_tools
 
+    def _call_local_tool(self, name, arguments, progress_token):
+        """Run proxy-local tool `name`. With a progress token, a heartbeat thread writes a
+        notifications/progress frame every PROGRESS_HEARTBEAT_SECONDS until the tool returns;
+        it is joined before the result is returned, so no frame follows the response."""
+        tool = getattr(self, "_" + name)
+        if progress_token is None:
+            return tool(arguments)
+        done = threading.Event()
+        started = time.monotonic()
+
+        def heartbeat():
+            progress = 0
+            while not done.wait(PROGRESS_HEARTBEAT_SECONDS):
+                if self.shutdown_requested():
+                    return
+                progress += 1
+                _write(sys.stdout, {"jsonrpc": "2.0", "method": "notifications/progress",
+                                    "params": {"progressToken": progress_token,
+                                               "progress": progress,
+                                               "message": "%s still running (%d s)"
+                                                          % (name, time.monotonic() - started)}})
+
+        beat = threading.Thread(target=heartbeat, daemon=True, name="pinwright-mcp-heartbeat")
+        beat.start()
+        try:
+            return tool(arguments)
+        finally:
+            done.set()
+            beat.join()
+
     def handle(self, msg):
         """Return a JSON-RPC response dict, or None for notifications / no reply."""
         method = msg.get("method")
@@ -4971,7 +5005,10 @@ class Proxy:
             params = msg.get("params") or {}
             name = params.get("name")
             if name in _LOCAL_TOOL_NAMES:
-                return _result(msg_id, getattr(self, "_" + name)(params.get("arguments") or {}))
+                meta = params.get("_meta")
+                token = meta.get("progressToken") if isinstance(meta, dict) else None
+                return _result(msg_id, self._call_local_tool(
+                    name, params.get("arguments") or {}, token))
             arguments = params.get("arguments")
             if name == "call" and isinstance(arguments, dict) and "instance" in arguments:
                 return self._call_instance(msg, params, arguments)
