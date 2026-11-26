@@ -463,7 +463,10 @@ uint32 DriveOsInputWindows::KeyEventFlags(const FDriveOsInput::FWinKeyEdge& Edge
     const uint32 Scan = ::MapVirtualKeyW(Edge.Vk, MAPVK_VK_TO_VSC_EX);
     OutVk = Edge.Vk;
     OutScan = static_cast<uint16>(Scan & 0xff);
-    if ((Scan & 0xff00) == 0xe000 || (Scan & 0xff00) == 0xe100)
+    // The navigation cluster shares scan codes with the numpad, and MAPVK_VK_TO_VSC_EX returns them
+    // without the E0 prefix (VK_LEFT -> 0x4B), so they are marked extended by virtual key.
+    const bool bNavigationKey = (Edge.Vk >= VK_PRIOR && Edge.Vk <= VK_DOWN) || Edge.Vk == VK_INSERT || Edge.Vk == VK_DELETE;
+    if (bNavigationKey || (Scan & 0xff00) == 0xe000 || (Scan & 0xff00) == 0xe100)
     {
         Flags |= KEYEVENTF_EXTENDEDKEY;
     }

@@ -517,6 +517,8 @@ bool FDriveOsInputWin32KeyEventFlagsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("... its up edge adds KEYEVENTF_KEYUP"), Flags, 0x4u | 0x2u);
     Flags = DriveOsInputWindows::KeyEventFlags({ 0x25, 0, false }, Vk, Scan);   // VK_LEFT
     TestTrue(TEXT("VK_LEFT is an extended key with its scan code"), (Flags & 0x1) != 0 && Vk == 0x25 && Scan != 0);
+    Flags = DriveOsInputWindows::KeyEventFlags({ 0x2E, 0, false }, Vk, Scan);   // VK_DELETE
+    TestTrue(TEXT("VK_DELETE is an extended key, not Numpad Decimal"), (Flags & 0x1) != 0 && Scan != 0);
     Flags = DriveOsInputWindows::KeyEventFlags({ 'A', 0, true }, Vk, Scan);
     TestTrue(TEXT("VK_A up is a plain key-up with a scan code"), Flags == 0x2 && Vk == 'A' && Scan != 0);
     return true;
