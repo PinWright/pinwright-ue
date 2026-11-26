@@ -70,19 +70,23 @@ FLinearColor(1.0, 0.0, 0.0, 1.0)              # color
 
 ## FText Literal Forms
 
-FText pin defaults accept three quoted-string forms, all routed through
+FText pin defaults accept four quoted-string forms, all routed through
 `FTextStringHelper::CreateFromBuffer` (the same engine path UE uses for
 `FText::ToString` / asset serialization):
 
 ```
-"Plain display"                                 # invariant FText (no localization identity)
+"Plain display"                                 # source string only; keeps the pin's existing identity
 "NSLOCTEXT(\"Namespace\", \"Key\", \"Display\")"  # localized FText with namespace+key
 "LOCTABLE(\"TableId\", \"Key\")"                  # FText backed by a UStringTable asset
+"INVTEXT(\"Display\")"                            # culture-invariant FText, never localized
 ```
 
-- **Plain string** — produces an invariant (culture-invariant) FText. Use only
-  when no localization identity exists; pin acceptance still requires either an
-  existing identity to inherit or one of the wrapped forms below for fresh pins.
+- **Plain string** — replaces the source string and keeps the pin's existing
+  namespace/key; a fresh pin with no identity rejects it, so use one of the
+  wrapped forms below there.
+- **INVTEXT** — culture-invariant text (the editor's "Localizable" off). Accepted
+  on fresh pins, replaces any existing identity, and the decompiler emits it
+  back for invariant pin defaults.
 - **NSLOCTEXT** — gives the FText a namespace+key identity that the localization
   gather pipeline picks up at cook time. Round-trips through decompile/recompile.
 - **LOCTABLE** — references an entry in a `UStringTable` asset. Resolves at

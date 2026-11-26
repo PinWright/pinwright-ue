@@ -126,7 +126,7 @@ bool FWidgetSetFailurePreservesPriorAddTest::RunTest(const FString& Parameters)
         WBP->WidgetTree->FindWidget(FName(TEXT("ReasonText"))));
 
     TSharedPtr<FJsonObject> InvalidProperties = MakeShared<FJsonObject>();
-    InvalidProperties->SetStringField(TEXT("Text"), TEXT("INVTEXT(\"\")"));
+    InvalidProperties->SetStringField(TEXT("Text"), TEXT("Plain reason"));
 
     TSharedPtr<FJsonObject> InvalidSetPayload = MakeShared<FJsonObject>();
     InvalidSetPayload->SetStringField(TEXT("widgetPath"), WidgetPath);

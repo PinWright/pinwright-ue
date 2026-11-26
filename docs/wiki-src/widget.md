@@ -46,8 +46,9 @@ fields.
 
 ## Text and localization
 
-Persisted UE text needs a localization identity. Pass `NSLOCTEXT("namespace","key","source")`
-with non-empty namespace/key. Plain strings are rejected for new persisted `FText`; on existing
+Persisted UE text needs a localization identity or an explicit opt-out. Pass
+`NSLOCTEXT("namespace","key","source")` with non-empty namespace/key, or `INVTEXT("source")` for
+culture-invariant text. Plain strings are rejected for new persisted `FText`; on existing
 localized text they preserve the identity and change only the source string.
 
 `widget.set` and `property.set` parse string values with
@@ -59,7 +60,8 @@ localized text they preserve the identity and change only the source string.
 - `LOCTABLE("TableId","Key")` — `UStringTable`-backed FText, resolved at runtime by
   `FText::FromStringTable(TableId, Key)`; round-trips through `widget.export_xml` and BPIR decompile
   when `IsFromStringTable()` fires (see `call("bpir.instructions")`).
-- `INVTEXT("text")` — parsed by Unreal, but rejected for persisted authored text because it has no namespace/key.
+- `INVTEXT("text")` — culture-invariant text (the editor's "Localizable" off): not gathered for
+  localization, replaces any existing namespace/key, exports back as `INVTEXT("text")`.
 - Anything else — treated as a source-string replacement only when the existing text already has namespace/key.
 
 Raw `NSLOCTEXT(...)` returns FText with `Namespace`, `Key`, and `SourceString`; `widget.export_xml`

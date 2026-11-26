@@ -445,9 +445,18 @@ namespace
     // owning node's GUID followed by '.' and the sanitized pin name. Both
     // halves are stable across re-decompiles of the same Blueprint, so the
     // BPIR round-trips idempotently through the F-require-ftext-localization-
-    // identity compile gate without manual hand-editing.
-    FString SynthesizeNSLocTextLiteral(const UEdGraphPin* InputPin, const UBlueprint* OwningBlueprint, const FString& DisplayString)
+    // identity compile gate without manual hand-editing. A culture-invariant
+    // default (INVTEXT, "Localizable" off) is emitted as INVTEXT instead, which
+    // the gate accepts as is, so it does not become localizable on recompile.
+    FString IdentityLessTextLiteral(const UEdGraphPin* InputPin, const UBlueprint* OwningBlueprint, const FString& DisplayString)
     {
+        if (InputPin && InputPin->DefaultTextValue.IsCultureInvariant()
+            && !InputPin->DefaultTextValue.IsInitializedFromString())
+        {
+            return FString::Printf(TEXT("INVTEXT(\"%s\")"),
+                *BpirStructLiteralUtils::EscapeBpirStringInner(DisplayString));
+        }
+
         const FString AssetName = OwningBlueprint ? OwningBlueprint->GetName() : FString(TEXT("UnknownAsset"));
         FString Namespace = SanitizeLocIdentSegment(AssetName);
         if (Namespace.IsEmpty())
@@ -2788,7 +2797,8 @@ FString FBpirDecompiler::ResolveInputValue(UEdGraphPin* InputPin, FEntryState& S
         // the gate without hand-editing. The synthesized triple is stable
         // across re-decompiles of the same Blueprint (same asset name, same
         // node GUID, same pin name) so repeated round-trips are idempotent.
-        const FString SynthLiteral = SynthesizeNSLocTextLiteral(InputPin, TargetBlueprint, DisplayString);
+        // Culture-invariant defaults come back as INVTEXT instead.
+        const FString SynthLiteral = IdentityLessTextLiteral(InputPin, TargetBlueprint, DisplayString);
         return BpirStructLiteralUtils::EscapeBpirString(SynthLiteral);
     }
 
@@ -2956,8 +2966,8 @@ FString FBpirDecompiler::ResolveInputValue(UEdGraphPin* InputPin, FEntryState& S
 
         // Preserve NSLOCTEXT namespace+key when present so localized BP defaults
         // round-trip through compile/decompile without silently un-localizing.
-        // Bare quoted form remains for invariant-text cases (FText::FromString
-        // with no namespace/key). Compile path's CoerceStringToPersistedFText
+        // Identity-less text goes through IdentityLessTextLiteral below
+        // (INVTEXT or a synthesized NSLOCTEXT). Compile path's CoerceStringToPersistedFText
         // already routes NSLOCTEXT(...) through FTextStringHelper::CreateFromBuffer.
         const TOptional<FString> Namespace = FTextInspector::GetNamespace(InputPin->DefaultTextValue);
         const TOptional<FString> Key = FTextInspector::GetKey(InputPin->DefaultTextValue);
@@ -2980,11 +2990,11 @@ FString FBpirDecompiler::ResolveInputValue(UEdGraphPin* InputPin, FEntryState& S
                 *BpirStructLiteralUtils::EscapeBpirStringInner(DisplayString));
             return BpirStructLiteralUtils::EscapeBpirString(NsLocText);
         }
-        // Identity-less FText: same synthesis as the early PC_Text branch.
+        // Identity-less FText: same INVTEXT / synthesis as the early PC_Text branch.
         // F-require-ftext-localization-identity rejects bare strings; the
         // synthesized <asset>/<nodeguid8>.<pin> identity keeps round-trip
         // re-compilable without changing the display string.
-        const FString SynthLiteral = SynthesizeNSLocTextLiteral(InputPin, TargetBlueprint, DisplayString);
+        const FString SynthLiteral = IdentityLessTextLiteral(InputPin, TargetBlueprint, DisplayString);
         return BpirStructLiteralUtils::EscapeBpirString(SynthLiteral);
     }
 

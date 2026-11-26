@@ -555,13 +555,21 @@ bool CoerceStringToPersistedFText(
         return true;
     }
 
+    // INVTEXT("...") is an explicit opt-out of localization, so it is stored culture-invariant
+    // and replaces any existing identity. The InitializedFromString check keeps plain strings
+    // out: FText::FromString also sets CultureInvariant outside the editor (!GIsEditor).
+    if (ParsedText.IsCultureInvariant() && !ParsedText.IsInitializedFromString())
+    {
+        OutText = MoveTemp(ParsedText);
+        return true;
+    }
+
     FString ExistingNamespace;
     FString ExistingKey;
     if (ExistingText && HasLocalizationIdentity(*ExistingText, &ExistingNamespace, &ExistingKey))
     {
-        // Keep the existing identity but take the parsed source string, so identity-less
-        // macros (INVTEXT, namespace-less LOCTEXT) store their payload, not their syntax.
-        // Plain strings parse to themselves.
+        // Keep the existing identity but take the parsed source string, so a namespace-less
+        // LOCTEXT stores its payload, not its syntax. Plain strings parse to themselves.
 #if WITH_EDITORONLY_DATA
         OutText = FText::ChangeKey(
             FTextKey(*ExistingNamespace),
@@ -578,7 +586,7 @@ bool CoerceStringToPersistedFText(
         return true;
     }
 
-    OutError = TEXT("Persisted FText values require a non-empty namespace and key; pass NSLOCTEXT(\"Namespace\", \"Key\", \"Source\") or update an existing localized value");
+    OutError = TEXT("Persisted FText values require a non-empty namespace and key; pass NSLOCTEXT(\"Namespace\", \"Key\", \"Source\"), INVTEXT(\"Source\") for culture-invariant text, or update an existing localized value");
     return false;
 }
 

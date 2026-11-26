@@ -379,6 +379,24 @@ bool FFTextLocalizationRoundTripTest::RunTest(const FString& Parameters)
             Result.BpirText.Contains(OriginalKey));
         TestTrue(TEXT("BPIR text contains the NSLOCTEXT( wrapper"),
             Result.BpirText.Contains(TEXT("NSLOCTEXT(")));
+
+        // A culture-invariant default decompiles to INVTEXT, not a synthesized
+        // NSLOCTEXT, and recompiles onto a fresh pin as invariant text.
+        InTextPin->DefaultTextValue = FText::AsCultureInvariant(TEXT("Invariant prod"));
+        const FString InvLiteral = EscapeBpirString(TEXT("INVTEXT(\"Invariant prod\")"));
+        FBpirDecompiler InvDecompiler(BP);
+        const FBpirDecompileResult InvResult = InvDecompiler.Decompile();
+        TestTrue(TEXT("Invariant decompile succeeded"), InvResult.bSuccess);
+        TestTrue(FString::Printf(TEXT("BPIR text carries %s"), *InvLiteral), InvResult.BpirText.Contains(InvLiteral));
+        TestFalse(TEXT("Invariant default gets no NSLOCTEXT"), InvResult.BpirText.Contains(TEXT("NSLOCTEXT(")));
+
+        UEdGraphPin* FreshPin = PrintTextNode->CreatePin(EGPD_Input, UEdGraphSchema_K2::PC_Text, FName(TEXT("InvRoundTrip")));
+        FString InvErr;
+        const bool bInvApplied = FCodePinResolver::SetPinDefaultValue(FreshPin, FBpirValueResolver::GetLiteralText(InvLiteral), &InvErr);
+        TestTrue(FString::Printf(TEXT("INVTEXT applies to a fresh pin (err=%s)"), *InvErr), bInvApplied);
+        TestTrue(TEXT("Recompiled pin is culture-invariant"), FreshPin->DefaultTextValue.IsCultureInvariant());
+        TestEqual(TEXT("Recompiled pin keeps the display string"), FreshPin->DefaultTextValue.ToString(), FString(TEXT("Invariant prod")));
+        PrintTextNode->RemovePin(FreshPin);
     }
 
     // ------------------------------------------------------------------------
