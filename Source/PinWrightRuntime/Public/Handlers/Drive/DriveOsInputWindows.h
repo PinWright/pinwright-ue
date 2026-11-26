@@ -44,7 +44,7 @@ namespace DriveOsInputWindows
     // The KEYBDINPUT dwFlags, wVk and wScan for an edge: KEYEVENTF_UNICODE with the unit as wScan,
     // or the virtual key with its scan code (MapVirtualKey MAPVK_VK_TO_VSC_EX) and
     // KEYEVENTF_EXTENDEDKEY when that scan code is an E0 / E1 one; KEYEVENTF_KEYUP for an up edge.
-    uint32 KeyEventFlags(const FDriveOsInput::FWinKeyEdge& Edge, uint16& OutVk, uint16& OutScan);
+    PINWRIGHTRUNTIME_API uint32 KeyEventFlags(const FDriveOsInput::FWinKeyEdge& Edge, uint16& OutVk, uint16& OutScan);
 }
 
 #endif // PLATFORM_WINDOWS
