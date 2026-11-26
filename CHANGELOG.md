@@ -2,6 +2,12 @@
 
 ## 1.0.0
 
+- Fixed: `property.set` / `widget.set` store `INVTEXT("x")` as culture-invariant text that replaces
+  any existing namespace/key and reads back as `INVTEXT("x")`; it was refused on text with no
+  identity and silently re-keyed otherwise. The BPIR decompiler emits `INVTEXT` for an invariant pin
+  default (#484).
+- Fixed: Windows `os_input` key events mark arrows, Home, End, PageUp, PageDown, Insert and Delete
+  `KEYEVENTF_EXTENDEDKEY`; they were sent as their numpad twins (#485).
 - Changed: `asset.dependencies` no longer emits the legacy `dependencies` / `dependencyCount` keys.
   **Breaking change:** they repeated the inbound referencers under the name every other verb uses
   for the outbound direction, so callers read "who references this" as "what this references"
