@@ -168,6 +168,7 @@ REGISTER_RPC_HANDLER("camera.animation_shots", "camera",
         // therefore billboard sprites over the subject. FPreviewScene registers components with
         // no AActor at all, so the same flag on an asset-preview verb could only ever report that
         // nothing changed (PreviewViewportCaptureUtils.h:26-31).
+        RPC_PARAM_OPT("cleanRender", "boolean", PINWRIGHT_CLEAN_RENDER_PARAM_DESC),
         ParamAliasUtils::MakeAliasParamSpec(TEXT("hideEditorSprites"), TEXT("boolean"),
             TEXT(PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC), /*bRequired=*/false,
             TArray<FString>({TEXT("hideEditorSprites"), TEXT("hide_editor_sprites")})),
@@ -840,6 +841,7 @@ REGISTER_RPC_HANDLER("camera.animation_shots", "camera",
     PoseRequest.Exposure = ExposurePin;
     PoseRequest.ViewMode = ViewModePin;
     PoseRequest.bHideEditorSprites = bHideEditorSprites;
+    PoseRequest.bCleanRender = PinWrightRenderCapture::ParseCleanRender(Ctx.GetRawPayload());
     // This verb has allowed frames x angles up to 24 since it shipped and the primitive's own
     // default is 8. Keeping the verb's bound is what stops the conversion silently shortening
     // bursts callers have been taking for months; the value in force is published as

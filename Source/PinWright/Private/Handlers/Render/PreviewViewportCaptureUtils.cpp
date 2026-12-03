@@ -17,6 +17,7 @@
 #include "Components/HierarchicalInstancedStaticMeshComponent.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkyLightComponent.h"
 #include "Engine/EngineBaseTypes.h"
 #include "Engine/World.h"
 #include "Editor.h"
@@ -174,63 +175,6 @@ namespace
     // show flags and viewport size all moved while we held it, so the editor's pick buffer really
     // is stale when it is handed back. That happens with no resize in flight, which is the whole
     // difference.
-    // The editor registers a viewport's view with the texture streamer only in
-    // UEditorEngine::UpdateSingleViewportClient (EditorEngine.cpp:2617), which a capture's own
-    // PumpViewport never runs, and the streamer updates on the engine tick, which does not run
-    // inside one handler. So a capture of a pose nobody was looking at, or right after a spawn or
-    // a material change, drew low mips until a later tick streamed them in. Register the capture
-    // pose and wait the way the engine's automation screenshots do (StreamAllResources), bounded.
-    void StreamTexturesForCaptureView(FEditorViewportClient& ViewportClient, int32 Width,
-        FViewportCaptureOutput& OutCapture)
-    {
-        // A mesh that is still compiling is not drawn at all and a texture draws a placeholder, so a
-        // capture right after a spawn or an import showed the scene without them. Measured: a mesh
-        // spawned one call earlier was missing from the frame while 4 textures were compiling.
-        // A wait that ran out is not repeated for a minute, so a 24-shot orbit over a cold shader
-        // cache costs one budget, not 24; those shots report what was still compiling instead.
-        static double LastCompileWaitTimeoutSeconds = -1.0e9;
-        FAssetCompilingManager& Compiling = FAssetCompilingManager::Get();
-        const double CompileStartSeconds = FPlatformTime::Seconds();
-        const bool bWaitForCompiles = CompileStartSeconds - LastCompileWaitTimeoutSeconds > 60.0;
-        while (bWaitForCompiles && Compiling.GetNumRemainingAssets() > 0
-            && FPlatformTime::Seconds() - CompileStartSeconds < MaxAssetCompileWaitSeconds)
-        {
-            Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/true);
-            FPlatformProcess::Sleep(0.01f);
-        }
-        Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/false);
-        OutCapture.AssetsCompiling = Compiling.GetNumRemainingAssets();
-        if (bWaitForCompiles && OutCapture.AssetsCompiling > 0)
-        {
-            LastCompileWaitTimeoutSeconds = FPlatformTime::Seconds();
-        }
-        OutCapture.AssetCompileWaitMs = (FPlatformTime::Seconds() - CompileStartSeconds) * 1000.0;
-
-        FStreamingManagerCollection& Streaming = IStreamingManager::Get();
-        OutCapture.bTextureStreamingEnabled = Streaming.IsTextureStreamingEnabled();
-        if (!OutCapture.bTextureStreamingEnabled)
-        {
-            return;
-        }
-        const double StartSeconds = FPlatformTime::Seconds();
-        const float ScreenSize = static_cast<float>(FMath::Max(Width, 1));
-        // An orthographic view has no FOV; a 90 degree one (FOVScreenSize == ScreenSize) still
-        // streams the mips around the eye.
-        const float FOVScreenSize = ViewportClient.IsPerspective()
-            ? ScreenSize / FMath::Tan(FMath::DegreesToRadians(ViewportClient.ViewFOV * 0.5f))
-            : ScreenSize;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-        // Scoped to the captured world, as the editor scopes its viewports, so a preview-scene
-        // pose does not stream content around the same coordinates in the level.
-        Streaming.AddViewInformation(ViewportClient.GetViewLocation(), ScreenSize, FOVScreenSize,
-            1.0f, false, 0.0f, nullptr, ViewportClient.GetWorld());
-#else
-        Streaming.AddViewInformation(ViewportClient.GetViewLocation(), ScreenSize, FOVScreenSize);
-#endif
-        OutCapture.TextureStreamingPending = Streaming.StreamAllResources(MaxTextureStreamingWaitSeconds);
-        OutCapture.TextureStreamingMs = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
-    }
-
     void PumpViewport(FEditorViewportClient& ViewportClient, const TSharedPtr<FSceneViewport>& SceneViewport)
     {
         FSlateApplication& SlateApp = FSlateApplication::Get();
@@ -1737,6 +1681,44 @@ bool ParseHideEditorSprites(const TSharedPtr<FJsonObject>& Payload)
     return GetJsonBoolField(Payload, TEXT("hideEditorSprites"), false);
 }
 
+bool ParseCleanRender(const TSharedPtr<FJsonObject>& Payload)
+{
+    return GetJsonBoolField(Payload, TEXT("cleanRender"), false);
+}
+
+void ApplyCleanRenderShowFlags(FEngineShowFlags& Flags)
+{
+    // The InitMode-dependent rows of FEngineShowFlags::Init (ShowFlags.h), at their game values,
+    // minus MotionBlur and ScreenPercentage, which change the pixels rather than hide chrome.
+    Flags.SetGame(true);
+    Flags.SetEditor(false);
+    Flags.SetGrid(false);
+    Flags.SetSplines(false);
+    Flags.SetSelection(false);
+    Flags.SetSelectionOutline(false);
+    Flags.SetModeWidgets(false);
+    Flags.SetPivot(false);
+    Flags.SetLightRadius(false);
+    Flags.SetAudioRadius(false);
+    Flags.SetVolumes(false);
+    Flags.SetCompositeEditorPrimitives(false);
+    Flags.SetBillboardSprites(false);
+    Flags.SetPreviewShadowsIndicator(false);
+}
+
+bool CleanRenderFlagsMatch(const FEngineShowFlags& A, const FEngineShowFlags& B)
+{
+    // Exactly the flags ApplyCleanRenderShowFlags writes. Not a memcmp: FEngineShowFlags carries a
+    // heap-backed custom-flag array, so two equal sets never compare byte-equal.
+    return A.Game == B.Game && A.Editor == B.Editor && A.Grid == B.Grid && A.Splines == B.Splines
+        && A.Selection == B.Selection && A.SelectionOutline == B.SelectionOutline
+        && A.ModeWidgets == B.ModeWidgets && A.Pivot == B.Pivot && A.LightRadius == B.LightRadius
+        && A.AudioRadius == B.AudioRadius && A.Volumes == B.Volumes
+        && A.CompositeEditorPrimitives == B.CompositeEditorPrimitives
+        && A.BillboardSprites == B.BillboardSprites
+        && A.PreviewShadowsIndicator == B.PreviewShadowsIndicator;
+}
+
 bool ParseViewModePin(const TSharedPtr<FJsonObject>& Payload, FViewModePin& OutPin,
     FString& OutErrorCode, FString& OutErrorMessage, const FEditorViewportClient* Client)
 {
@@ -1901,7 +1883,77 @@ bool ParseViewportCaptureRequest(
         }
     }
     OutRequest.bHideEditorSprites = ParseHideEditorSprites(Payload);
+    OutRequest.bCleanRender = ParseCleanRender(Payload);
     return true;
+}
+
+// The editor registers a viewport's view with the texture streamer only in
+// UEditorEngine::UpdateSingleViewportClient (EditorEngine.cpp:2617), which a capture's own
+// PumpViewport never runs, and the streamer updates on the engine tick, which does not run
+// inside one handler. So a capture of a pose nobody was looking at, or right after a spawn or
+// a material change, drew low mips until a later tick streamed them in. Register the capture
+// pose and wait the way the engine's automation screenshots do (StreamAllResources), bounded.
+void WaitForCaptureContent(UWorld* World, const FVector& ViewLocation, bool bPerspective,
+    float FovDegrees, int32 Width, FViewportCaptureOutput& OutCapture)
+{
+    OutCapture.bCaptureContentWaitMeasured = true;
+    // A mesh that is still compiling is not drawn at all and a texture draws a placeholder, so a
+    // capture right after a spawn or an import showed the scene without them. Measured: a mesh
+    // spawned one call earlier was missing from the frame while 4 textures were compiling.
+    // A wait that ran out is not repeated for a minute, so a 24-shot orbit over a cold shader
+    // cache costs one budget, not 24; those shots report what was still compiling instead.
+    static double LastCompileWaitTimeoutSeconds = -1.0e9;
+    FAssetCompilingManager& Compiling = FAssetCompilingManager::Get();
+    const double CompileStartSeconds = FPlatformTime::Seconds();
+    const bool bWaitForCompiles = CompileStartSeconds - LastCompileWaitTimeoutSeconds > 60.0;
+    while (bWaitForCompiles && Compiling.GetNumRemainingAssets() > 0
+        && FPlatformTime::Seconds() - CompileStartSeconds < MaxAssetCompileWaitSeconds)
+    {
+        Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/true);
+        FPlatformProcess::Sleep(0.01f);
+    }
+    Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/false);
+    OutCapture.AssetsCompiling = Compiling.GetNumRemainingAssets();
+    if (bWaitForCompiles && OutCapture.AssetsCompiling > 0)
+    {
+        LastCompileWaitTimeoutSeconds = FPlatformTime::Seconds();
+    }
+    OutCapture.AssetCompileWaitMs = (FPlatformTime::Seconds() - CompileStartSeconds) * 1000.0;
+
+    // A sky light defers its capture while assets compile and the editor recaptures only from its
+    // tick, which a capture never runs, so the renderer drew 'Sky Light waiting on Shaders, Meshes,
+    // Textures for final capture.' into a frame taken right after the compiles above finished.
+    if (World && World->Scene && PinWrightPreviewSceneRig::HasSkyCapturesToUpdate())
+    {
+        USkyLightComponent::UpdateSkyCaptureContents(World);
+        World->SendAllEndOfFrameUpdates();
+        FlushRenderingCommands();
+    }
+    OutCapture.bSkyCapturePending = PinWrightPreviewSceneRig::HasSkyCapturesToUpdate();
+
+    FStreamingManagerCollection& Streaming = IStreamingManager::Get();
+    OutCapture.bTextureStreamingEnabled = Streaming.IsTextureStreamingEnabled();
+    if (!OutCapture.bTextureStreamingEnabled)
+    {
+        return;
+    }
+    const double StartSeconds = FPlatformTime::Seconds();
+    const float ScreenSize = static_cast<float>(FMath::Max(Width, 1));
+    // An orthographic view has no FOV; a 90 degree one (FOVScreenSize == ScreenSize) still
+    // streams the mips around the eye.
+    const float FOVScreenSize = bPerspective
+        ? ScreenSize / FMath::Tan(FMath::DegreesToRadians(FMath::Clamp(FovDegrees, 1.0f, 179.0f) * 0.5f))
+        : ScreenSize;
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
+    // Scoped to the captured world, as the editor scopes its viewports, so a preview-scene
+    // pose does not stream content around the same coordinates in the level.
+    Streaming.AddViewInformation(ViewLocation, ScreenSize, FOVScreenSize,
+        1.0f, false, 0.0f, nullptr, World);
+#else
+    Streaming.AddViewInformation(ViewLocation, ScreenSize, FOVScreenSize);
+#endif
+    OutCapture.TextureStreamingPending = Streaming.StreamAllResources(MaxTextureStreamingWaitSeconds);
+    OutCapture.TextureStreamingMs = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
 }
 
 bool CaptureEditorViewportToPng(
@@ -2266,6 +2318,30 @@ bool CaptureEditorViewportToPng(
     FScopedEditorSpriteSuppression EditorSpriteScope(ViewportClient, Request.bHideEditorSprites);
     OutCapture.bBillboardSpritesBefore = EditorSpriteScope.GetPreviousFlags().bBillboardSprites;
     bPreviewShadowsIndicatorBefore = EditorSpriteScope.GetPreviousFlags().bPreviewShadowsIndicator;
+
+    // ---- clean render: the whole flag set, swapped and restored by value ----
+    // A copy, not editor.set_game_view: SetGameView swaps with LastEngineShowFlags and re-derives
+    // selection state, which a capture cannot round-trip (FScopedEditorSpriteSuppression's note).
+    // Declared after the sprite scope, so it is restored first and the sprite verdict above still
+    // reads the final state.
+    OutCapture.bCleanRenderRequested = Request.bCleanRender;
+    const FEngineShowFlags ShowFlagsBeforeClean = ViewportClient.EngineShowFlags;
+    ON_SCOPE_EXIT
+    {
+        if (OutCapture.bCleanRenderApplied)
+        {
+            ViewportClient.EngineShowFlags = ShowFlagsBeforeClean;
+            ViewportClient.Invalidate();
+            OutCapture.bCleanRenderRestored =
+                CleanRenderFlagsMatch(ViewportClient.EngineShowFlags, ShowFlagsBeforeClean);
+        }
+    };
+    if (Request.bCleanRender)
+    {
+        ApplyCleanRenderShowFlags(ViewportClient.EngineShowFlags);
+        ViewportClient.Invalidate(/*bInvalidateChildViews=*/true, /*bInvalidateHitProxies=*/false);
+        OutCapture.bCleanRenderApplied = ViewportClient.EngineShowFlags.Game != 0;
+    }
     // Read off the client, not echoed from the request: a viewport a human already had in game
     // view, or with the flag cleared by hand, renders sprite-free whether or not this call asked
     // for it, and a caller comparing two frames needs the state the pixels were drawn in.
@@ -2510,7 +2586,8 @@ bool CaptureEditorViewportToPng(
         return false;
     }
 
-    StreamTexturesForCaptureView(ViewportClient, Request.Width, OutCapture);
+    WaitForCaptureContent(ViewportClient.GetWorld(), ViewportClient.GetViewLocation(),
+        ViewportClient.IsPerspective(), ViewportClient.ViewFOV, Request.Width, OutCapture);
 
     // The realtime override above already forces IsRealtime() true for the whole
     // capture scope, so the scene render -- not just the canvas/HUD pass -- composites
@@ -3125,6 +3202,9 @@ TSharedPtr<FJsonObject> MakeEditorSpriteInfoObject(const FViewportCaptureOutput&
     Sprites->SetBoolField(TEXT("billboardSpritesBefore"), Capture.bBillboardSpritesBefore);
     Sprites->SetBoolField(TEXT("billboardSprites"), Capture.bBillboardSpritesApplied);
     Sprites->SetBoolField(TEXT("restored"), Capture.bEditorSpritesRestored);
+    Sprites->SetBoolField(TEXT("cleanRenderRequested"), Capture.bCleanRenderRequested);
+    Sprites->SetBoolField(TEXT("cleanRenderApplied"), Capture.bCleanRenderApplied);
+    Sprites->SetBoolField(TEXT("cleanRenderRestored"), Capture.bCleanRenderRestored);
     Sprites->SetBoolField(TEXT("previewShadowsIndicator"), Capture.bPreviewShadowsIndicatorApplied);
     Sprites->SetNumberField(TEXT("unbuiltLightingObjects"), Capture.UnbuiltLightingObjects);
     if (Capture.bPreviewShadowsIndicatorApplied && Capture.UnbuiltLightingObjects > 0 && Capture.bLitViewMode)
@@ -3614,7 +3694,7 @@ TSharedPtr<FJsonObject> MakeViewportInfoObject(const FViewportCaptureOutput& Cap
     // preview viewport is normally NOT in game view, has none of the chrome this warns about, and
     // has no lever to change it -- editor.set_game_view drives the level viewport -- so warning
     // there would fire on correct output and hand the reader a remedy that does not apply.
-    if (!Capture.bGameView && !Capture.PreviewSceneRigDrawn.bSceneAvailable)
+    if (!Capture.bGameView && !Capture.bCleanRenderApplied && !Capture.PreviewSceneRigDrawn.bSceneAvailable)
     {
         Viewport->SetStringField(TEXT("gameViewWarning"),
             TEXT("Game view was OFF while these pixels were drawn, so this frame can carry editor "
@@ -3646,7 +3726,8 @@ TSharedPtr<FJsonObject> MakeViewportInfoObject(const FViewportCaptureOutput& Cap
 
         const FString VisibleOverlays =
             PinWrightDescribeVisibleGameViewOverlays(Capture.OverlayShowFlags);
-        if (Capture.bOverlayShowFlagsMeasured && Capture.bGameView && !VisibleOverlays.IsEmpty())
+        if (Capture.bOverlayShowFlagsMeasured && (Capture.bGameView || Capture.bCleanRenderApplied)
+            && !VisibleOverlays.IsEmpty())
         {
             // The contradiction, spelled out where the reader of these pixels actually looks. Only
             // on the game-view branch: with game view off, `gameViewWarning` above already says
@@ -3720,12 +3801,23 @@ TSharedPtr<FJsonObject> MakeViewportInfoObject(const FViewportCaptureOutput& Cap
                 Capture.WarmupSettleMs));
         }
         Viewport->SetObjectField(TEXT("warmup"), Warmup);
+    }
 
-        // Only the settle-loop backend runs the streaming wait, so it shares the warmup gate.
+    // Only captures that ran WaitForCaptureContent publish it.
+    if (Capture.bCaptureContentWaitMeasured)
+    {
         TSharedPtr<FJsonObject> Streaming = MakeShared<FJsonObject>();
         Streaming->SetBoolField(TEXT("enabled"), Capture.bTextureStreamingEnabled);
         Streaming->SetNumberField(TEXT("pendingRequests"), Capture.TextureStreamingPending);
         Streaming->SetNumberField(TEXT("assetsCompiling"), Capture.AssetsCompiling);
+        Streaming->SetBoolField(TEXT("skyCapturePending"), Capture.bSkyCapturePending);
+        if (Capture.bSkyCapturePending)
+        {
+            Streaming->SetStringField(TEXT("skyCaptureWarning"),
+                TEXT("A sky light capture was still queued when the frame was drawn, so the sky ")
+                TEXT("lighting may be stale and the renderer's 'Sky Light waiting on ...' text can ")
+                TEXT("be in the frame. Re-shoot once assets finish compiling."));
+        }
         Streaming->SetNumberField(TEXT("compileWaitMs"), Capture.AssetCompileWaitMs);
         Streaming->SetNumberField(TEXT("compileWaitBudgetMs"), MaxAssetCompileWaitSeconds * 1000.0);
         Streaming->SetNumberField(TEXT("waitMs"), Capture.TextureStreamingMs);

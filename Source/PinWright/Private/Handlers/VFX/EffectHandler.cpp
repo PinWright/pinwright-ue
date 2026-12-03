@@ -330,6 +330,7 @@ REGISTER_RPC_HANDLER("effect.step_and_capture", "effect",
             false, TEXT("2000"), TArray<FString>({TEXT("orthoWorldWidth")})},
         RPC_PARAM_OPT("viewDistanceScale", "number", "Scoped r.ViewDistanceScale override; omit to use the capture default."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC),
+        RPC_PARAM_OPT("cleanRender", "boolean", PINWRIGHT_CLEAN_RENDER_PARAM_DESC),
         RPC_PARAM_OPT("hideEditorSprites", "boolean", PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC),
         RPC_PARAM_OPT("viewMode", "string", PINWRIGHT_VIEW_MODE_PARAM_DESC),
         RPC_PARAM_OPT("subject", "object", "Optional world or actor framing subject, matching render.capture_open_level.")

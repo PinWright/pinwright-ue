@@ -142,6 +142,7 @@ namespace PinWrightPoseCapture
         // code rather than of the payload staying constant between iterations.
         PinWrightRenderCapture::FExposurePin Exposure;
         bool bHideEditorSprites = false;
+        bool bCleanRender = false;
         PinWrightRenderCapture::FViewModePin ViewMode;
         // The preview-scene rig, applied identically to every shot in the set. SET-LEVEL for a
         // stronger reason than the fields above: a rig that varied between shots would make "the

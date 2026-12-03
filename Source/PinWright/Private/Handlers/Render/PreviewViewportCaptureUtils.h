@@ -86,6 +86,18 @@ struct FEngineShowFlags;
     "themselves stay, as preview shadows). The response's viewport.editorSprites block reports " \
     "what was applied and whether it was restored."
 
+// `cleanRender` is not offered on the asset/animation preview verbs, for the reason above: a
+// preview scene has no level overlays or in-game visibility for it to change.
+#define PINWRIGHT_CLEAN_RENDER_PARAM_DESC \
+    "Draw this capture the way the game would show the level, then put the viewport's show flags " \
+    "back: sets the Game show flag (components hidden in game, such as arrow components and " \
+    "trigger shapes, are not drawn) and turns off the editor overlays the game flag set turns off " \
+    "(grid, splines, selection and outline, mode widgets and the axis gizmo, light and audio radii, " \
+    "volumes, pivots, billboard sprites, the 'Preview' shadow text). Unlike editor.set_game_view it " \
+    "owns and restores the whole flag set within the call, so another agent cannot undo it " \
+    "between the setup and the shot. Default false, which leaves the viewport as it is. Reported " \
+    "in viewport.editorSprites (cleanRenderRequested, cleanRenderApplied, cleanRenderRestored)."
+
 // The `viewMode` parameter's wire description, shared verbatim by every capture verb, for the same
 // one-definition reason as the two macros above.
 //
@@ -415,6 +427,9 @@ namespace PinWrightRenderCapture
         // is byte-for-byte what it was before this field existed. See
         // PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC for what the flag does and does not cover.
         bool bHideEditorSprites = false;
+        // Draw with the game show-flag set's editor overlays off (PINWRIGHT_CLEAN_RENDER_PARAM_DESC)
+        // and put the viewport's whole flag set back afterwards. False writes nothing.
+        bool bCleanRender = false;
         // View mode forced for the duration of this capture and restored afterwards, BOTH slots.
         // Default-constructed (bRequested false) writes nothing -- see FViewModePin.
         FViewModePin ViewMode;
@@ -1087,6 +1102,11 @@ namespace PinWrightRenderCapture
         // capture left the viewport's show flags moved, which changes every later frame the user
         // sees in that viewport -- reported, not assumed.
         bool bEditorSpritesRestored = true;
+        bool bCleanRenderRequested = false;
+        // The flag set was swapped for the clean one while the pixels were drawn, and read back
+        // equal to the original afterwards.
+        bool bCleanRenderApplied = false;
+        bool bCleanRenderRestored = true;
         // EngineShowFlags.PreviewShadowsIndicator while the pixels were drawn, and the world's count
         // of primitives with unbuilt lighting: both true means stationary or static lights may
         // have stamped "Preview" into this frame's shadows.
@@ -1098,9 +1118,13 @@ namespace PinWrightRenderCapture
         // registered with the streamer and its requests are waited on
         // (MaxTextureStreamingWaitSeconds). AssetsCompiling > 0 means a mesh may be missing or a
         // surface may show a placeholder; pending > 0 means some textures may still show low mips.
+        bool bCaptureContentWaitMeasured = false;
         bool bTextureStreamingEnabled = false;
         int32 TextureStreamingPending = 0;
         int32 AssetsCompiling = 0;
+        // A sky light recapture still queued after the drain: its 'Sky Light waiting on ...' text
+        // can be in the frame and the sky lighting may be stale.
+        bool bSkyCapturePending = false;
         double AssetCompileWaitMs = 0.0;
         double TextureStreamingMs = 0.0;
 
@@ -1214,6 +1238,15 @@ namespace PinWrightRenderCapture
     // camera.frame_actor and camera.orbit_shots hand-build their FViewportCaptureRequest and must
     // read the SAME wire spelling as the verbs that go through ParseViewportCaptureRequest.
     bool ParseHideEditorSprites(const TSharedPtr<FJsonObject>& Payload);
+    // `cleanRender`, same permissive parse as hideEditorSprites.
+    bool ParseCleanRender(const TSharedPtr<FJsonObject>& Payload);
+    // Turns off on Flags what the game show-flag set turns off (FEngineShowFlags::Init(ESFIM_Game)):
+    // the editor-only overlays and helper primitives, and sets Game, which draws components by
+    // their in-game visibility (an arrow or a trigger hidden in game is not drawn). View-mode and
+    // post-process flags are left alone so the pixels keep the viewport's look.
+    void ApplyCleanRenderShowFlags(FEngineShowFlags& Flags);
+    // True when A and B agree on every flag ApplyCleanRenderShowFlags writes: the restore verdict.
+    bool CleanRenderFlagsMatch(const FEngineShowFlags& A, const FEngineShowFlags& B);
 
     // Common capture fields that apply to both editor viewports and ownerless scene captures.
     // Deliberately excludes allowBlank, viewDistanceScale and hideEditorSprites: those fields
@@ -1408,6 +1441,12 @@ namespace PinWrightRenderCapture
             FString& OutErrorCode, FString& OutErrorMessage)> BeforeFinalFrame;
         TFunction<void()> AfterFinalFrame;
     };
+
+    // Waits, bounded, for async asset compiles and for the texture streaming a view at
+    // ViewLocation needs, and records the result in OutCapture (reported as
+    // `viewport.textureStreaming`). Call before the first draw of a capture.
+    void WaitForCaptureContent(UWorld* World, const FVector& ViewLocation, bool bPerspective,
+        float FovDegrees, int32 Width, FViewportCaptureOutput& OutCapture);
 
     bool CaptureEditorViewportToPng(
         FEditorViewportClient& ViewportClient,

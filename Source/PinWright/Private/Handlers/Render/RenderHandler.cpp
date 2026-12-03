@@ -2343,6 +2343,7 @@ REGISTER_RPC_HANDLER("render.capture_open_level", "render", "Capture the active 
             false, TEXT("2000"), TArray<FString>({TEXT("orthoWorldWidth")})},
         RPC_PARAM_OPT("viewDistanceScale", "number", "Force r.ViewDistanceScale for this capture and restore it afterwards. Must be > 0. Omit on an orthographic capture to derive it from the scene so distant foliage is not culled; omit on a perspective capture to leave the cvar alone."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC),
+        RPC_PARAM_OPT("cleanRender", "boolean", PINWRIGHT_CLEAN_RENDER_PARAM_DESC),
         RPC_PARAM_OPT("hideEditorSprites", "boolean", PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC),
         RPC_PARAM_OPT("viewMode", "string", PINWRIGHT_VIEW_MODE_PARAM_DESC),
         RPC_PARAM_OPT("subject", "object",

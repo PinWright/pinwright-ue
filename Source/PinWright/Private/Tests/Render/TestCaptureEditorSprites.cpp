@@ -304,3 +304,49 @@ bool FCaptureEditorSpritesReportTest::RunTest(const FString& Parameters)
 
     return true;
 }
+
+// ============================================================================
+// cleanRender: the game set's editor overlays off, the look of the frame left alone, and a frame
+// drawn that way no longer carries the game-view warning.
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCaptureCleanRenderTest,
+    "PinWright.render.clean_render.GameFlagSetWithoutEditorOverlays",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FCaptureCleanRenderTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightRenderCapture;
+
+    FEngineShowFlags Flags(ESFIM_Editor);
+    const FEngineShowFlags Before = Flags;
+    TestTrue(TEXT("a copy of a flag set matches it (the restore verdict)"), CleanRenderFlagsMatch(Before, Flags));
+    const bool bLightingBefore = Flags.Lighting != 0;
+    const bool bPostProcessingBefore = Flags.PostProcessing != 0;
+    ApplyCleanRenderShowFlags(Flags);
+    TestTrue(TEXT("Game is set, so components hidden in game are not drawn"), Flags.Game != 0);
+    TestTrue(TEXT("splines are off"), Flags.Splines == 0);
+    TestTrue(TEXT("the grid is off"), Flags.Grid == 0);
+    TestTrue(TEXT("selection is off"), Flags.Selection == 0);
+    TestTrue(TEXT("mode widgets are off"), Flags.ModeWidgets == 0);
+    TestTrue(TEXT("billboard sprites are off"), Flags.BillboardSprites == 0);
+    TestTrue(TEXT("the Preview shadow text is off"), Flags.PreviewShadowsIndicator == 0);
+    TestEqual(TEXT("lighting is left as it was"), Flags.Lighting != 0, bLightingBefore);
+    TestEqual(TEXT("post processing is left as it was"), Flags.PostProcessing != 0, bPostProcessingBefore);
+    TestFalse(TEXT("the clean set does not match the editor set"), CleanRenderFlagsMatch(Before, Flags));
+    Flags = Before;
+    TestTrue(TEXT("restoring by value matches again"), CleanRenderFlagsMatch(Before, Flags));
+
+    FViewportCaptureOutput Capture;
+    Capture.bGameView = false;
+    TestTrue(TEXT("game view off without cleanRender keeps the warning"),
+        MakeViewportInfoObject(Capture)->HasField(TEXT("gameViewWarning")));
+    Capture.bCleanRenderRequested = true;
+    Capture.bCleanRenderApplied = true;
+    const TSharedPtr<FJsonObject> Viewport = MakeViewportInfoObject(Capture);
+    TestFalse(TEXT("a clean-render frame carries no gameViewWarning"),
+        Viewport->HasField(TEXT("gameViewWarning")));
+    TestTrue(TEXT("cleanRenderApplied is reported"),
+        Viewport->GetObjectField(TEXT("editorSprites"))->GetBoolField(TEXT("cleanRenderApplied")));
+    return true;
+}

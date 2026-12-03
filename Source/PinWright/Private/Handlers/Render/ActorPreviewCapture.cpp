@@ -136,6 +136,12 @@ namespace ActorPreviewCaptureLocal
         Out.ResolvedRequest.Rotation = Color.Rotation;
         Out.ResolvedRequest.OrthoWidth = Color.OrthoWidth;
 
+        // Assets still compiling are not drawn (meshes) or draw placeholders (textures), and a
+        // private preview world's textures start at their lowest resident mips.
+        PinWrightRenderCapture::FViewportCaptureOutput ContentWait;
+        PinWrightRenderCapture::WaitForCaptureContent(World, Color.Location, !Color.bOrthographic,
+            Color.Fov, Color.Width, ContentWait);
+
         PinWrightSceneCaptureProbe::FColorCaptureMetadata Metadata;
         if (!Probe.CaptureColor(Color, Out.Capture.Pixels, Metadata, OutErrCode, OutErrMsg))
         {
@@ -145,6 +151,12 @@ namespace ActorPreviewCaptureLocal
         // that did not take (or left show flags wrong) is reported, not returned as a clean frame.
         PinWrightMeshPreviewCapture::ConfigureMeshPreviewOutput(
             Request.Capture, Color, Metadata, Out.Capture);
+        Out.Capture.bCaptureContentWaitMeasured = true;
+        Out.Capture.bTextureStreamingEnabled = ContentWait.bTextureStreamingEnabled;
+        Out.Capture.TextureStreamingPending = ContentWait.TextureStreamingPending;
+        Out.Capture.AssetsCompiling = ContentWait.AssetsCompiling;
+        Out.Capture.AssetCompileWaitMs = ContentWait.AssetCompileWaitMs;
+        Out.Capture.TextureStreamingMs = ContentWait.TextureStreamingMs;
         Out.Capture.ViewportType = Out.bSpawnedTransient
             ? TEXT("TransientPreviewScene") : TEXT("ActorWorld");
 

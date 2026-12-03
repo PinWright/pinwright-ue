@@ -37,6 +37,7 @@ namespace
         Frame.Filename = Pose.Filename;
         Frame.Exposure = Request.Exposure;
         Frame.bHideEditorSprites = Request.bHideEditorSprites;
+        Frame.bCleanRender = Request.bCleanRender;
         Frame.ViewMode = Request.ViewMode;
         Frame.PreviewSceneRig = Request.PreviewSceneRig;
         Frame.bPreviewSceneRigAlreadyScoped = Request.bPreviewSceneRigAlreadyScoped;

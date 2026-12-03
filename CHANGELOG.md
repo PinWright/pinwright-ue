@@ -2,6 +2,28 @@
 
 ## 1.0.0
 
+- Fixed: `render.capture_actor_preview` waits for async asset compiles and texture streaming
+  before drawing, like the level captures, and reports the `viewport.textureStreaming` block
+  (#393).
+- Fixed: level captures drain a queued sky light recapture after the compile wait, so the
+  renderer's "Sky Light waiting on ... for final capture." text no longer lands in the frame;
+  `textureStreaming.skyCapturePending` / `skyCaptureWarning` report one still queued (#499).
+- Added: `cleanRender` on the level-viewport capture verbs (`camera.orbit_shots`,
+  `camera.frame_actor`, `camera.animation_shots`, `render.capture_open_level`,
+  `render.capture_annotated`, the effect capture): draws with the Game show flag and without the
+  editor overlays (arrow and trigger components hidden in game, splines, grid, gizmo, selection),
+  and restores the viewport's flag set by value (#490).
+- Added: `camera.orbit_shots` `outputFolder` writes the set into
+  `Saved/Screenshots/CameraOrbit/<outputFolder>/` (#491).
+- Fixed: `editor.simulate_input` `key_press` / `key_down` with `target: game` reports a press the
+  game processed as delivered when a binding flushed input in the same tick (an input-mode
+  switch); `releasedBeforeObservation` says so. It answered `INPUT_FAILED` /
+  `player_input_not_processed` (#489).
+- Changed: `python.execute` reports a synchronous collect inside a guarded script as one short
+  `Info` line instead of a long `Warning` on every asset-loading script (#492).
+- Fixed: `EDITOR_EXITED_BEFORE_READY` names the log the launch wrote (found by its open time
+  when there is no `-Abslog`, e.g. `<Project>_2.log`) and the crash or last error line in it
+  (#314).
 - Fixed: `editor_instance_stop` accepts `instance: {}` for the primary editor, as documented; it
   was refused as missing (#500).
 - Fixed: an instance started by `editor_instance_start` / CLI `start` with `-UserDir=<dir>` is

@@ -711,6 +711,7 @@ namespace CaptureVerbParameterParityTest
         { TEXT("Subdirectory"),               TEXT(""),                  false, TEXT("Output subdirectory chosen per verb.") },
         { TEXT("Exposure"),                   TEXT("exposure"),          false, TEXT("") },
         { TEXT("bHideEditorSprites"),         TEXT("hideEditorSprites"), false, TEXT("") },
+        { TEXT("bCleanRender"),               TEXT("cleanRender"),       false, TEXT("") },
         { TEXT("ViewMode"),                   TEXT("viewMode"),          false, TEXT("") },
         { TEXT("ViewDistanceScale"),          TEXT("viewDistanceScale"), false, TEXT("P5. Declared on two verbs that never build this struct, and carried plus forwarded by the struct no verb declaring it uses.") },
         { TEXT("bViewDistanceScaleProvided"), TEXT(""),                  false, TEXT("Presence companion of ViewDistanceScale - set from HasField, never from a value.") },
@@ -752,6 +753,12 @@ namespace CaptureVerbParameterParityTest
           TEXT("Reasoned refusal: an FAdvancedPreviewScene holds nothing the BillboardSprites flag can act on, so declaring it would publish a knob whose stated purpose is unreachable.") },
         { TEXT("render.capture_asset_preview"), TEXT("bHideEditorSprites"), GapKind::Declaration, GCaptureUtils, 44,
           TEXT("The `hideEditorSprites` parameter's wire description"),
+          TEXT("Same reasoned refusal.") },
+        { TEXT("render.capture_animation_preview"), TEXT("bCleanRender"), GapKind::Declaration, GCaptureUtils, 89,
+          TEXT("`cleanRender` is not offered on the asset/animation preview verbs"),
+          TEXT("Same reasoned refusal as hideEditorSprites: a preview scene has no level overlays or in-game visibility for cleanRender to change.") },
+        { TEXT("render.capture_asset_preview"), TEXT("bCleanRender"), GapKind::Declaration, GCaptureUtils, 89,
+          TEXT("`cleanRender` is not offered on the asset/animation preview verbs"),
           TEXT("Same reasoned refusal.") },
 
         // ---- P5: viewDistanceScale, on all five verbs that carry the struct

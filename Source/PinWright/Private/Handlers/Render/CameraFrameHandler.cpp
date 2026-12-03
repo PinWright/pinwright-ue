@@ -71,6 +71,7 @@
 #include "GameFramework/Actor.h"
 #include "IAssetViewport.h"
 #include "LevelEditor.h"
+#include "Algo/AllOf.h"
 #include "Misc/Base64.h"
 #include "Misc/DateTime.h"
 #include "Misc/FileHelper.h"
@@ -258,6 +259,7 @@ REGISTER_RPC_HANDLER("camera.frame_actor", "camera",
         RPC_PARAM_OPT("height", "number", "Output height in pixels (default 768)."),
         RPC_PARAM_OPT("projectionMode", "string", "'perspective' (default) or 'orthographic'."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC),
+        RPC_PARAM_OPT("cleanRender", "boolean", PINWRIGHT_CLEAN_RENDER_PARAM_DESC),
         RPC_PARAM_OPT("hideEditorSprites", "boolean", PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC),
         RPC_PARAM_OPT("viewMode", "string", PINWRIGHT_VIEW_MODE_PARAM_DESC),
         RPC_PARAM_OPT("previewScene", "object", PINWRIGHT_PREVIEW_SCENE_PARAM_DESC " ASSET SUBJECTS ONLY on this verb. It frames the Level Editor viewport for `actorName`, and for a subject of kind world or actor, and a level viewport has no preview scene to rig - a level is lit by its own actors. Passing it on any of those is refused with UNSUPPORTED_ASSET_EDITOR rather than accepted and quietly ignored."),
@@ -532,6 +534,7 @@ REGISTER_RPC_HANDLER("camera.frame_actor", "camera",
     PoseRequest.Subdirectory = TEXT("CameraFrame");
     PoseRequest.Exposure = ExposurePin;
     PoseRequest.bHideEditorSprites = bHideEditorSprites;
+    PoseRequest.bCleanRender = PinWrightRenderCapture::ParseCleanRender(Ctx.GetRawPayload());
     PoseRequest.ViewMode = ViewModePin;
     // Set-level like the exposure pin and for the same reason: one rig for the whole call, applied
     // and restored once around it, so the frame cannot be lit differently from its own report.
@@ -708,12 +711,14 @@ REGISTER_RPC_HANDLER("camera.orbit_shots", "camera",
         RPC_PARAM_OPT("projectionMode", "string", "Projection for count/angles shots: 'perspective' (default) or 'orthographic'. Orthographic poses are snapped onto the nearest cardinal world axis."),
         RPC_PARAM_OPT("views", "string", "Canned shot plan. 'sides' captures the six axis-aligned views (front/back/left/right/top/bottom), orthographic by default. Cannot be combined with count or angles."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC " Read once for the whole set, so every shot in one call is exposed identically."),
+        RPC_PARAM_OPT("cleanRender", "boolean", PINWRIGHT_CLEAN_RENDER_PARAM_DESC),
         RPC_PARAM_OPT("hideEditorSprites", "boolean", PINWRIGHT_HIDE_EDITOR_SPRITES_PARAM_DESC " Read once for the whole set, so every shot in one call shows the same viewport decoration."),
         RPC_PARAM_OPT("previewScene", "object", PINWRIGHT_PREVIEW_SCENE_PARAM_DESC " Read once for the whole set, so every shot in one call is lit identically, and restored once after the last one. ASSET SUBJECTS ONLY on this verb: orbiting `actorName`, a bare `point`, or a subject of kind world or actor shoots the Level Editor viewport, which has no preview scene to rig, and is refused with UNSUPPORTED_ASSET_EDITOR rather than accepted and quietly ignored."),
         RPC_PARAM_OPT("maxShots", "integer", PINWRIGHT_MAX_SHOTS_PARAM_DESC " A turntable is count:N with distribution:'ring' (an exact 360/N step) and maxShots:N."),
         // Same name, default and semantics as render.capture_asset_preview's, because both verbs
         // serve the same `subject` through the same primitive (board B-orbit-shots-no-subject-coverage).
         RPC_PARAM_DEF("measureCoverage", "boolean", "Draw every shot TWICE -- once with the subject hidden -- and report `subjectCoverage`, the fraction of the frame's pixels the subject actually changes. Defaults to TRUE, as on render.capture_asset_preview. It is the only published signal that catches a frame containing NOTHING: over pure backdrop `framing.boundsInFrame`, `blank` and `litPixelFraction` all read healthy. Measured only for an ASSET `subject` (staticMesh, skeletalMesh, animation, niagara), whose preview component can be hidden while the preview scene stays; `actorName`, a bare `point` and a subject of kind world or actor have no such component, so there `subjectCoverage` is ABSENT -- never 0 -- and no extra draw is paid. Costs one extra draw plus readback per shot, roughly double the capture time for a set; pass false when you want the pictures and not the measurement.", "true"),
+        RPC_PARAM_OPT("outputFolder", "string", "Write this call's shots into Saved/Screenshots/CameraOrbit/<outputFolder>/ instead of the shared CameraOrbit folder, so agents shooting at once keep their sets apart. One folder name: letters, digits, '_' and '-', at most 64; anything else is refused with INVALID_ARGUMENT. Each shot's `path` in the response is still the file to read."),
         RPC_PARAM_OPT("inline", "boolean", "When true, also embed base64 PNG bytes per shot (default false).")
     ))
 {
@@ -832,6 +837,18 @@ REGISTER_RPC_HANDLER("camera.orbit_shots", "camera",
     // viewport decoration, or the set is not a set.
     const bool bHideEditorSprites =
         PinWrightRenderCapture::ParseHideEditorSprites(Ctx.GetRawPayload());
+
+    // One folder name, never a path: it is joined under Saved/Screenshots/CameraOrbit.
+    const FString OutputFolder = Ctx.GetString(TEXT("outputFolder"));
+    const bool bOutputFolderValid = OutputFolder.Len() <= 64 && Algo::AllOf(OutputFolder,
+        [](TCHAR C) { return FChar::IsAlnum(C) || C == TEXT('_') || C == TEXT('-'); });
+    if (!bOutputFolderValid)
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+            TEXT("outputFolder '%s' must be one folder name of at most 64 letters, digits, '_' or '-'."),
+            *OutputFolder));
+        return true;
+    }
 
     // ---- Projection for count/angles shots. Default perspective, which is what every shot
     // built from count/angles has always been (the literals this replaces). ----
@@ -1168,9 +1185,11 @@ REGISTER_RPC_HANDLER("camera.orbit_shots", "camera",
     PoseRequest.Width = Width;
     PoseRequest.Height = Height;
     PoseRequest.FilenamePrefix = TEXT("CameraOrbit");
-    PoseRequest.Subdirectory = TEXT("CameraOrbit");
+    PoseRequest.Subdirectory = OutputFolder.IsEmpty()
+        ? FString(TEXT("CameraOrbit")) : FString(TEXT("CameraOrbit")) / OutputFolder;
     PoseRequest.Exposure = ExposurePin;
     PoseRequest.bHideEditorSprites = bHideEditorSprites;
+    PoseRequest.bCleanRender = PinWrightRenderCapture::ParseCleanRender(Ctx.GetRawPayload());
     PoseRequest.ViewMode = ViewModePin;
     // Set-level like the exposure pin: one rig applied and restored once around the whole orbit,
     // so no two shots in one set can be lit differently from each other or from their own report.

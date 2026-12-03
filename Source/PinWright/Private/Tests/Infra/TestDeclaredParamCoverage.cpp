@@ -2204,6 +2204,7 @@ namespace DeclaredParamCoverageTestLocal
             TEXT("render.capture_animation_preview:point"),
             TEXT("render.capture_annotated:allowBlank"),
             TEXT("render.capture_annotated:point"),
+            TEXT("render.capture_asset_preview:cleanRender"),
             TEXT("render.capture_asset_preview:hideEditorSprites"),
             TEXT("render.capture_asset_preview:point"),
             TEXT("render.capture_asset_preview:viewDistanceScale"),
