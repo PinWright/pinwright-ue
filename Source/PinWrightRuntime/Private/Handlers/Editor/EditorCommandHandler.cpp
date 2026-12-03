@@ -327,6 +327,9 @@ REGISTER_RPC_HANDLER("editor.simulate_input", "editor", "Inject a synthetic keyb
             KeyResp->SetNumberField(TEXT("playerInputEventId"), Observation.EventId);
             KeyResp->SetNumberField(TEXT("injectionFrame"), Observation.InjectionFrame);
             KeyResp->SetBoolField(TEXT("deliveredToGame"), Observation.bDeliveredToGame);
+            if (Observation.bReleasedBeforeObservation) {
+              KeyResp->SetBoolField(TEXT("releasedBeforeObservation"), true);
+            }
             KeyResp->SetStringField(TEXT("consumingRoute"), Observation.ConsumingRoute);
             KeyResp->SetBoolField(TEXT("success"), Observation.bDeliveredToGame);
             if (Observation.bDeliveredToGame) {

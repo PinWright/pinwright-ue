@@ -271,9 +271,14 @@ namespace DriveGameInputLocal
                 && KeyState->EventCounts[Observation.InputEvent].Contains(Observation.EventId);
             if (Observation.InputEvent == IE_Pressed)
             {
+                // The exact press id in EventCounts is the proof ProcessInputStack consumed it. The
+                // key may already read as up: a binding that switches input mode flushes pressed
+                // keys in the same tick, and requiring IsPressed reported a press the game acted on
+                // as not processed.
                 Observation.bDeliveredToGame = bExactEventProcessed
-                    && PlayerInput->WasJustPressed(Observation.Key)
-                    && PlayerInput->IsPressed(Observation.Key);
+                    && PlayerInput->WasJustPressed(Observation.Key);
+                Observation.bReleasedBeforeObservation = Observation.bDeliveredToGame
+                    && !PlayerInput->IsPressed(Observation.Key);
             }
             else
             {
@@ -436,7 +441,17 @@ namespace DriveGameInputLocal
             UpTarget.InputDevice = Down.InputDevice;
             const TSharedRef<FPendingGameKeyPress> Self = AsShared();
             Inner = MakeShared<FPendingGameKeyRequest>(UpTarget, Key, EDriveKeyAction::Up,
-                [Self](const FDriveGameKeyObservation& Up) { Self->Finish(Self->DownObservation.bDeliveredToGame ? Up : Self->DownObservation); });
+                [Self](const FDriveGameKeyObservation& Up)
+                {
+                    if (!Self->DownObservation.bDeliveredToGame)
+                    {
+                        Self->Finish(Self->DownObservation);
+                        return;
+                    }
+                    FDriveGameKeyObservation Combined = Up;
+                    Combined.bReleasedBeforeObservation = Self->DownObservation.bReleasedBeforeObservation;
+                    Self->Finish(Combined);
+                });
             Inner->Start();
         }
 

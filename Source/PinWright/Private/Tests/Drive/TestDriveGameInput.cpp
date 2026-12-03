@@ -22,6 +22,7 @@
 
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
+#include "Components/InputComponent.h"
 #include "Dom/JsonObject.h"
 #include "Editor.h"
 #include "Engine/GameViewportClient.h"
@@ -940,5 +941,159 @@ bool FEditorSimulateInputKeyPressEditorRouteTest::RunTest(const FString& Paramet
     TestEqual(TEXT("receiver saw one key down"), Fixture.Receiver->DownCount, 1);
     TestEqual(TEXT("receiver saw one key up"), Fixture.Receiver->UpCount, 1);
     TestTrue(TEXT("receiver saw the pressed key"), Fixture.Receiver->LastKey == EKeys::A);
+    return true;
+}
+
+// ============================================================================
+// A binding that flushes input on its own press (an input-mode switch does) leaves the key reading
+// as up by the observing tick. The press still reached the game and must be reported delivered,
+// with releasedBeforeObservation saying why the key is no longer down (#489).
+// ============================================================================
+
+namespace DriveGameInputTestHelpers
+{
+    struct FFlushOnPressState
+    {
+        TSharedPtr<FTestResponseCapture> Capture;
+        TSharedRef<int32> Fired = MakeShared<int32>(0);
+        TWeakObjectPtr<UInputComponent> Input;
+        double Deadline = 0.0;
+        int32 Phase = 0;
+    };
+
+    void RemoveF10Binding(UInputComponent* Input)
+    {
+        if (Input)
+        {
+            Input->KeyBindings.RemoveAll([](const FInputKeyBinding& Binding)
+                { return Binding.Chord.Key == EKeys::F10; });
+        }
+    }
+}
+
+DEFINE_LATENT_AUTOMATION_COMMAND_TWO_PARAMETER(FRunFlushOnPressDelivery,
+    FAutomationTestBase*, Test, TSharedRef<DriveGameInputTestHelpers::FFlushOnPressState>, State);
+
+bool FRunFlushOnPressDelivery::Update()
+{
+    using namespace DriveGameInputTestHelpers;
+    FDriveGameInputTarget Target;
+    FString ErrorCode;
+    FString ErrorMessage;
+    if (!GEditor || !GEditor->PlayWorld
+        || !FDriveGameInput::ResolveTarget(TEXT(""), Target, ErrorCode, ErrorMessage)
+        || !Target.PlayerController || !Target.PlayerController->PlayerInput)
+    {
+        if (FPlatformTime::Seconds() < State->Deadline)
+        {
+            return false;
+        }
+        RemoveF10Binding(State->Input.Get());
+        PinWrightTestSkip::SkipAssertions(*Test, TEXT("owned_pie_player_input_unavailable"),
+            TEXT("The owned PIE session has no resolvable controller or UPlayerInput."));
+        return true;
+    }
+
+    if (State->Phase == 0)
+    {
+        UInputComponent* Input = Target.PlayerController->InputComponent;
+        if (!Input)
+        {
+            PinWrightTestSkip::SkipAssertions(*Test, TEXT("no_player_input_component"),
+                TEXT("The PIE player controller has no InputComponent to bind the flushing key on."));
+            return true;
+        }
+        FInputKeyBinding Binding(FInputChord(EKeys::F10), IE_Pressed);
+        const TWeakObjectPtr<APlayerController> Controller = Target.PlayerController;
+        const TSharedRef<int32> Fired = State->Fired;
+        Binding.KeyDelegate.GetDelegateForManualSet().BindLambda([Controller, Fired]()
+        {
+            ++(*Fired);
+            if (Controller.IsValid())
+            {
+                Controller->FlushPressedKeys();
+            }
+        });
+        Input->KeyBindings.Add(Binding);
+        State->Input = Input;
+
+        State->Capture = MakeShared<FTestResponseCapture>();
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("type"), TEXT("key_press"));
+        Payload->SetStringField(TEXT("key"), TEXT("F10"));
+        Payload->SetStringField(TEXT("target"), TEXT("game"));
+        FHandlerContext Ctx = FHandlerContext::MakeTestContextWithSharedCapture(
+            TEXT("pie-input-flush"), TEXT("editor.simulate_input"), Payload, State->Capture.ToSharedRef());
+        FindSimulateInputHandler()(Ctx);
+        State->Phase = 1;
+        return false;
+    }
+
+    if (State->Capture->CallCount == 0)
+    {
+        if (FPlatformTime::Seconds() >= State->Deadline)
+        {
+            RemoveF10Binding(State->Input.Get());
+            Test->AddError(TEXT("Timed out waiting for the key_press response."));
+            return true;
+        }
+        return false;
+    }
+    RemoveF10Binding(State->Input.Get());
+    if (*State->Fired == 0)
+    {
+        PinWrightTestSkip::SkipAssertions(*Test, TEXT("flushing_binding_not_reached"),
+            TEXT("The F10 binding on the controller's InputComponent never fired on this host, so no flush happened."));
+        return true;
+    }
+    Test->TestTrue(FString::Printf(TEXT("a press the game acted on is reported delivered (%s: %s)"),
+        *State->Capture->ErrorCode, *State->Capture->Message), State->Capture->bSuccess);
+    bool bReleased = false;
+    Test->TestTrue(TEXT("releasedBeforeObservation says the binding released the key"),
+        State->Capture->Result.IsValid()
+        && State->Capture->Result->TryGetBoolField(TEXT("releasedBeforeObservation"), bReleased)
+        && bReleased);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorSimulateInputFlushingBindingDeliveryTest,
+    "PinWright.editor.simulate_input.FlushingBindingPressIsDelivered",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEditorSimulateInputFlushingBindingDeliveryTest::RunTest(const FString& Parameters)
+{
+    using namespace DriveGameInputTestHelpers;
+    if (!GEditor || !FSlateApplication::IsInitialized() || !GEditor->GetActiveViewport())
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("editor_unavailable"),
+            TEXT("Owned PIE requires GEditor, Slate and an active level viewport."));
+        return true;
+    }
+    if (GEditor->PlayWorld || GEditor->IsPlaySessionInProgress())
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("preexisting_pie_session"),
+            TEXT("The test never borrows or stops ambient PIE."));
+        return true;
+    }
+    FString SchemaLessStateTreePath;
+    if (FindSchemaLessStateTree(SchemaLessStateTreePath))
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("pie-start-triggers-engine-ensure"),
+            FString::Printf(TEXT("pie-start-triggers-engine-ensure: StateTree '%s' has no editor data/schema."),
+                *SchemaLessStateTreePath));
+        return true;
+    }
+    if (!TestTrue(TEXT("production editor.simulate_input handler is registered"),
+            FindSimulateInputHandler() != nullptr))
+    {
+        return false;
+    }
+    const TSharedRef<FFlushOnPressState> State = MakeShared<FFlushOnPressState>();
+    State->Deadline = FPlatformTime::Seconds() + 15.0;
+    const TSharedRef<FPieDeliveryState> CleanupState = MakeShared<FPieDeliveryState>();
+    ADD_LATENT_AUTOMATION_COMMAND(FStartHostNeutralPieCommand(this));
+    ADD_LATENT_AUTOMATION_COMMAND(FRunFlushOnPressDelivery(this, State));
+    ADD_LATENT_AUTOMATION_COMMAND(FEndPlayMapCommand());
+    ADD_LATENT_AUTOMATION_COMMAND(FCleanupOwnedPieInputDelivery(this, CleanupState));
     return true;
 }

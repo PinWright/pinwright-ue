@@ -89,6 +89,9 @@ struct FDriveGameKeyObservation
     bool bHandled = false;
     bool bEventQueued = false;
     bool bDeliveredToGame = false;
+    // The press was processed but the key read as up by the observing tick: something it
+    // triggered flushed or released input (a binding that changes input mode does).
+    bool bReleasedBeforeObservation = false;
     FString ConsumingRoute = TEXT("none");
 };
 
