@@ -2787,6 +2787,35 @@ def last_session_evidence(port_file, uproject, tail_bytes=4 << 20):
     return evidence
 
 
+def startup_exit_evidence(uproject, log_path, launched_at, tail_bytes=1 << 20):
+    """(log_path, cause) for an editor that exited before it was ready. Without an -Abslog the log
+    is the newest Saved/Logs/<Project>*.log opened at or after launched_at (epoch s): a second
+    editor of the project writes <Project>_2.log while the first holds <Project>.log. cause is the
+    last critical-error block, else the last Fatal / Error / RequestExit line, else None."""
+    if not log_path and uproject:
+        name = os.path.splitext(os.path.basename(uproject))[0]
+        candidates = [path for path in glob.glob(os.path.join(
+                          os.path.dirname(uproject), "Saved", "Logs", glob.escape(name) + "*.log"))
+                      if "-CRC" not in os.path.basename(path)
+                      and (_log_opened_at(_read_head(path)) or 0) >= launched_at - 2]
+        log_path = max(candidates, key=os.path.getmtime) if candidates else None
+    if not log_path:
+        return None, None
+    try:
+        with open(log_path, "rb") as fh:
+            fh.seek(max(0, os.fstat(fh.fileno()).st_size - tail_bytes))
+            tail = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return log_path, None
+    crash = _last_critical_error(tail)
+    if crash:
+        return log_path, crash[0] + (" at " + crash[1] if crash[1] else "")
+    for raw in reversed(tail.splitlines()):
+        if "Fatal" in raw or "Error:" in raw or "RequestExit(" in raw:
+            return log_path, _LOG_PREFIX_RE.sub("", raw).strip()[:400]
+    return log_path, None
+
+
 def editor_not_running_text(evidence, detail=None):
     """EDITOR_NOT_RUNNING text. Only the never-started (or unknown) case prescribes editor_start:
     for an editor that served and died, a shared editor's owner decides, and a restart by any
@@ -4723,6 +4752,7 @@ class Proxy:
         elapses. Poll the child so a boot crash fails fast; never kill a still-starting child.
         launch_lock is released as soon as the editor's log shows it past CEF initialization."""
         log_path = _abslog_path(extra_args)
+        launched_at = time.time()
         timeout = self.start_timeout if timeout is None else timeout
         start = time.monotonic()
         deadline = start + timeout
@@ -4748,11 +4778,18 @@ class Proxy:
                         "exitCode": code,
                         "commandLine": cmdline,
                     }
-                    if log_path:
-                        structured["logPath"] = log_path
+                    exit_log, cause = startup_exit_evidence(
+                        resolve_uproject(self.uproject, self.port_file, __file__, os.path.exists),
+                        log_path, launched_at)
+                    structured.update(logPath=exit_log, cause=cause)
                     return self._start_result(
                         "EDITOR_EXITED_BEFORE_READY: editor (pid %d) exited with code %s before "
-                        "answering RPCs.\nCommand: %s" % (proc.pid, code, cmdline),
+                        "answering RPCs.%s%s\nCommand: %s" % (
+                            proc.pid, code,
+                            " Cause in its log: %s." % cause if cause else "",
+                            " Log: %s." % exit_log if exit_log else
+                            " No log of this launch was found under Saved/Logs.",
+                            cmdline),
                         structured, is_error=True)
                 url = self._resolve_url()
                 wait_state, wait_detail = (

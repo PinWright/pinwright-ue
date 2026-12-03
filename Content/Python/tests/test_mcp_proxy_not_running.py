@@ -206,6 +206,26 @@ class EditorNotRunningEvidenceTest(unittest.TestCase):
         self.assertIn("ended early", text)
         self.assertIn("system.job_status", text)
 
+    def test_startup_exit_names_the_launch_log_and_its_cause(self):
+        # The previous editor still holds Demo.log, so the new one wrote Demo_2.log (#314).
+        project = os.path.join(self.root, "Demo.uproject")
+        self._log(self.log, "LogInit: an older editor\n", opened_offset=-3600)
+        second = os.path.join(self.root, "Saved", "Logs", "Demo_2.log")
+        self._log(second, WINDOWS_CRASH, opened_offset=0)
+        log_path, cause = mcp_proxy.startup_exit_evidence(project, None, time.time() - 1)
+        self.assertEqual(log_path, second)
+        self.assertIn("EXCEPTION_ACCESS_VIOLATION", cause)
+        self.assertIn("at UUserWidget::RebuildWidget", cause)
+
+    def test_startup_exit_without_a_crash_block_quotes_the_last_error_line(self):
+        abslog = os.path.join(self.root, "custom.log")
+        self._write(abslog, "LogInit: starting\n"
+                            "[2026.12.03-10.00.00:000][  0]LogVulkanRHI: Error: Out of device memory\n"
+                            "LogExit: shutting down\n")
+        log_path, cause = mcp_proxy.startup_exit_evidence(None, abslog, time.time())
+        self.assertEqual(log_path, abslog)
+        self.assertIn("Out of device memory", cause)
+
     def test_no_port_file_configured_keeps_generic_text(self):
         self.assertEqual(
             mcp_proxy.editor_not_running_text(None, "x"),
