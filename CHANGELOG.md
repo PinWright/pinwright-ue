@@ -2,6 +2,9 @@
 
 ## 1.0.0
 
+- Fixed: an instance started by `editor_instance_start` / CLI `start` with `-UserDir=<dir>` is
+  found by `list`, `call` and `stop`: its instance file under `<dir>/Saved/` is read through the
+  name record (#486).
 - Fixed: `drive.click`, `drive.drag` and `editor.simulate_input` `mouse_click` send a release that
   reports the button up (and a press that reports it down), as a real click does. The release still
   listed the button as held, so a PIE game viewport kept the mouse capture and the next click on a

@@ -138,6 +138,28 @@ class InstanceToolsTests(unittest.TestCase):
         with open(os.path.join(self.pw, "cli-names", "play1.json")) as fh:
             self.assertEqual(json.load(fh)["pid"], os.getpid())
 
+    def test_an_instance_launched_with_user_dir_is_found_under_that_dir(self):
+        # -UserDir moves FPaths::ProjectSavedDir, so the instance file lands under <dir>/Saved.
+        def start(endpoint, args, launched_by):
+            pid = endpoint.launched_pid = os.getpid()
+            endpoint.on_spawn(pid)
+            path = os.path.join(self.root, "Client2", "Saved", "PinWright", "instances",
+                                "%d.json" % pid)
+            os.makedirs(os.path.dirname(path))
+            with open(path, "w") as fh:
+                json.dump({"pid": pid, "port": 27311, "token": "t", "kind": "game",
+                           "project": self.project}, fh)
+            return {"content": [], "structuredContent": {"success": True}, "isError": False}
+
+        with mock.patch.object(mcp_proxy.Proxy, "_editor_start", autospec=True,
+                               side_effect=start):
+            result = self._tool("editor_instance_start", {
+                "name": "client2", "mode": "offscreen", "reason": "r", "game": True,
+                "extra_args": ["-UserDir=Client2"]})["result"]
+        self.assertEqual(result["structuredContent"]["port"], 27311)
+        found = mcp_proxy.select_instance(mcp_proxy.load_instances(self.project), name="client2")
+        self.assertEqual(found["port"], 27311)
+
     def test_instance_stop_quits_through_editor_quit_and_never_kills(self):
         self._instance(40007, name="play1")
         quit_ok = {"jsonrpc": "2.0", "id": 1, "result": OK}

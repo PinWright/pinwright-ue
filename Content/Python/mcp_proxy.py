@@ -2944,16 +2944,33 @@ def _user_settings_dir():
     return os.path.join(os.path.expanduser("~"), ".config", "Epic")
 
 
-def _instance_dirs(project):
+def _user_dir_arg(extra_args, project):
+    """FPaths::ProjectUserDir from a -UserDir=<dir> launch argument (relative to the project
+    directory, as the engine resolves it), or None."""
+    for arg in extra_args or []:
+        if arg.lower().startswith("-userdir="):
+            value = arg.split("=", 1)[1].strip().strip('"')
+            return os.path.abspath(os.path.join(os.path.dirname(project), value)) if value else None
+    return None
+
+
+def _instance_dirs(project, start_ms_fn=pinwright_supervisor.process_start_ms):
     """(directory, shared) for each place a process of project writes its instance file: the
-    project's Saved/, and, for a process launched with -SaveToUserDir, FPaths::ProjectUserDir's
-    <UserSettingsDir>/<ProjectName>/Saved/. The second is shared by every checkout with the same
-    project name, so its files count only when their `project` is this one."""
+    project's Saved/; for a process launched with -SaveToUserDir, FPaths::ProjectUserDir's
+    <UserSettingsDir>/<ProjectName>/Saved/; and for one editor_instance_start launched with
+    -UserDir=<dir>, <dir>/Saved/ (from its live name record). The last two may hold other
+    checkouts' files, so their files count only when their `project` is this one."""
     dirs = [(os.path.join(_pinwright_dir(project), "instances"), False)]
     user_dir = _user_settings_dir()
     if user_dir:
         name = os.path.splitext(os.path.basename(project))[0]
         dirs.append((os.path.join(user_dir, name, "Saved", "PinWright", "instances"), True))
+    for path in glob.glob(os.path.join(_names_dir(project), "*.json")):
+        record = _read_live_record(path, start_ms_fn)
+        if record and isinstance(record.get("userDir"), str):
+            directory = (os.path.join(record["userDir"], "Saved", "PinWright", "instances"), True)
+            if directory not in dirs:
+                dirs.append(directory)
     return dirs
 
 
@@ -2993,7 +3010,7 @@ def load_instances(project, start_ms_fn=pinwright_supervisor.process_start_ms):
     gateway_port = _read_gateway_port(os.path.dirname(project))
     names = load_names(project, start_ms_fn)
     out = []
-    files = [(path, shared) for directory, shared in _instance_dirs(project)
+    files = [(path, shared) for directory, shared in _instance_dirs(project, start_ms_fn)
              for path in glob.glob(os.path.join(directory, "*.json"))]
     for path, shared in sorted(
             files, key=lambda f: (os.path.getmtime(f[0]) if os.path.exists(f[0]) else 0, f[0])):
@@ -4635,6 +4652,7 @@ class Proxy:
         def on_spawn(pid):
             _write_json(record_path, {
                 "name": name, "pid": pid, "mode": args.get("mode"), "kind": kind,
+                "userDir": _user_dir_arg(extra, uproject),
                 "reason": args.get("reason"), "logPath": _abslog_path(extra),
                 "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
 
