@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
 #include "Handlers/Drive/DriveInput.h"
+#include "Misc/EngineVersionComparison.h"
 
 #include "Containers/Ticker.h"
 #include "Dispatch/PinWrightWorld.h"
@@ -281,11 +282,17 @@ namespace DriveInputButtons
     // release that still reports it held keeps a game viewport's mouse capture
     // (FSceneViewport::OnMouseButtonUp releases only when no button is down), and the next click
     // on a widget over the viewport goes to the scene. Up to UE 5.7 FPointerEvent keeps a POINTER
-    // to the set (5.8 copies it), so the caller binds the result to a local that outlives the
-    // Process*Event call; a temporary would dangle.
-    TSet<FKey> PressedWith(const FSlateApplication& SlateApp, const FKey& Button, bool bDown)
+    // to the set and Process*Event updates Slate's own set before routing, so the event is built on
+    // that live set there: a copy held by anything past this call cannot dangle. From 5.8 the
+    // event copies the set when it is built, so it gets the post-event state up front.
+    const TSet<FKey>& PressedWith(const FSlateApplication& SlateApp, const FKey& Button, bool bDown,
+        TSet<FKey>& Storage)
     {
-        TSet<FKey> Pressed = SlateApp.GetPressedMouseButtons();
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+        return SlateApp.GetPressedMouseButtons();
+#else
+        TSet<FKey>& Pressed = Storage;
+        Pressed = SlateApp.GetPressedMouseButtons();
         if (bDown)
         {
             Pressed.Add(Button);
@@ -295,6 +302,7 @@ namespace DriveInputButtons
             Pressed.Remove(Button);
         }
         return Pressed;
+#endif
     }
 }
 
@@ -449,13 +457,15 @@ bool FDriveInput::ClickAt(const FVector2D& ScreenPos, EDriveMouseButton Button)
     const FVector2D LastPos(SlateApp.GetLastCursorPos());
     const TSharedPtr<FGenericWindow> NativeWindow = ResolveNativeWindowUnder(SlateApp, ScreenPos);
 
-    const TSet<FKey> PressedDown = DriveInputButtons::PressedWith(SlateApp, ButtonKey, /*bDown=*/true);
+    TSet<FKey> PressedDownStorage;
+    const TSet<FKey>& PressedDown = DriveInputButtons::PressedWith(SlateApp, ButtonKey, /*bDown=*/true, PressedDownStorage);
     FPointerEvent DownEvent(UserIdx, FSlateApplication::CursorPointerIndex,
         ScreenPos, LastPos, PressedDown,
         ButtonKey, 0.0f, FModifierKeysState());
     SlateApp.ProcessMouseButtonDownEvent(NativeWindow, DownEvent);
 
-    const TSet<FKey> PressedUp = DriveInputButtons::PressedWith(SlateApp, ButtonKey, /*bDown=*/false);
+    TSet<FKey> PressedUpStorage;
+    const TSet<FKey>& PressedUp = DriveInputButtons::PressedWith(SlateApp, ButtonKey, /*bDown=*/false, PressedUpStorage);
     FPointerEvent UpEvent(UserIdx, FSlateApplication::CursorPointerIndex,
         ScreenPos, LastPos, PressedUp,
         ButtonKey, 0.0f, FModifierKeysState());
@@ -602,7 +612,8 @@ bool FDriveInput::DragFromTo(const FVector2D& From, const FVector2D& To, int32 D
     DispatchMouseMove(SlateApp, From);
     const TSharedPtr<FGenericWindow> NativeWindow = ResolveNativeWindowUnder(SlateApp, From);
 
-    const TSet<FKey> PressedDown = DriveInputButtons::PressedWith(SlateApp, EKeys::LeftMouseButton, /*bDown=*/true);
+    TSet<FKey> PressedDownStorage;
+    const TSet<FKey>& PressedDown = DriveInputButtons::PressedWith(SlateApp, EKeys::LeftMouseButton, /*bDown=*/true, PressedDownStorage);
     FPointerEvent DownEvent(UserIdx, FSlateApplication::CursorPointerIndex,
         From, FVector2D(SlateApp.GetLastCursorPos()), PressedDown,
         EKeys::LeftMouseButton, 0.0f, FModifierKeysState());
@@ -624,7 +635,8 @@ bool FDriveInput::DragFromTo(const FVector2D& From, const FVector2D& To, int32 D
         PrevPos = StepPos;
     }
 
-    const TSet<FKey> PressedUp = DriveInputButtons::PressedWith(SlateApp, EKeys::LeftMouseButton, /*bDown=*/false);
+    TSet<FKey> PressedUpStorage;
+    const TSet<FKey>& PressedUp = DriveInputButtons::PressedWith(SlateApp, EKeys::LeftMouseButton, /*bDown=*/false, PressedUpStorage);
     FPointerEvent UpEvent(UserIdx, FSlateApplication::CursorPointerIndex,
         To, PrevPos, PressedUp,
         EKeys::LeftMouseButton, 0.0f, FModifierKeysState());
