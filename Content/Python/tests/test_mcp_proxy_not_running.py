@@ -166,6 +166,46 @@ class EditorNotRunningEvidenceTest(unittest.TestCase):
         self.assertTrue(session["killedExternally"])
         self.assertTrue(text.startswith("EDITOR_NOT_RUNNING (killed externally)"), text)
 
+    def _broken_stream(self, *states):
+        """_relay_stream over a socket reset, with the probe answering states in turn."""
+        proxy = Proxy(URL, 0.1, 0.1, 0.1, None, self.port_file)
+
+        def reset():
+            raise ConnectionResetError(10054, "connection reset by peer")
+
+        with mock.patch.object(proxy, "_probe_state",
+                               side_effect=[(state, None) for state in states]), \
+                mock.patch.object(proxy._shutdown_requested, "wait", return_value=False):
+            return proxy._relay_stream(reset, 7, URL)["result"]
+
+    def test_stream_broken_by_a_crash_reports_the_crash_not_a_running_job(self):
+        self._write(self.port_file, "27145")
+        self._log(self.log, WINDOWS_CRASH)
+        # A dying process can hold the port for a moment before it refuses connections.
+        result = self._broken_stream("unresponsive", "not_running")
+        self.assertEqual(result["structuredContent"]["error"], "EDITOR_NOT_RUNNING")
+        text = result["content"][0]["text"]
+        self.assertTrue(text.startswith("EDITOR_NOT_RUNNING (crashed)"), text)
+        self.assertIn("the editor exited or crashed while this call ran", text)
+        self.assertIn("connection reset by peer", text)
+        self.assertNotIn("system.job_status", text)
+
+    def test_stream_broken_by_an_editor_stuck_in_its_crash_handler_reports_the_crash(self):
+        # The process keeps the port while its crash handler runs, so it never refuses.
+        self._write(self.port_file, "27145")
+        self._log(self.log, LINUX_CRASH)
+        result = self._broken_stream("unresponsive")
+        text = result["content"][0]["text"]
+        self.assertTrue(text.startswith("EDITOR_NOT_RUNNING (crashed)"), text)
+        self.assertIn("at UUserWidget::RebuildWidget", text)
+
+    def test_stream_broken_while_the_editor_still_answers_points_at_the_job(self):
+        result = self._broken_stream("alive")
+        self.assertTrue(result["isError"])
+        text = result["content"][0]["text"]
+        self.assertIn("ended early", text)
+        self.assertIn("system.job_status", text)
+
     def test_no_port_file_configured_keeps_generic_text(self):
         self.assertEqual(
             mcp_proxy.editor_not_running_text(None, "x"),

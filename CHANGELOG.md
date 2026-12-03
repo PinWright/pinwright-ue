@@ -2,6 +2,13 @@
 
 ## 1.0.0
 
+- Fixed: a streamed `call` whose editor exits or crashes mid-call now returns `EDITOR_NOT_RUNNING`
+  with the crash evidence (reason, frame, log) instead of "stream ended early ... may still be
+  running, poll system.job_status"; an editor stuck in its crash handler is recognised by the crash
+  block in its log (#452, #322).
+- Changed: `slot_wait` on `editor_start` / `editor_run_tests`, now also accepted by
+  `editor_instance_start`, waits out `LAUNCH_MEMORY_LOW` and `EDITOR_LIMIT_REACHED` as well,
+  re-checking every 10 s within the same budget (#487).
 - Fixed: `property.set` / `widget.set` store `INVTEXT("x")` as culture-invariant text that replaces
   any existing namespace/key and reads back as `INVTEXT("x")`; it was refused on text with no
   identity and silently re-keyed otherwise. The BPIR decompiler emits `INVTEXT` for an invariant pin

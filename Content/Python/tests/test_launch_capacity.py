@@ -106,6 +106,27 @@ class LaunchCapacityGuardTest(_Env):
         self.env(PINWRIGHT_MAX_EDITORS=2)
         self.assertIsNone(_proxy()._launch_capacity_guard("suite"))
 
+    def _waited_guard(self, available_gib_per_round, wait_until):
+        rounds = iter(available_gib_per_round)
+        proxy = _proxy()
+        with mock.patch.object(pinwright_supervisor, "available_memory_bytes",
+                               side_effect=lambda: (int(next(rounds) * GIB), None)), \
+                mock.patch.object(proxy._shutdown_requested, "wait", return_value=False) as wait:
+            return proxy._launch_capacity_guard("editor", wait_until=wait_until), wait
+
+    def test_slot_wait_waits_until_memory_frees_up(self):
+        self.memory(available_gib=0)  # total_physical_bytes; available comes per round below
+        result, wait = self._waited_guard([2, 4, 40], wait_until=mcp_proxy.time.monotonic() + 600)
+        self.assertIsNone(result)
+        self.assertEqual(wait.call_count, 2)
+
+    def test_slot_wait_still_refuses_once_its_budget_is_spent(self):
+        self.memory(available_gib=0)
+        result, wait = self._waited_guard([2], wait_until=mcp_proxy.time.monotonic() - 1)
+        self.assertEqual(result["structuredContent"]["error"], "LAUNCH_MEMORY_LOW")
+        self.assertIn("pass slot_wait", result["content"][0]["text"])
+        wait.assert_not_called()
+
     def test_available_memory_reads_memavailable(self):
         with tempfile.TemporaryDirectory() as temp:
             path = os.path.join(temp, "meminfo")
@@ -155,6 +176,14 @@ class LaunchCapacityWiringTest(_Env):
 
     def test_editor_build(self):
         self.refused(lambda p: p._editor_build({"reason": REASON}), "build")
+
+    def test_editor_instance_start_forwards_slot_wait(self):
+        proxy = _proxy(self.uproject)
+        with mock.patch.object(mcp_proxy.Endpoint, "_editor_start",
+                               return_value=self.REFUSAL) as start:
+            proxy._editor_instance_start({"name": "second", "mode": "offscreen",
+                                          "reason": REASON, "slot_wait": 30})
+        self.assertEqual(start.call_args[0][0]["slot_wait"], 30)
 
 
 class SlotOwnerTest(_Env):

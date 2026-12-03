@@ -155,6 +155,10 @@ STREAM_READ_TIMEOUT = 120.0
 # cancel the job. Other calls never wait on it (serve_stdio relays concurrently).
 STREAM_MAX_SECONDS = 1800.0
 
+# How long a broken stream keeps probing the port before concluding the editor still runs. A
+# process writing its crash dump can hold the port briefly; an exited one refuses at once.
+STREAM_EXIT_PROBE_SECONDS = 10.0
+
 # Cold-start fallback for tools/list (the gateway exposes a single generic `call`
 # tool). Mirrors BuildCallToolDescriptor() in McpRequestCore.cpp. Overwritten by the
 # editor's real tools/list once it is reachable.
@@ -315,10 +319,12 @@ EDITOR_START_TOOL = {
             "slot_wait": {
                 "type": "number",
                 "description": (
-                    "Seconds (0-3600, default 0) to wait for an editor already answering this "
-                    "checkout's MCP port to exit before refusing with EDITOR_ALREADY_RUNNING, "
-                    "whose owner field names that editor (pid, launchedBy, reason, mode, "
-                    "startTime, logPath, commandLine)."
+                    "Seconds (0-3600, default 0) to wait for the launch to become possible "
+                    "before refusing: for an editor already answering this checkout's MCP port "
+                    "to exit (else EDITOR_ALREADY_RUNNING, whose owner field names that editor: "
+                    "pid, launchedBy, reason, mode, startTime, logPath, commandLine), then for "
+                    "enough free memory and a free editor slot (else LAUNCH_MEMORY_LOW or "
+                    "EDITOR_LIMIT_REACHED)."
                 ),
             },
             "timeout": {
@@ -477,10 +483,12 @@ EDITOR_RUN_TESTS_TOOL = {
             "slot_wait": {
                 "type": "number",
                 "description": (
-                    "Seconds (0-3600, default 0) to wait for an editor already answering this "
-                    "checkout's MCP port to exit before refusing with EDITOR_ALREADY_RUNNING, "
-                    "whose owner field names that editor (pid, launchedBy, reason, mode, "
-                    "startTime, logPath, commandLine)."
+                    "Seconds (0-3600, default 0) to wait for the launch to become possible "
+                    "before refusing: for an editor already answering this checkout's MCP port "
+                    "to exit (else EDITOR_ALREADY_RUNNING, whose owner field names that editor: "
+                    "pid, launchedBy, reason, mode, startTime, logPath, commandLine), then for "
+                    "enough free memory and a free editor slot (else LAUNCH_MEMORY_LOW or "
+                    "EDITOR_LIMIT_REACHED)."
                 ),
             },
         },
@@ -640,6 +648,10 @@ EDITOR_INSTANCE_START_TOOL = {
             "map": {"type": "string", "description": "Startup map; same as editor_start's map."},
             "timeout": {"type": "number",
                         "description": "Readiness ceiling in seconds; same as editor_start's."},
+            "slot_wait": {"type": "number",
+                          "description": "Seconds (0-3600, default 0) to wait for enough free "
+                                         "memory and a free editor slot (and an explicit port to "
+                                         "free up) before refusing; same as editor_start's."},
             "extra_args": {"type": "array", "items": {"type": "string"},
                            "description": "Extra switches, appended verbatim."},
         },
@@ -3383,7 +3395,19 @@ class Proxy:
             owner = on_port[0] if len(on_port) == 1 else None
         return {key: owner[key] for key in _OWNER_FIELDS} if owner else None
 
-    def _launch_capacity_guard(self, kind, rows=None):
+    def _launch_capacity_guard(self, kind, rows=None, wait_until=None):
+        """_launch_capacity_check, repeated every 10 s until it passes or the monotonic
+        wait_until passes (slot_wait), so a caller does not poll a busy machine by hand."""
+        while True:
+            refusal = self._launch_capacity_check(kind, rows)
+            remaining = (wait_until or 0) - time.monotonic()
+            if refusal is None or remaining <= 0:
+                return refusal
+            if self._shutdown_requested.wait(min(10.0, remaining)):
+                return refusal
+            rows = None  # a fresh census each round
+
+    def _launch_capacity_check(self, kind, rows=None):
         """Machine-wide refusal before a launch of kind (editor | suite | build), or None
         (F-memory-aware-editor-launch). EDITOR_LIMIT_REACHED: $PINWRIGHT_MAX_EDITORS (unset or 0
         = no cap) PinWright-launched editors already run, any checkout; builds launch no editor.
@@ -3411,7 +3435,8 @@ class Proxy:
         if kind != "build" and max_editors > 0 and len(ours) >= max_editors:
             return self._start_result(
                 "EDITOR_LIMIT_REACHED: %d PinWright-launched editor(s) already run on this "
-                "machine, the %s=%d cap; nothing was started. Running: %s."
+                "machine, the %s=%d cap; nothing was started (slot_wait waits for one to exit). "
+                "Running: %s."
                 % (len(ours), MAX_EDITORS_ENV, max_editors, listed()),
                 {"error": "EDITOR_LIMIT_REACHED", "maxEditors": max_editors,
                  "running": running()}, is_error=True)
@@ -3435,8 +3460,8 @@ class Proxy:
             return None
         return self._start_result(
             "LAUNCH_MEMORY_LOW: %s; this %s launch expects to peak near %.1f GiB and %s=%.1f GiB "
-            "must stay free, so %.1f GiB is needed. Nothing was started. Close an editor or wait "
-            "for a run to finish. Running editors: %s."
+            "must stay free, so %.1f GiB is needed. Nothing was started. Close an editor, wait "
+            "for a run to finish, or pass slot_wait to wait for the memory. Running editors: %s."
             % (", ".join("%s is %.1f GiB" % (name, value / _GIB) for name, value in short), kind,
                peak / _GIB, LAUNCH_RESERVE_ENV, reserve_gib, need / _GIB, listed()),
             {"error": "LAUNCH_MEMORY_LOW", "kind": kind, "availableBytes": available,
@@ -3461,6 +3486,14 @@ class Proxy:
                 "wait 'exit', which waits for the process without a cutoff.",
                 {"error": "INVALID_ARGUMENTS", "param": "timeout"}, is_error=True)
         return seconds, None
+
+    @staticmethod
+    def _slot_wait_deadline(args):
+        """Monotonic end of args' slot_wait (validated by _wait_for_free_slot), for the guards
+        that follow it to share one budget."""
+        seconds = args.get("slot_wait", 0) if isinstance(args, dict) else 0
+        valid = not isinstance(seconds, bool) and isinstance(seconds, (int, float))             and 0 <= seconds <= SLOT_WAIT_MAX
+        return time.monotonic() + (seconds if valid else 0)
 
     def _wait_for_free_slot(self, args):
         """Error result for a bad slot_wait, else None after waiting up to slot_wait seconds
@@ -3644,8 +3677,9 @@ class Proxy:
         allow_build_error = self._allow_build_error(args, mode)
         if allow_build_error is not None:
             return allow_build_error
+        wait_until = self._slot_wait_deadline(args)
         guard_result = (self._wait_for_free_slot(args) or self._editor_process_guard()
-                        or self._launch_capacity_guard("editor"))
+                        or self._launch_capacity_guard("editor", wait_until=wait_until))
         if guard_result is not None:
             return guard_result
 
@@ -4023,13 +4057,14 @@ class Proxy:
                                       is_error=True)
         test_filter = args["filter"].strip()
 
+        wait_until = self._slot_wait_deadline(args)
         slot_error = self._wait_for_free_slot(args)
         if slot_error is not None:
             return slot_error
         editor_guard, guard_result = self._run_tests_guard()
         if guard_result is not None:
             return guard_result
-        capacity_error = self._launch_capacity_guard("suite")
+        capacity_error = self._launch_capacity_guard("suite", wait_until=wait_until)
         if capacity_error is not None:
             return capacity_error
 
@@ -4605,7 +4640,7 @@ class Proxy:
 
         endpoint = self._instance_endpoint(uproject, find=find, on_spawn=on_spawn,
                                            url=_instance_url(port) if port else None)
-        start_args = {key: args[key] for key in ("mode", "reason", "map", "timeout")
+        start_args = {key: args[key] for key in ("mode", "reason", "map", "timeout", "slot_wait")
                       if key in args}
         start_args["extra_args"] = extra
         result = endpoint._editor_start(start_args, launched_by=launched_by)
@@ -4873,7 +4908,8 @@ class Proxy:
         frames to stdout in between. A broken stream (socket error / EOF before
         the terminal frame) degrades to the same graceful in-band tool error the
         buffered path uses, pointing at system.job_status so the still-running
-        job can be polled. So does a stream still open after stream_max_seconds,
+        job can be polled, unless the editor stopped listening (it exited mid-call:
+        EDITOR_NOT_RUNNING). So does a stream still open after stream_max_seconds,
         or one outliving the client (EOF on stdin)."""
         ticket_id = None
         deadline = time.monotonic() + self.stream_max_seconds
@@ -4910,6 +4946,10 @@ class Proxy:
                 log("stream id=%s abandoned: %s (ticket %s)" % (msg_id, abandoned[0], ticket_id))
         except Exception as exc:
             detail = "stream read failed: %s" % exc
+        if not abandoned:
+            exited = self._editor_exited_during_call(url, detail)
+            if exited is not None:
+                return _result(msg_id, exited)
         ticket_hint = (" The job's ticket_id is %s." % ticket_id) if ticket_id else ""
         return _result(msg_id, {
             "content": [{
@@ -4920,6 +4960,25 @@ class Proxy:
             }],
             "isError": True,
         })
+
+    def _editor_exited_during_call(self, url, detail):
+        """EDITOR_NOT_RUNNING result when, within STREAM_EXIT_PROBE_SECONDS of a broken stream,
+        the editor stops listening or stops answering with a crash block in its log (a crashed
+        process can sit in its crash handler for minutes), else None. A stream that breaks
+        because the editor died must not read as a job still running."""
+        deadline = time.monotonic() + STREAM_EXIT_PROBE_SECONDS
+        while True:
+            state, _ = self._probe_state(url)
+            if state == "not_running" or (state == "unresponsive" and (
+                    self._last_session() or {}).get("state") == "crashed"):
+                return self._editor_unavailable_result("EDITOR_NOT_RUNNING", url=url, detail=(
+                    "the editor exited or crashed while this call ran (%s), so the call did "
+                    "not finish; this call may have crashed it: read Saved/Crashes and the "
+                    "editor log before repeating it" % detail))
+            if state != "unresponsive" or time.monotonic() >= deadline:
+                return None
+            if self._shutdown_requested.wait(1.0):
+                return None
 
     def refresh_tools(self):
         """Best-effort pull of the real tools/list from the editor; cache it. Falls
