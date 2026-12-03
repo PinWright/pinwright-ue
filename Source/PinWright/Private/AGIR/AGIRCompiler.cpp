@@ -1197,8 +1197,7 @@ FAGIRCompileResult ResolvePendingPoseWires(
         const FAGIRPinResolver::FWireResult WireResult = FAGIRPinResolver::WirePoseInput(
                 Wire.DownstreamNode,
                 Wire.InputPinName,
-                UpstreamAnim,
-                FName(TEXT("Pose")));
+                UpstreamAnim);
         if (!WireResult.IsSuccess())
         {
             const FString WireErrorCode =

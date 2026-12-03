@@ -20,6 +20,13 @@
   `unbuiltLightingObjects` and a `previewShadowsWarning` naming the remedies.
 - Docs: `safe-mutation-save` says throwaway actors go in a `/Temp` scratch level, not the startup
   map.
+- Fixed: `anim.compile_agir` wires a pose input from a node whose pose output is not named `Pose`,
+  such as `LocalToComponentSpace`'s `ComponentPose`; `ComponentPose: %cs` failed with
+  `AGIR_INVALID_PIN_REFERENCE` and the link had to be made by hand (#494).
+- Fixed: a successful `blueprint.compile` marks the package dirty, so a plain `asset.save` writes
+  it. The engine restores the pre-compile dirty flag, so a class change the compile absorbed (a
+  parent's new UPROPERTY) was reported `alreadyCurrent` and stayed unsaved until `force: true`
+  (#495).
 - Fixed: a streamed `call` whose editor exits or crashes mid-call now returns `EDITOR_NOT_RUNNING`
   with the crash evidence (reason, frame, log) instead of "stream ended early ... may still be
   running, poll system.job_status"; an editor stuck in its crash handler is recognised by the crash

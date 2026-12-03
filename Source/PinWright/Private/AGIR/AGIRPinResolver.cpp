@@ -60,8 +60,7 @@ UEdGraphNode* FAGIRPinResolver::ResolveReference(
 FAGIRPinResolver::FWireResult FAGIRPinResolver::WirePoseInput(
     UAnimGraphNode_Base* DownstreamNode,
     FName InputPinName,
-    UAnimGraphNode_Base* UpstreamNode,
-    FName OutputPinName)
+    UAnimGraphNode_Base* UpstreamNode)
 {
     if (!DownstreamNode || !UpstreamNode)
     {
@@ -69,7 +68,17 @@ FAGIRPinResolver::FWireResult FAGIRPinResolver::WirePoseInput(
     }
 
     UEdGraphPin* InPin = DownstreamNode->FindPin(InputPinName);
-    UEdGraphPin* OutPin = UpstreamNode->FindPin(OutputPinName);
+    // AGIR text names only the input pin, so take the upstream's pose output by type: most nodes
+    // call it "Pose", but LocalToComponentSpace calls it "ComponentPose".
+    UEdGraphPin* OutPin = nullptr;
+    for (UEdGraphPin* Pin : UpstreamNode->Pins)
+    {
+        if (Pin && Pin->Direction == EGPD_Output && UAnimationGraphSchema::IsPosePin(Pin->PinType))
+        {
+            OutPin = Pin;
+            break;
+        }
+    }
     if (!InPin || !OutPin)
     {
         return MakeError(TEXT("AGIR_INVALID_PIN_REFERENCE"), TEXT("Pose input or output pin was not found."));

@@ -36,14 +36,13 @@ public:
         const FAGIRPinReference& Ref,
         const TMap<FString, UEdGraphNode*>& Symbols);
 
-    // Creates a pose-link connection between an upstream node's output pin and
-    // a downstream node's input pin. On failure FWireResult::ErrorCode is one of
+    // Creates a pose-link connection between an upstream node's pose output pin
+    // (found by type, whatever its name) and a downstream node's input pin. On failure FWireResult::ErrorCode is one of
     // AGIR_INVALID_PIN_REFERENCE / AGIR_SYMBOL_NOT_FOUND / AGIR_POSE_TYPE_MISMATCH
     // (schema rejected the pair) / AGIR_POSE_CONNECT_FAILED (schema accepted
     // but TryCreateConnection still failed). IsSuccess() is true on success.
     static FWireResult WirePoseInput(
         UAnimGraphNode_Base* DownstreamNode,
         FName InputPinName,
-        UAnimGraphNode_Base* UpstreamNode,
-        FName OutputPinName);
+        UAnimGraphNode_Base* UpstreamNode);
 };

@@ -251,8 +251,7 @@ bool CompileSampleGraph(
         const FAGIRPinResolver::FWireResult WireResult = FAGIRPinResolver::WirePoseInput(
                 Wire.DownstreamNode,
                 Wire.InputPinName,
-                UpstreamAnim,
-                FName(TEXT("Pose")));
+                UpstreamAnim);
         if (!WireResult.IsSuccess())
         {
             OutResult = FAGIRCompileResult::MakeError(

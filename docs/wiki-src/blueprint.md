@@ -510,7 +510,7 @@ Compile All), and the toolkit rebuilds it on its next tick. No caller action is 
 is no `EDITOR_OPEN` refusal: the visible effect is the Designer preview rebuilding, exactly as it
 does when a human presses Compile.
 
-`blueprint.compile` is compile-only — it validates the graph in memory and never writes to disk. To persist a successfully compiled Blueprint, call [`asset.save`](asset.md) afterward; it runs the same Blueprint integrity gate at the save choke point and refuses to write a corrupt graph. (The former `saveAfterCompile` flag was removed; persistence and its integrity gate now live on the universal save path.) Callers must check `status` (or the `errors` array), not just `compiled`, to detect genuine failures — earlier behavior reported `compiled: true` unconditionally and masked BP compilation errors.
+`blueprint.compile` is compile-only — it validates the graph in memory and never writes to disk. To persist a successfully compiled Blueprint, call [`asset.save`](asset.md) afterward; it runs the same Blueprint integrity gate at the save choke point and refuses to write a corrupt graph. A successful compile marks the package dirty, so that plain `asset.save` writes it: the engine restores the pre-compile dirty flag, which left a class change absorbed by the compile (a parent's new UPROPERTY) unsaved behind an `alreadyCurrent`. A compile of an unchanged Blueprint therefore also leaves it dirty. (The former `saveAfterCompile` flag was removed; persistence and its integrity gate now live on the universal save path.) Callers must check `status` (or the `errors` array), not just `compiled`, to detect genuine failures — earlier behavior reported `compiled: true` unconditionally and masked BP compilation errors.
 
 ### blueprint.compile_batch
 
