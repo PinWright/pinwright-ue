@@ -10,10 +10,11 @@
   listed the button as held, so a PIE game viewport kept the mouse capture and the next click on a
   widget over it went to the scene (#488).
 - Fixed: level-viewport captures (`camera.orbit_shots`, `camera.frame_actor`,
-  `render.capture_*`) register the capture pose with the texture streamer and wait up to 10 s for
-  its requests, as the engine's automation screenshots do; they drew low mips in an offscreen
-  editor. New `viewport.textureStreaming` block (`pendingRequests`, `texturesCompiling`, `waitMs`,
-  `streamingWarning`) (#393).
+  `render.capture_*`) wait up to 30 s for async asset compiles (a mesh spawned a call earlier was
+  missing from the frame) and then register the capture pose with the texture streamer and wait up
+  to 10 s for its requests, as the engine's automation screenshots do; they drew low mips in an
+  offscreen editor. New `viewport.textureStreaming` block (`assetsCompiling`, `pendingRequests`,
+  `compileWaitMs`, `waitMs`, `streamingWarning`) (#393).
 - Added: `hideEditorSprites` also clears the "Preview" text that unbuilt stationary/static lights
   stamp into shadows; `viewport.editorSprites` reports `previewShadowsIndicator`,
   `unbuiltLightingObjects` and a `previewShadowsWarning` naming the remedies.

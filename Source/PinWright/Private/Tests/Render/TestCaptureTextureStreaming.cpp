@@ -44,6 +44,18 @@ bool FCaptureTextureStreamingReportTest::RunTest(const FString& Parameters)
 
     {
         FViewportCaptureOutput Capture;
+        Capture.bTextureStreamingEnabled = true;
+        Capture.AssetsCompiling = 2;
+        const TSharedPtr<FJsonObject> Streaming =
+            MakeViewportInfoObject(Capture)->GetObjectField(TEXT("textureStreaming"));
+        TestEqual(TEXT("assetsCompiling is reported"),
+            static_cast<int32>(Streaming->GetNumberField(TEXT("assetsCompiling"))), 2);
+        TestTrue(TEXT("assets still compiling carry a streamingWarning"),
+            Streaming->HasField(TEXT("streamingWarning")));
+    }
+
+    {
+        FViewportCaptureOutput Capture;
         Capture.bWarmupMeasured = false;
         TestFalse(TEXT("a backend that ran no settle loop publishes no streaming block"),
             MakeViewportInfoObject(Capture)->HasField(TEXT("textureStreaming")));

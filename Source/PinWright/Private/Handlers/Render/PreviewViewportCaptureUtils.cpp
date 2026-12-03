@@ -45,7 +45,7 @@
 // IStreamingManager: the capture registers its own view and waits for the mips it needs.
 #include "ContentStreaming.h"
 #include "Misc/EngineVersionComparison.h"
-#include "TextureCompiler.h"
+#include "AssetCompilingManager.h"
 #include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 // GetCachedScalabilityCVars() -- the struct the renderer actually reads its ViewDistanceScale
@@ -183,7 +183,29 @@ namespace
     void StreamTexturesForCaptureView(FEditorViewportClient& ViewportClient, int32 Width,
         FViewportCaptureOutput& OutCapture)
     {
-        OutCapture.TexturesCompiling = FTextureCompilingManager::Get().GetNumRemainingTextures();
+        // A mesh that is still compiling is not drawn at all and a texture draws a placeholder, so a
+        // capture right after a spawn or an import showed the scene without them. Measured: a mesh
+        // spawned one call earlier was missing from the frame while 4 textures were compiling.
+        // A wait that ran out is not repeated for a minute, so a 24-shot orbit over a cold shader
+        // cache costs one budget, not 24; those shots report what was still compiling instead.
+        static double LastCompileWaitTimeoutSeconds = -1.0e9;
+        FAssetCompilingManager& Compiling = FAssetCompilingManager::Get();
+        const double CompileStartSeconds = FPlatformTime::Seconds();
+        const bool bWaitForCompiles = CompileStartSeconds - LastCompileWaitTimeoutSeconds > 60.0;
+        while (bWaitForCompiles && Compiling.GetNumRemainingAssets() > 0
+            && FPlatformTime::Seconds() - CompileStartSeconds < MaxAssetCompileWaitSeconds)
+        {
+            Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/true);
+            FPlatformProcess::Sleep(0.01f);
+        }
+        Compiling.ProcessAsyncTasks(/*bLimitExecutionTime=*/false);
+        OutCapture.AssetsCompiling = Compiling.GetNumRemainingAssets();
+        if (bWaitForCompiles && OutCapture.AssetsCompiling > 0)
+        {
+            LastCompileWaitTimeoutSeconds = FPlatformTime::Seconds();
+        }
+        OutCapture.AssetCompileWaitMs = (FPlatformTime::Seconds() - CompileStartSeconds) * 1000.0;
+
         FStreamingManagerCollection& Streaming = IStreamingManager::Get();
         OutCapture.bTextureStreamingEnabled = Streaming.IsTextureStreamingEnabled();
         if (!OutCapture.bTextureStreamingEnabled)
@@ -3703,16 +3725,20 @@ TSharedPtr<FJsonObject> MakeViewportInfoObject(const FViewportCaptureOutput& Cap
         TSharedPtr<FJsonObject> Streaming = MakeShared<FJsonObject>();
         Streaming->SetBoolField(TEXT("enabled"), Capture.bTextureStreamingEnabled);
         Streaming->SetNumberField(TEXT("pendingRequests"), Capture.TextureStreamingPending);
-        Streaming->SetNumberField(TEXT("texturesCompiling"), Capture.TexturesCompiling);
+        Streaming->SetNumberField(TEXT("assetsCompiling"), Capture.AssetsCompiling);
+        Streaming->SetNumberField(TEXT("compileWaitMs"), Capture.AssetCompileWaitMs);
+        Streaming->SetNumberField(TEXT("compileWaitBudgetMs"), MaxAssetCompileWaitSeconds * 1000.0);
         Streaming->SetNumberField(TEXT("waitMs"), Capture.TextureStreamingMs);
         Streaming->SetNumberField(TEXT("waitBudgetMs"), MaxTextureStreamingWaitSeconds * 1000.0);
-        if (Capture.TextureStreamingPending > 0 || Capture.TexturesCompiling > 0)
+        if (Capture.TextureStreamingPending > 0 || Capture.AssetsCompiling > 0)
         {
             Streaming->SetStringField(TEXT("streamingWarning"), FString::Printf(
-                TEXT("%d texture/mesh streaming request(s) were still in flight after the %.0f s wait ")
-                TEXT("and %d texture(s) were still compiling, so some surfaces may show low-resolution ")
+                TEXT("%d asset(s) (meshes, textures, shaders) were still compiling after the %.0f s ")
+                TEXT("wait and %d streaming request(s) were still in flight after the %.0f s wait, so a ")
+                TEXT("mesh may be missing, a surface may show a placeholder material or low-resolution ")
                 TEXT("mips. Re-shoot once they finish."),
-                Capture.TextureStreamingPending, MaxTextureStreamingWaitSeconds, Capture.TexturesCompiling));
+                Capture.AssetsCompiling, MaxAssetCompileWaitSeconds, Capture.TextureStreamingPending,
+                MaxTextureStreamingWaitSeconds));
         }
         Viewport->SetObjectField(TEXT("textureStreaming"), Streaming);
     }

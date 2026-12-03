@@ -240,8 +240,10 @@ namespace PinWrightRenderCapture
     // capture verb that hangs is worse than one that reports an unsettled frame.
     constexpr int32 MaxWarmupSettleRounds = 8;
     constexpr double MaxWarmupSettleMs = 1500.0;
-    // Bound on the pre-capture texture streaming wait. A request still in flight after it is
-    // reported (`viewport.textureStreaming.pendingRequests`) rather than waited on.
+    // Bounds on the pre-capture waits: async asset compilation (a mesh still building is not drawn
+    // at all, a texture still building draws a placeholder), then texture streaming. Whatever is
+    // still outstanding after them is reported (`viewport.textureStreaming`) rather than waited on.
+    constexpr double MaxAssetCompileWaitSeconds = 30.0;
     constexpr float MaxTextureStreamingWaitSeconds = 10.0f;
 
     // A scoped view-mode override for one capture. Default-constructed (bRequested false) writes
@@ -1091,13 +1093,15 @@ namespace PinWrightRenderCapture
         bool bPreviewShadowsIndicatorApplied = true;
         int32 UnbuiltLightingObjects = 0;
 
-        // ---- texture streaming for the capture view ----
-        // The capture draws outside the editor's per-viewport update, so its pose is registered
-        // with the streamer and the pending requests are waited on, bounded by
-        // MaxTextureStreamingWaitSeconds. Pending > 0 means some textures may still show low mips.
+        // ---- asset compilation and texture streaming for the capture view ----
+        // Async asset compiles are waited on (MaxAssetCompileWaitSeconds), then the capture pose is
+        // registered with the streamer and its requests are waited on
+        // (MaxTextureStreamingWaitSeconds). AssetsCompiling > 0 means a mesh may be missing or a
+        // surface may show a placeholder; pending > 0 means some textures may still show low mips.
         bool bTextureStreamingEnabled = false;
         int32 TextureStreamingPending = 0;
-        int32 TexturesCompiling = 0;
+        int32 AssetsCompiling = 0;
+        double AssetCompileWaitMs = 0.0;
         double TextureStreamingMs = 0.0;
 
         // ---- the preview-scene rig, reported unconditionally on every capture ----
