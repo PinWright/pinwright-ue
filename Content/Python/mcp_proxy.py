@@ -4686,9 +4686,10 @@ class Proxy:
         if args.get("save") and args.get("discard"):
             return self._start_result("INVALID_ARGUMENTS: save and discard are mutually exclusive.",
                                       {"error": "INVALID_ARGUMENTS"}, is_error=True)
-        if not args.get("instance"):
+        # {} is a valid selector (the primary editor), so only an absent or non-object one is refused.
+        if not isinstance(args.get("instance"), dict):
             return self._start_result(
-                "INVALID_ARGUMENTS: instance {pid|name|port} is required.",
+                "INVALID_ARGUMENTS: instance {pid|name|port}, or {} for the primary editor, is required.",
                 {"error": "INVALID_ARGUMENTS", "param": "instance"}, is_error=True)
         uproject, entry, error = self._select_instance_arg(args["instance"])
         if error is not None:

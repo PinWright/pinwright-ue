@@ -2,6 +2,8 @@
 
 ## 1.0.0
 
+- Fixed: `editor_instance_stop` accepts `instance: {}` for the primary editor, as documented; it
+  was refused as missing (#500).
 - Fixed: an instance started by `editor_instance_start` / CLI `start` with `-UserDir=<dir>` is
   found by `list`, `call` and `stop`: its instance file under `<dir>/Saved/` is read through the
   name record (#486).

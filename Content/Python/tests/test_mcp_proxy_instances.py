@@ -179,6 +179,17 @@ class InstanceToolsTests(unittest.TestCase):
         self.assertTrue(slow["result"]["isError"])
         self.assertEqual(slow["result"]["structuredContent"]["error"], "EDITOR_STOP_TIMEOUT")
 
+    def test_instance_stop_takes_an_empty_selector_as_the_primary_editor(self):
+        os.makedirs(self.pw, exist_ok=True)
+        with open(os.path.join(self.pw, "gateway-port"), "w") as fh:
+            fh.write("40009")
+        with mock.patch.object(mcp_proxy.Endpoint, "rpc", autospec=True, return_value={
+                "jsonrpc": "2.0", "id": 1, "result": OK}) as rpc,                 mock.patch.object(mcp_proxy.Endpoint, "_wait_for_endpoint_down", autospec=True,
+                                  return_value=True):
+            stopped = self._tool("editor_instance_stop", {"instance": {}, "discard": True})
+        self.assertFalse(stopped["result"]["isError"], stopped)
+        self.assertEqual(rpc.call_args_list[0][0][0].url, "http://127.0.0.1:40009/mcp")
+
     def test_instance_stop_relays_a_refused_quit_and_validates_first(self):
         self._instance(40007, name="play1")
         refused = {"content": [{"type": "text", "text": "UNSAVED_CHANGES"}],
