@@ -368,7 +368,19 @@ REGISTER_RPC_HANDLER("python.execute", "python", "Execute Python code or a .py f
 
         // The collect itself cannot be deferred, so the caller is told it happened: a
         // script that forces garbage collection is the shape behind the recorded crash.
-        if (GarbageCollectionsDuringScript > 0)
+        // The guarded case (collector off, not re-enabled) is the expected outcome of any script
+        // that loads assets or swaps a level, so it is one short Info line rather than a Warning
+        // repeated on every such call; the full Warning stays for the two unguarded cases.
+        if (GarbageCollectionsDuringScript > 0 && bGcOffForScript && !bScriptReenabledGc)
+        {
+            TSharedPtr<FJsonObject> LogEntry = MakeShared<FJsonObject>();
+            LogEntry->SetStringField(TEXT("type"), LexToString(EPythonLogOutputType::Info));
+            LogEntry->SetStringField(TEXT("output"), FString::Printf(
+                TEXT("A synchronous garbage collection ran %d time(s) during this script; Python's cyclic collector was disabled for the script, so the engine's pre-GC hook skipped its gc pass. Recompile materials with material.authoring.compile_material, not MaterialEditingLibrary.recompile_material."),
+                GarbageCollectionsDuringScript));
+            LogArray.Add(MakeShared<FJsonValueObject>(LogEntry));
+        }
+        else if (GarbageCollectionsDuringScript > 0)
         {
             TSharedPtr<FJsonObject> LogEntry = MakeShared<FJsonObject>();
             LogEntry->SetStringField(TEXT("type"), LexToString(EPythonLogOutputType::Warning));

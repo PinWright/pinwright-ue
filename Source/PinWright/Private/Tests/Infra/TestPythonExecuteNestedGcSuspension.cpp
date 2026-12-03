@@ -120,7 +120,8 @@ bool FPythonExecuteNestedGcSuspensionTest::RunTest(const FString& Parameters)
             InScript = Output.TrimStartAndEnd();
         }
         FString Type;
-        if ((*Entry)->TryGetStringField(TEXT("type"), Type) && Type == TEXT("Warning") &&
+        // The guarded case is reported as a short Info line, not a Warning (#492).
+        if ((*Entry)->TryGetStringField(TEXT("type"), Type) && Type == TEXT("Info") &&
             Output.Contains(TEXT("synchronous garbage collection")) &&
             Output.Contains(TEXT("cyclic collector was disabled for the script")) &&
             Output.Contains(TEXT("material.authoring.compile_material")))
