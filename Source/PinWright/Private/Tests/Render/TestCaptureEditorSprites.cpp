@@ -69,6 +69,23 @@ bool FCaptureEditorSpritesRoundTripTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("restore puts BillboardSprites back on"), Flags.BillboardSprites != 0);
     }
 
+    // The 'Preview' shadow text pattern of unbuilt stationary lights rides the same scope.
+    {
+        FEngineShowFlags Flags(ESFIM_Editor);
+        Flags.SetPreviewShadowsIndicator(true);
+        const FEditorSpriteShowFlags Previous = SuppressEditorSpriteShowFlags(Flags);
+        TestTrue(TEXT("the previous state reports PreviewShadowsIndicator on"),
+            Previous.bPreviewShadowsIndicator);
+        TestTrue(TEXT("suppression clears PreviewShadowsIndicator"), Flags.PreviewShadowsIndicator == 0);
+        RestoreEditorSpriteShowFlags(Flags, Previous);
+        TestTrue(TEXT("restore puts PreviewShadowsIndicator back on"), Flags.PreviewShadowsIndicator != 0);
+
+        Flags.SetPreviewShadowsIndicator(false);
+        RestoreEditorSpriteShowFlags(Flags, SuppressEditorSpriteShowFlags(Flags));
+        TestTrue(TEXT("restore leaves an already-off PreviewShadowsIndicator off"),
+            Flags.PreviewShadowsIndicator == 0);
+    }
+
     // Starting from a viewport whose flag is ALREADY off -- a user in game view, or one who
     // cleared it by hand. Restore must return it to off, not to the default.
     {
@@ -231,6 +248,23 @@ bool FCaptureEditorSpritesReportTest::RunTest(const FString& Parameters)
             Block->GetBoolField(TEXT("restored")));
         TestFalse(TEXT("no hideWarning when no suppression was requested"),
             Block->HasField(TEXT("hideWarning")));
+    }
+
+    // Unbuilt lighting with the 'Preview' indicator drawn on a lit frame is named, with its remedy;
+    // the same frame with the indicator suppressed is not.
+    {
+        FViewportCaptureOutput Capture;
+        Capture.bLitViewMode = true;
+        Capture.UnbuiltLightingObjects = 3;
+        const TSharedPtr<FJsonObject> Block = MakeEditorSpriteInfoObject(Capture);
+        TestEqual(TEXT("unbuiltLightingObjects is reported"),
+            static_cast<int32>(Block->GetNumberField(TEXT("unbuiltLightingObjects"))), 3);
+        TestTrue(TEXT("previewShadowsWarning names the remedy"),
+            Block->GetStringField(TEXT("previewShadowsWarning")).Contains(TEXT("hideEditorSprites")));
+
+        Capture.bPreviewShadowsIndicatorApplied = false;
+        TestFalse(TEXT("no previewShadowsWarning once the indicator is suppressed"),
+            MakeEditorSpriteInfoObject(Capture)->HasField(TEXT("previewShadowsWarning")));
     }
 
     // The silent-no-op case this reporting exists to close: suppression requested and the flag is

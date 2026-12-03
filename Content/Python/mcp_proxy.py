@@ -650,8 +650,8 @@ EDITOR_INSTANCE_START_TOOL = {
                         "description": "Readiness ceiling in seconds; same as editor_start's."},
             "slot_wait": {"type": "number",
                           "description": "Seconds (0-3600, default 0) to wait for enough free "
-                                         "memory and a free editor slot (and an explicit port to "
-                                         "free up) before refusing; same as editor_start's."},
+                                         "memory and a free editor slot before refusing with "
+                                         "LAUNCH_MEMORY_LOW or EDITOR_LIMIT_REACHED."},
             "extra_args": {"type": "array", "items": {"type": "string"},
                            "description": "Extra switches, appended verbatim."},
         },

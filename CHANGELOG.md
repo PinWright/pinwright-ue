@@ -2,6 +2,20 @@
 
 ## 1.0.0
 
+- Fixed: `drive.click`, `drive.drag` and `editor.simulate_input` `mouse_click` send a release that
+  reports the button up (and a press that reports it down), as a real click does. The release still
+  listed the button as held, so a PIE game viewport kept the mouse capture and the next click on a
+  widget over it went to the scene (#488).
+- Fixed: level-viewport captures (`camera.orbit_shots`, `camera.frame_actor`,
+  `render.capture_*`) register the capture pose with the texture streamer and wait up to 10 s for
+  its requests, as the engine's automation screenshots do; they drew low mips in an offscreen
+  editor. New `viewport.textureStreaming` block (`pendingRequests`, `texturesCompiling`, `waitMs`,
+  `streamingWarning`) (#393).
+- Added: `hideEditorSprites` also clears the "Preview" text that unbuilt stationary/static lights
+  stamp into shadows; `viewport.editorSprites` reports `previewShadowsIndicator`,
+  `unbuiltLightingObjects` and a `previewShadowsWarning` naming the remedies.
+- Docs: `safe-mutation-save` says throwaway actors go in a `/Temp` scratch level, not the startup
+  map.
 - Fixed: a streamed `call` whose editor exits or crashes mid-call now returns `EDITOR_NOT_RUNNING`
   with the crash evidence (reason, frame, log) instead of "stream ended early ... may still be
   running, poll system.job_status"; an editor stuck in its crash handler is recognised by the crash

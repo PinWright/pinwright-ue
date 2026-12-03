@@ -252,7 +252,7 @@ The direct in-editor endpoint has exactly one tool, `call`. A client configured 
 | `editor_build` | `reason` | builds this project's `<Project>Editor` Development target through the capped supervisor, returns at once |
 | `editor_build_status` | `logPath` | non-blocking build status (`stale` when sources changed mid-build), UBT result and every error line |
 | `editor_instance_list` | none | live PinWright instances of this project (primary, extra editors, `-game`), from `Saved/PinWright/instances/<pid>.json`, each probed |
-| `editor_instance_start` | `name`, `mode`, `reason` | an extra editor (or `game: true`) on its own port (`port`, default 0 = ephemeral) beside the primary, through the `editor_start` path minus the primary-slot guard; optional `map`, `timeout`, `extra_args`; `INSTANCE_IN_USE` for a held name or served port |
+| `editor_instance_start` | `name`, `mode`, `reason` | an extra editor (or `game: true`) on its own port (`port`, default 0 = ephemeral) beside the primary, through the `editor_start` path minus the primary-slot guard; optional `map`, `timeout`, `slot_wait` (machine-wide refusals only), `extra_args`; `INSTANCE_IN_USE` for a held name or served port |
 | `editor_instance_stop` | `instance` | that instance's `editor.quit` (optional `save` / `discard` / `force`, `reason`), then waits up to 120 s for its endpoint to go down; never kills |
 
 `call` also takes `instance` (`{"pid": N}`, `{"name": "..."}` or `{"port": N}`; `{}` = the primary) to reach any instance `editor_instance_list` shows, with that instance's own token; the proxy consumes it before forwarding. No match: `INSTANCE_NOT_FOUND` / `INSTANCE_AMBIGUOUS`. Instance discovery is described in [`cli`](cli.md#instances).

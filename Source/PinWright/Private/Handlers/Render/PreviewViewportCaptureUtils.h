@@ -81,8 +81,10 @@ struct FEngineShowFlags;
     "selection outlines, the grid, editor-mode handles or component visualizers (spline handles on " \
     "a selected water body) -- for those use editor.set_game_view, which this parameter " \
     "deliberately does not call because game view is viewport state a capture cannot round-trip " \
-    "safely. The response's viewport.editorSprites block reports what was applied and whether it " \
-    "was restored."
+    "safely. It also clears EngineShowFlags.PreviewShadowsIndicator, the 'Preview' text pattern " \
+    "stationary and static lights stamp into their shadows while lighting is unbuilt (the shadows " \
+    "themselves stay, as preview shadows). The response's viewport.editorSprites block reports " \
+    "what was applied and whether it was restored."
 
 // The `viewMode` parameter's wire description, shared verbatim by every capture verb, for the same
 // one-definition reason as the two macros above.
@@ -238,6 +240,9 @@ namespace PinWrightRenderCapture
     // capture verb that hangs is worse than one that reports an unsettled frame.
     constexpr int32 MaxWarmupSettleRounds = 8;
     constexpr double MaxWarmupSettleMs = 1500.0;
+    // Bound on the pre-capture texture streaming wait. A request still in flight after it is
+    // reported (`viewport.textureStreaming.pendingRequests`) rather than waited on.
+    constexpr float MaxTextureStreamingWaitSeconds = 10.0f;
 
     // A scoped view-mode override for one capture. Default-constructed (bRequested false) writes
     // nothing at all, so the omitted-parameter path is byte-for-byte what it was before this
@@ -1080,6 +1085,20 @@ namespace PinWrightRenderCapture
         // capture left the viewport's show flags moved, which changes every later frame the user
         // sees in that viewport -- reported, not assumed.
         bool bEditorSpritesRestored = true;
+        // EngineShowFlags.PreviewShadowsIndicator while the pixels were drawn, and the world's count
+        // of primitives with unbuilt lighting: both true means stationary or static lights may
+        // have stamped "Preview" into this frame's shadows.
+        bool bPreviewShadowsIndicatorApplied = true;
+        int32 UnbuiltLightingObjects = 0;
+
+        // ---- texture streaming for the capture view ----
+        // The capture draws outside the editor's per-viewport update, so its pose is registered
+        // with the streamer and the pending requests are waited on, bounded by
+        // MaxTextureStreamingWaitSeconds. Pending > 0 means some textures may still show low mips.
+        bool bTextureStreamingEnabled = false;
+        int32 TextureStreamingPending = 0;
+        int32 TexturesCompiling = 0;
+        double TextureStreamingMs = 0.0;
 
         // ---- the preview-scene rig, reported unconditionally on every capture ----
         //
@@ -1176,6 +1195,9 @@ namespace PinWrightRenderCapture
     struct FEditorSpriteShowFlags
     {
         bool bBillboardSprites = true;
+        // The "Preview" text pattern stationary and static lights stamp into their shadows while
+        // the level's lighting is unbuilt.
+        bool bPreviewShadowsIndicator = true;
     };
 
     FEditorSpriteShowFlags ReadEditorSpriteShowFlags(const FEngineShowFlags& Flags);

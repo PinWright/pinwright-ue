@@ -8,6 +8,10 @@ Use it before changing persistent asset or Blueprint defaults, Widget Blueprint 
 properties, authored material/Niagara/audio/animation/texture data, or actor/level/world/
 property/container state.
 
+## Throwaway Work Goes In A Scratch Level
+
+The editor boots into the project's startup map (or `editor_start`'s `map`), a real level on disk. An actor spawned to try something (`actor.spawn`, `python.execute`) lands there and dirties it, and a later `editor.save_all` or a quit with `save` writes it into the level. For probes and experiments, first make a level under `/Temp` (mounted on the project's `Saved/`, never shipped): `level.create` with `levelPath: "/Temp/Scratch"`, then check `world` in the responses names it. Quit with `editor.quit` `discard: true`.
+
 ## Recipe
 
 1. Capture the current state.

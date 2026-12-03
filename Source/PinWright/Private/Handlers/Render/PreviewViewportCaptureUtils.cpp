@@ -42,6 +42,10 @@
 // because this file reads and writes the BillboardSprites bit directly.
 #include "ShowFlags.h"
 #include "Slate/SceneViewport.h"
+// IStreamingManager: the capture registers its own view and waits for the mips it needs.
+#include "ContentStreaming.h"
+#include "Misc/EngineVersionComparison.h"
+#include "TextureCompiler.h"
 #include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 // GetCachedScalabilityCVars() -- the struct the renderer actually reads its ViewDistanceScale
@@ -170,6 +174,41 @@ namespace
     // show flags and viewport size all moved while we held it, so the editor's pick buffer really
     // is stale when it is handed back. That happens with no resize in flight, which is the whole
     // difference.
+    // The editor registers a viewport's view with the texture streamer only in
+    // UEditorEngine::UpdateSingleViewportClient (EditorEngine.cpp:2617), which a capture's own
+    // PumpViewport never runs, and the streamer updates on the engine tick, which does not run
+    // inside one handler. So a capture of a pose nobody was looking at, or right after a spawn or
+    // a material change, drew low mips until a later tick streamed them in. Register the capture
+    // pose and wait the way the engine's automation screenshots do (StreamAllResources), bounded.
+    void StreamTexturesForCaptureView(FEditorViewportClient& ViewportClient, int32 Width,
+        FViewportCaptureOutput& OutCapture)
+    {
+        OutCapture.TexturesCompiling = FTextureCompilingManager::Get().GetNumRemainingTextures();
+        FStreamingManagerCollection& Streaming = IStreamingManager::Get();
+        OutCapture.bTextureStreamingEnabled = Streaming.IsTextureStreamingEnabled();
+        if (!OutCapture.bTextureStreamingEnabled)
+        {
+            return;
+        }
+        const double StartSeconds = FPlatformTime::Seconds();
+        const float ScreenSize = static_cast<float>(FMath::Max(Width, 1));
+        // An orthographic view has no FOV; a 90 degree one (FOVScreenSize == ScreenSize) still
+        // streams the mips around the eye.
+        const float FOVScreenSize = ViewportClient.IsPerspective()
+            ? ScreenSize / FMath::Tan(FMath::DegreesToRadians(ViewportClient.ViewFOV * 0.5f))
+            : ScreenSize;
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
+        // Scoped to the captured world, as the editor scopes its viewports, so a preview-scene
+        // pose does not stream content around the same coordinates in the level.
+        Streaming.AddViewInformation(ViewportClient.GetViewLocation(), ScreenSize, FOVScreenSize,
+            1.0f, false, 0.0f, nullptr, ViewportClient.GetWorld());
+#else
+        Streaming.AddViewInformation(ViewportClient.GetViewLocation(), ScreenSize, FOVScreenSize);
+#endif
+        OutCapture.TextureStreamingPending = Streaming.StreamAllResources(MaxTextureStreamingWaitSeconds);
+        OutCapture.TextureStreamingMs = (FPlatformTime::Seconds() - StartSeconds) * 1000.0;
+    }
+
     void PumpViewport(FEditorViewportClient& ViewportClient, const TSharedPtr<FSceneViewport>& SceneViewport)
     {
         FSlateApplication& SlateApp = FSlateApplication::Get();
@@ -1508,6 +1547,7 @@ FEditorSpriteShowFlags ReadEditorSpriteShowFlags(const FEngineShowFlags& Flags)
 {
     FEditorSpriteShowFlags State;
     State.bBillboardSprites = Flags.BillboardSprites != 0;
+    State.bPreviewShadowsIndicator = Flags.PreviewShadowsIndicator != 0;
     return State;
 }
 
@@ -1515,12 +1555,14 @@ FEditorSpriteShowFlags SuppressEditorSpriteShowFlags(FEngineShowFlags& Flags)
 {
     const FEditorSpriteShowFlags Previous = ReadEditorSpriteShowFlags(Flags);
     Flags.SetBillboardSprites(false);
+    Flags.SetPreviewShadowsIndicator(false);
     return Previous;
 }
 
 void RestoreEditorSpriteShowFlags(FEngineShowFlags& Flags, const FEditorSpriteShowFlags& Previous)
 {
     Flags.SetBillboardSprites(Previous.bBillboardSprites);
+    Flags.SetPreviewShadowsIndicator(Previous.bPreviewShadowsIndicator);
 }
 
 TArray<FForcedShowFlagOverride> SurveyForcedShowFlagOverrides()
@@ -2190,19 +2232,27 @@ bool CaptureEditorViewportToPng(
     // read once the flag is already back. A capture that leaves BillboardSprites cleared changes
     // every later frame the USER sees in that viewport, not just the next capture, so it is
     // measured rather than assumed.
+    bool bPreviewShadowsIndicatorBefore = true;
     ON_SCOPE_EXIT
     {
+        const FEditorSpriteShowFlags After = ReadEditorSpriteShowFlags(ViewportClient.EngineShowFlags);
         OutCapture.bEditorSpritesRestored =
-            (ReadEditorSpriteShowFlags(ViewportClient.EngineShowFlags).bBillboardSprites ==
-                OutCapture.bBillboardSpritesBefore);
+            After.bBillboardSprites == OutCapture.bBillboardSpritesBefore
+            && After.bPreviewShadowsIndicator == bPreviewShadowsIndicatorBefore;
     };
 
     FScopedEditorSpriteSuppression EditorSpriteScope(ViewportClient, Request.bHideEditorSprites);
     OutCapture.bBillboardSpritesBefore = EditorSpriteScope.GetPreviousFlags().bBillboardSprites;
+    bPreviewShadowsIndicatorBefore = EditorSpriteScope.GetPreviousFlags().bPreviewShadowsIndicator;
     // Read off the client, not echoed from the request: a viewport a human already had in game
     // view, or with the flag cleared by hand, renders sprite-free whether or not this call asked
     // for it, and a caller comparing two frames needs the state the pixels were drawn in.
     OutCapture.bBillboardSpritesApplied = ViewportClient.EngineShowFlags.BillboardSprites != 0;
+    OutCapture.bPreviewShadowsIndicatorApplied = ViewportClient.EngineShowFlags.PreviewShadowsIndicator != 0;
+    if (const UWorld* SpriteWorld = ViewportClient.GetWorld())
+    {
+        OutCapture.UnbuiltLightingObjects = static_cast<int32>(SpriteWorld->NumLightingUnbuiltObjects);
+    }
 
     // ---- exposure pin ----
     // Resolved BEFORE the first pump, for the same reason the view-distance scale is: the override
@@ -2437,6 +2487,8 @@ bool CaptureEditorViewportToPng(
     {
         return false;
     }
+
+    StreamTexturesForCaptureView(ViewportClient, Request.Width, OutCapture);
 
     // The realtime override above already forces IsRealtime() true for the whole
     // capture scope, so the scene render -- not just the canvas/HUD pass -- composites
@@ -3051,6 +3103,17 @@ TSharedPtr<FJsonObject> MakeEditorSpriteInfoObject(const FViewportCaptureOutput&
     Sprites->SetBoolField(TEXT("billboardSpritesBefore"), Capture.bBillboardSpritesBefore);
     Sprites->SetBoolField(TEXT("billboardSprites"), Capture.bBillboardSpritesApplied);
     Sprites->SetBoolField(TEXT("restored"), Capture.bEditorSpritesRestored);
+    Sprites->SetBoolField(TEXT("previewShadowsIndicator"), Capture.bPreviewShadowsIndicatorApplied);
+    Sprites->SetNumberField(TEXT("unbuiltLightingObjects"), Capture.UnbuiltLightingObjects);
+    if (Capture.bPreviewShadowsIndicatorApplied && Capture.UnbuiltLightingObjects > 0 && Capture.bLitViewMode)
+    {
+        Sprites->SetStringField(TEXT("previewShadowsWarning"), FString::Printf(
+            TEXT("%d primitive(s) in this world have unbuilt lighting, so the shadows of stationary ")
+            TEXT("and static lights in this frame can carry the editor's 'Preview' text pattern. ")
+            TEXT("Pass hideEditorSprites:true to clear it for the capture, set those lights to ")
+            TEXT("Movable, or build lighting."),
+            Capture.UnbuiltLightingObjects));
+    }
 
     if (Capture.bHideEditorSpritesRequested && Capture.bBillboardSpritesApplied)
     {
@@ -3067,8 +3130,9 @@ TSharedPtr<FJsonObject> MakeEditorSpriteInfoObject(const FViewportCaptureOutput&
     if (!Capture.bEditorSpritesRestored)
     {
         Sprites->SetStringField(TEXT("restoreWarning"), FString::Printf(
-            TEXT("EngineShowFlags.BillboardSprites did not read back as it was before this capture "
-                 "(before=%s). This capture left the viewport's show flags moved, so the editor "
+            TEXT("EngineShowFlags.BillboardSprites or PreviewShadowsIndicator did not read back as it "
+                 "was before this capture (BillboardSprites before=%s). This capture left the "
+                 "viewport's show flags moved, so the editor "
                  "window itself, and every later capture from it, differ until it is reset."),
             Capture.bBillboardSpritesBefore ? TEXT("true") : TEXT("false")));
     }
@@ -3634,6 +3698,23 @@ TSharedPtr<FJsonObject> MakeViewportInfoObject(const FViewportCaptureOutput& Cap
                 Capture.WarmupSettleMs));
         }
         Viewport->SetObjectField(TEXT("warmup"), Warmup);
+
+        // Only the settle-loop backend runs the streaming wait, so it shares the warmup gate.
+        TSharedPtr<FJsonObject> Streaming = MakeShared<FJsonObject>();
+        Streaming->SetBoolField(TEXT("enabled"), Capture.bTextureStreamingEnabled);
+        Streaming->SetNumberField(TEXT("pendingRequests"), Capture.TextureStreamingPending);
+        Streaming->SetNumberField(TEXT("texturesCompiling"), Capture.TexturesCompiling);
+        Streaming->SetNumberField(TEXT("waitMs"), Capture.TextureStreamingMs);
+        Streaming->SetNumberField(TEXT("waitBudgetMs"), MaxTextureStreamingWaitSeconds * 1000.0);
+        if (Capture.TextureStreamingPending > 0 || Capture.TexturesCompiling > 0)
+        {
+            Streaming->SetStringField(TEXT("streamingWarning"), FString::Printf(
+                TEXT("%d texture/mesh streaming request(s) were still in flight after the %.0f s wait ")
+                TEXT("and %d texture(s) were still compiling, so some surfaces may show low-resolution ")
+                TEXT("mips. Re-shoot once they finish."),
+                Capture.TextureStreamingPending, MaxTextureStreamingWaitSeconds, Capture.TexturesCompiling));
+        }
+        Viewport->SetObjectField(TEXT("textureStreaming"), Streaming);
     }
 
     if (!Capture.bLitViewMode && Capture.bViewModeOverrideRequested && Capture.bViewModeApplied)
