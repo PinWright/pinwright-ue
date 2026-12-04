@@ -754,6 +754,13 @@ void FDriveActionCommon::RunAction(FHandlerContext& Ctx, const FString& Handle, 
                 {
                     for (const auto& Field : InjectFields->Values)
                     {
+                        // The settle result may carry its own hint; keep both rather than drop one.
+                        FString SettleHint;
+                        if (Field.Key == TEXT("hint") && Resp->TryGetStringField(TEXT("hint"), SettleHint))
+                        {
+                            Resp->SetStringField(TEXT("hint"), Field.Value->AsString() + TEXT(" ") + SettleHint);
+                            continue;
+                        }
                         Resp->SetField(Field.Key, Field.Value);
                     }
                 }

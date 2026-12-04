@@ -630,6 +630,17 @@ FString FDriveGameInput::DescribeKeyboardFocus()
         SlateApp.GetUserFocusedWidget(static_cast<uint32>(SlateApp.GetUserIndexForKeyboard())));
 }
 
+int32 FDriveGameInput::CountQueuedKeyEvents(const FDriveGameInputTarget& Target, const FKey& Key, EInputEvent Event)
+{
+    UPlayerInput* PlayerInput = Target.PlayerController ? Target.PlayerController->PlayerInput.Get() : nullptr;
+    if (!PlayerInput)
+    {
+        return INDEX_NONE;
+    }
+    const FKeyState* KeyState = PlayerInput->GetKeyState(Key);
+    return KeyState ? KeyState->EventAccumulator[Event].Num() : 0;
+}
+
 bool FDriveGameInput::IsWidgetInFocusPath(const TSharedPtr<SWidget>& Widget, const TSharedPtr<SWidget>& Ancestor)
 {
     if (!Widget.IsValid() || !Ancestor.IsValid())

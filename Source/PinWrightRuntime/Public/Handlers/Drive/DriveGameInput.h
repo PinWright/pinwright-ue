@@ -139,6 +139,12 @@ public:
     // editor and game destinations describe focus the same way in their responses.
     static FString DescribeKeyboardFocus();
 
+    // Events of Key's Event edge queued on the target player's UPlayerInput and not yet processed
+    // (FKeyState::EventAccumulator; its next ProcessInputStack drains it). INDEX_NONE when the
+    // target has no UPlayerInput. Read right before and after a synchronous Slate key injection,
+    // a rise means the key reached that player's input stack (simulate_input's bEventQueued).
+    static int32 CountQueuedKeyEvents(const FDriveGameInputTarget& Target, const FKey& Key, EInputEvent Event);
+
     // ---- Pure helpers (no engine globals; unit-tested) ----
 
     // True when Ancestor is Widget itself or one of its Slate parents. Bounded walk, so a

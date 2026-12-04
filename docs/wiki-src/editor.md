@@ -298,7 +298,8 @@ click. When the routing still names another window, nothing is clicked and the c
 `INPUT_FAILED` and data `{x, y, window, routedWindow}`; with no window at the point it fails with
 `INPUT_FAILED` too. Success means the click was delivered to that window; it does not prove a widget
 acted on it. `drive.key` stays the UI verb: it targets the focused widget
-(optionally clicking a handle first) and never resolves a game destination.
+(optionally clicking a handle first) and never resolves a game destination; on the game surface its
+`reached_player_input` says whether the key got to the player's `UPlayerInput`.
 
 ### editor.screenshot
 

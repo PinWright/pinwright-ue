@@ -6,6 +6,7 @@
 #include "Handlers/ErrorCodes.h"
 
 #include "Handlers/Drive/DriveActionCommon.h"
+#include "Handlers/Drive/DriveGameInput.h"
 #include "Handlers/Drive/DriveHandlerCommon.h"
 #include "Handlers/Drive/DriveInput.h"
 #include "Handlers/Drive/DriveLiveResolver.h"
@@ -375,10 +376,17 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
     // Real key events (os_input) reach Slate only on a later pump, so there is nothing to read back.
     const bool bReportPlatformModifiers =
         !bOsInput && Modifiers != EDriveModifierKeys::None && Action != EDriveKeyAction::Up;
-    const TSharedPtr<FJsonObject> InjectFields = bReportPlatformModifiers ? TSharedPtr<FJsonObject>(MakeShared<FJsonObject>()) : nullptr;
+    // On the game surface the Slate key is checked against the player's UPlayerInput: the key
+    // goes wherever Slate focus is, so a success alone does not say gameplay bindings saw it.
+    // Real key events (os_input) arrive on a later pump, so they cannot be measured here.
+    const bool bReportPlayerInput = !bOsInput && FDriveHandlerCommon::ResolveSurface(Ctx) == EDriveSurface::Game;
+    const FString WorldSelector = Ctx.GetString(TEXT("world"));
+    const TSharedPtr<FJsonObject> InjectFields = (bReportPlatformModifiers || bReportPlayerInput)
+        ? TSharedPtr<FJsonObject>(MakeShared<FJsonObject>()) : nullptr;
 
     FDriveActionCommon::RunAction(Ctx, Handle,
-        [Key, Modifiers, Action, bHasHandle, InjectFields, bOsInput](const FVector2D& Center, FDriveInjectFailure& Failure)
+        [Key, Modifiers, Action, bHasHandle, InjectFields, bOsInput, bReportPlatformModifiers, bReportPlayerInput, WorldSelector]
+        (const FVector2D& Center, FDriveInjectFailure& Failure)
         {
             if (bHasHandle)
             {
@@ -388,9 +396,32 @@ REGISTER_RPC_HANDLER("drive.key", "drive",
             {
                 return FDriveOsInput::SendKey(Key, Modifiers, Action, Failure);
             }
+            FDriveGameInputTarget Player;
+            FString UnusedCode;
+            FString UnusedMessage;
+            const EInputEvent Edge = Action == EDriveKeyAction::Up ? IE_Released : IE_Pressed;
+            const int32 QueuedBefore = bReportPlayerInput
+                && FDriveGameInput::ResolveTarget(WorldSelector, Player, UnusedCode, UnusedMessage)
+                ? FDriveGameInput::CountQueuedKeyEvents(Player, Key, Edge) : INDEX_NONE;
             bool bPlatformHeld = false;
             const bool bInjected = FDriveInput::PressKey(Key, Modifiers, Action, &bPlatformHeld);
-            if (InjectFields.IsValid())
+            // Slate dispatch is synchronous, so the player's queue already holds the key if it
+            // got there; its next tick drains the queue, so this is the only moment to read it.
+            if (bInjected && QueuedBefore != INDEX_NONE)
+            {
+                const bool bReached = FDriveGameInput::CountQueuedKeyEvents(Player, Key, Edge) > QueuedBefore;
+                InjectFields->SetBoolField(TEXT("reached_player_input"), bReached);
+                if (!bReached)
+                {
+                    const FString World = Player.PieInstance != INDEX_NONE
+                        ? FString::Printf(TEXT("pie:%d"), Player.PieInstance)
+                        : FString(Player.NetMode == NM_Client ? TEXT("client") : TEXT("server"));
+                    InjectFields->SetStringField(TEXT("hint"), FString::Printf(
+                        TEXT("The key went to the widget holding Slate keyboard focus (%s) and did not reach the UPlayerInput of the player in world '%s', so that player's input mappings and gameplay bindings did not see it. drive.key is the UI keystroke. For a gameplay key use editor.simulate_input {type:\"key_press\" (or key_down/key_up), key, target:\"game\", world}, which moves focus to the game viewport and reports delivery."),
+                        *FDriveGameInput::DescribeKeyboardFocus(), *World));
+                }
+            }
+            if (bReportPlatformModifiers)
             {
                 InjectFields->SetBoolField(TEXT("modifiers_platform_held"), bPlatformHeld);
                 if (!bPlatformHeld)
