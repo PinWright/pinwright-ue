@@ -130,6 +130,21 @@ unrecognised `blendMode` is not refused, it falls through to `Normal` (the respo
 the name you sent). Check the result with [`texture.get_pixel_stats`](texture.get_pixel_stats.md)
 (`region` / `tileGrid`) rather than trusting the success flag.
 
+### texture.assemble_flipbook
+
+Builds a SubUV flipbook from frame images: one atlas PNG, optionally imported as a texture, optionally a second motion-vector atlas for SubUV motion-vector blending.
+
+Frames: `frames` (paths in playback order) or `folder` + `pattern` (default `*.png`, natural sort so `frame2` precedes `frame10`); 1..1024 frames, any format `FImageUtils::LoadImage` reads. Layout: `rows` / `columns` (default `columns = ceil(sqrt(N))`, `rows = ceil(N / columns)`; with one given the other is derived), cell size from `cellWidth` / `cellHeight`, else `atlasWidth / columns` / `atlasHeight / rows` (must divide), else the first frame's size. Frames of another size are resampled (box filter down, bilinear up). `padding` shrinks each frame inside its cell and fills the ring by repeating the frame's edge pixels, so bilinear taps and mips do not bleed the neighbouring cell. Atlas size is capped at 8192. Unused cells are transparent black. The response's `subUV.subImageSizeX` / `subImageSizeY` are the values for the Niagara sprite renderer's `SubImageSize`.
+
+Import (`name` given; `path` default `/Game/Textures`): a `UTexture2D` with `LODGroup = TEXTUREGROUP_Effects`, `AddressX/Y = Clamp`, `MipGenSettings = NoMipmaps` (`mips: "group"` uses the Effects group's mips; pair it with `padding`), and `compression` `BC7` (default), `BC4` (`TC_Alpha`, single channel from source R, always linear; `bc4Source: "alpha" | "luma"` copies that channel to R first, the PNG keeps the original colours), `Default` or `Uncompressed`. `srgb` (default true) applies to the colour atlas. An existing asset is refused with `ASSET_ALREADY_EXISTS` before any frame is decoded. The `texture` block reads back `assetPath`, `compression`, `srgb`, `lodGroup`, `mipGen`, `saved`.
+
+Motion vectors (`motionVectors: true`): block-matching optical flow per frame pair on luma x alpha, computed at up to 128 px per cell side and upsampled, written to `<atlas>_MV.png` (and `<name>_MV`, linear BC7, when importing). Frame i holds the displacement of its content from frame i to i+1 (last frame zero, or to frame 0 with `loop: true`), in frame-UV units with +V = image down, encoded `R = 0.5 + 0.5*u/strength`, `G = 0.5 + 0.5*v/strength`. Decode in the material with `uv = (rg * 2 - 1) * strength`, `strength` from `motionVectors.strength`; flip G if your blend function expects +V up. Block matching tracks textured, moderately moving content (smoke, dust, fire); flat or fully transparent regions read as zero motion. For offline-quality flow use a dedicated tool and import its atlas with `asset.import`.
+
+```json
+{"folder": "Saved/FX/dust_frames", "columns": 8, "rows": 8, "atlasWidth": 2048, "atlasHeight": 2048,
+ "padding": 2, "name": "T_Dust_SubUV", "path": "/Game/FX/Textures", "motionVectors": true}
+```
+
 ### texture.create_from_pixels
 
 Creates a `BGRA8` texture from **your own pixels** — the general route for any shape, stencil, mask

@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased
+
+- Added: `effect.capture_sheet`: N instants of a placed or transiently spawned Niagara system
+  from one camera, each through the `effect.step_and_capture` path, composed into a labelled
+  contact-sheet PNG; returns the per-tile files and effect blocks. Visual-debug options: `grid`
+  N x N over `timeRange` on a 1920x1080 (or `sheetWidth` x `sheetHeight`) sheet, `timeline`
+  single (one run, deterministic across tiles) or reset, discarded `warmup` capture, `orbit`
+  camera (distance / yaw / pitch / target offset, or `fitBounds` from measured particle bounds)
+  that follows a moving emitter (`velocity`), `effectsQuality` (pins the system's own platform
+  sets to that Niagara quality level; global scalability untouched), user `parameters`, a
+  `reference` design-image tile written at tile size for `image.compare`, and `drawBounds`.
+  `orbit.fitBounds` (`union` or per-`tile`) fits the projected particle bounds to `fill` of the
+  frame; tiles report `boundsOnScreen`; `allowPieWorld` reviews an effect in an ejected PIE world
+  (runtime-loaded content, game lighting); GPU emitters contribute their emitter bounds.
+- Added: `effect.step_and_capture` reports `effect.particles` (age, per-emitter counts, component
+  and CPU-particle bounds) and takes `velocity` to simulate a moving emitter step by step.
+- Added: `effect.set_niagara_parameter` accepts `Int` and `Vector2`, and `allowPieWorld`.
+- Fixed: `editor.quit` (and so `editor_instance_stop`) destroys the windows of the asset
+  editors it closes at once; a Niagara system editor's Baker viewport painted its cleaned-up
+  preview world in the same frame and crashed the exit (`Pure virtual not implemented`).
+- Fixed: `effect.step_and_capture` / `capture_sheet` no longer fail with "exposure did not
+  settle" when exposure is pinned; a bright animating effect in frame kept the warm-up moving.
+- Fixed: a PinWright reset (`step_and_capture`, `capture_sheet`, `activate_niagara` `reset`) is a
+  full `ReinitializeSystem`; `Activate(true)` kept live particles, so re-fired bursts doubled.
+- Added: `effect.diagnose`: one-call "why is my Niagara effect not visible" report for a placed
+  or transiently spawned system: component, scalability, per-emitter particle counts, renderer
+  materials (usage flag, compile errors), bounds against the level-viewport camera, and findings.
+- Added: `texture.assemble_flipbook`: frame images to a SubUV atlas PNG (grid, edge-repeat
+  padding, target size), optional import with SubUV settings (Effects group, clamp, no mips,
+  BC7 / BC4), optional block-matching optical-flow motion-vector atlas.
+- Added: `niagara.create_emitter` `template` copies an engine emitter template (Fountain,
+  Minimal, DirectionalBurst, ...) or any emitter asset instead of starting empty.
+- Added: `niagara.create_effect_type` (per-quality distance / instance / visibility culling,
+  spawn-count scale, cull reaction, update frequency, significance) and
+  `niagara.set_effect_type`.
+
 ## 1.2.0
 
 - Added: UE 5.9 support, built and tested on UE 5.9.0 (the final release).

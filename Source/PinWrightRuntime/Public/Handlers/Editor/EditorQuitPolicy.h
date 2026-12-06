@@ -17,6 +17,7 @@
 // GEditor->GetEditorSubsystem<UAssetEditorSubsystem>().
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Framework/Application/SlateApplication.h"
 #endif
 #include "Handlers/ErrorCodes.h"
 #include "PinWrightRuntimeSubsystem.h"
@@ -119,6 +120,16 @@ inline FAssetEditorCloseResult CloseOpenAssetEditors()
     {
         Subsystem->CloseAllAssetEditors();
         Result.RemainingCount = Subsystem->GetAllEditedAssets().Num();
+        // A closed toolkit has already cleaned up its preview world, but Slate only queues its
+        // window for destruction and paints it once more later in the same frame. The Niagara
+        // system editor's Baker viewport ticks that cleaned-up world from its paint
+        // (SNiagaraBakerViewport::Tick -> FNiagaraBakerRenderer::SetAbsoluteTime -> UWorld::Tick)
+        // and dies with "Pure virtual not implemented" in a tick task (measured on 5.8).
+        // Destroying the queued windows now leaves nothing of the closed editors to paint.
+        if (FSlateApplication::IsInitialized())
+        {
+            FSlateApplication::Get().DestroyWindowsImmediately();
+        }
     }
 #endif
     return Result;

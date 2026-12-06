@@ -1052,10 +1052,25 @@ REGISTER_RPC_HANDLER("niagara.create_system", "niagara", "Create an empty UNiaga
 }
 
 // ---- niagara.create_emitter ----
-REGISTER_RPC_HANDLER("niagara.create_emitter", "niagara", "Create an empty UNiagaraEmitter asset. Standalone emitters can be referenced by multiple systems via niagara.add_emitter.",
+// Short names of the engine's emitter templates (/Niagara/DefaultAssets/Templates/Emitters) plus
+// the two spellings agents reach for first.
+static FString NiagaraCreateEmitterTemplatePath(const FString& Template)
+{
+    if (Template.Contains(TEXT("/")))
+    {
+        return Template;
+    }
+    FString Name = Template;
+    if (Name.Equals(TEXT("OmniBurst"), ESearchCase::IgnoreCase)) { Name = TEXT("OmnidirectionalBurst"); }
+    else if (Name.Equals(TEXT("Ribbon"), ESearchCase::IgnoreCase)) { Name = TEXT("LocationBasedRibbon"); }
+    return FString::Printf(TEXT("/Niagara/DefaultAssets/Templates/Emitters/%s.%s"), *Name, *Name);
+}
+
+REGISTER_RPC_HANDLER("niagara.create_emitter", "niagara", "Create a UNiagaraEmitter asset, empty or copied from an emitter template. Standalone emitters can be referenced by multiple systems via niagara.add_emitter.",
     RPC_PARAMS(
         RPC_PARAM_REQ("name", "string", "Name of the Niagara emitter"),
-        RPC_PARAM_REQ("savePath", "path", "Content path to save the emitter")
+        RPC_PARAM_REQ("savePath", "path", "Content path to save the emitter"),
+        RPC_PARAM_OPT("template", "string", "Emitter to copy instead of starting empty: an engine template short name (Fountain, Minimal, DirectionalBurst, OmnidirectionalBurst/OmniBurst, LocationBasedRibbon/Ribbon, SimpleSpriteBurst, ConfettiBurst, BlowingParticles, HangingParticulates, SingleLoopingParticle, RecycleParticlesInView, UpwardMeshBurst, DynamicBeam, StaticBeam) or any NiagaraEmitter asset path. Copied without a parent link, as the editor's 'new emitter from template' does.")
     ))
 {
     FString EmitterName;
@@ -1069,6 +1084,21 @@ REGISTER_RPC_HANDLER("niagara.create_emitter", "niagara", "Create an empty UNiag
         Ctx.SendError(TEXT("DEPENDENCY_MISSING"),
             TEXT("Niagara plugin module is not loaded. Please enable and restart the editor."));
         return true;
+    }
+
+    const FString Template = Ctx.GetString(TEXT("template"));
+    UNiagaraEmitter* TemplateEmitter = nullptr;
+    if (!Template.IsEmpty())
+    {
+        const FString TemplatePath = NiagaraCreateEmitterTemplatePath(Template);
+        TemplateEmitter = LoadObject<UNiagaraEmitter>(nullptr, *TemplatePath);
+        if (!TemplateEmitter)
+        {
+            Ctx.SendError(TEXT("ASSET_NOT_FOUND"), FString::Printf(
+                TEXT("Emitter template '%s' not found (resolved to '%s'). Pass an engine template short name or a NiagaraEmitter asset path."),
+                *Template, *TemplatePath));
+            return true;
+        }
     }
 
     FString AssetName = EmitterName;
@@ -1096,15 +1126,31 @@ REGISTER_RPC_HANDLER("niagara.create_emitter", "niagara", "Create an empty UNiag
         return true;
     }
 
-    UNiagaraEmitter* NiagaraEmitter = NewObject<UNiagaraEmitter>(Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
+    UNiagaraEmitter* NiagaraEmitter = nullptr;
+    if (TemplateEmitter)
+    {
+        // The engine factory's copy path: duplicate, rename the unique emitter name, drop versioning.
+        UNiagaraEmitterFactoryNew* Factory = NewObject<UNiagaraEmitterFactoryNew>();
+        Factory->EmitterToCopy = TemplateEmitter;
+        Factory->bUseInheritance = false;
+        NiagaraEmitter = Cast<UNiagaraEmitter>(static_cast<UFactory*>(Factory)->FactoryCreateNew(
+            UNiagaraEmitter::StaticClass(), Package, FName(*AssetName),
+            RF_Public | RF_Standalone | RF_Transactional, nullptr, GWarn));
+    }
+    else
+    {
+        NiagaraEmitter = NewObject<UNiagaraEmitter>(Package, FName(*AssetName), RF_Public | RF_Standalone | RF_Transactional);
+        if (NiagaraEmitter)
+        {
+            UNiagaraEmitterFactoryNew::InitializeEmitter(NiagaraEmitter, false);
+        }
+    }
 
     if (!NiagaraEmitter)
     {
         Ctx.SendError(TEXT("CREATE_FAILED"), TEXT("Failed to create Niagara emitter"));
         return true;
     }
-
-    UNiagaraEmitterFactoryNew::InitializeEmitter(NiagaraEmitter, false);
 
     FAssetRegistryModule::AssetCreated(NiagaraEmitter);
 
@@ -1116,6 +1162,10 @@ REGISTER_RPC_HANDLER("niagara.create_emitter", "niagara", "Create an empty UNiag
     Resp->SetBoolField(TEXT("success"), true);
     Resp->SetStringField(TEXT("emitterPath"), NiagaraEmitter->GetPathName());
     Resp->SetStringField(TEXT("emitterName"), EmitterName);
+    if (TemplateEmitter)
+    {
+        Resp->SetStringField(TEXT("template"), TemplateEmitter->GetPathName());
+    }
     Resp->SetBoolField(TEXT("saved"), bSaved);
     if (!bSaved)
     {

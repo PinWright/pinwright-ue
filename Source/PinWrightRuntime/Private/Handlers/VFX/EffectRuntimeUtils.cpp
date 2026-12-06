@@ -146,7 +146,17 @@ bool Activate(const FNiagaraTarget& Target, const bool bReset,
         return false;
     }
 
-    Component->Activate(bReset);
+    // Activate(true) is EResetMode::ResetSystem, which keeps the emitters' particles: a burst
+    // re-fired on top of the previous run's live particles reads as a double burst. A reset
+    // here means a clean start, so rebuild the instance (user parameter overrides survive).
+    if (bReset)
+    {
+        Component->ReinitializeSystem();
+    }
+    else
+    {
+        Component->Activate(false);
+    }
     return true;
 }
 

@@ -82,7 +82,9 @@ namespace PinWrightNiagara
         return ParameterType.Equals(TEXT("Float"), ESearchCase::IgnoreCase)
             || ParameterType.Equals(TEXT("Vector"), ESearchCase::IgnoreCase)
             || ParameterType.Equals(TEXT("Color"), ESearchCase::IgnoreCase)
-            || ParameterType.Equals(TEXT("Bool"), ESearchCase::IgnoreCase);
+            || ParameterType.Equals(TEXT("Bool"), ESearchCase::IgnoreCase)
+            || ParameterType.Equals(TEXT("Int"), ESearchCase::IgnoreCase)
+            || ParameterType.Equals(TEXT("Vector2"), ESearchCase::IgnoreCase);
     }
 
     EParameterLookup ClassifyComponentParameter(const UNiagaraComponent* Component, FName ParamName, const FString& ParameterType)
@@ -107,6 +109,14 @@ namespace PinWrightNiagara
         else if (ParameterType.Equals(TEXT("Bool"), ESearchCase::IgnoreCase))
         {
             TypeDef = FNiagaraTypeDefinition::GetBoolDef();
+        }
+        else if (ParameterType.Equals(TEXT("Int"), ESearchCase::IgnoreCase))
+        {
+            TypeDef = FNiagaraTypeDefinition::GetIntDef();
+        }
+        else if (ParameterType.Equals(TEXT("Vector2"), ESearchCase::IgnoreCase))
+        {
+            TypeDef = FNiagaraTypeDefinition::GetVec2Def();
         }
         else
         {

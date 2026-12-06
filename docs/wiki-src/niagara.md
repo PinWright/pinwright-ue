@@ -1112,6 +1112,30 @@ Two spellings that used to be quietly repaired are now refused, because both wro
 
 Creates an empty standalone `UNiagaraEmitter`. Several systems can inherit from it through `niagara.add_emitter` — each takes its own child copy that keeps a parent link back to this asset, so an edit here reaches all of them once `niagara.refresh_emitter` merges it in. The asset is created **inheritable**, so `add_emitter`'s default never has to refuse on it (unlike an emitter `asset.duplicate`d from a stock template — see `niagara.add_emitter`). `name` and `savePath` carry exactly the validation and the same `INVALID_ARGUMENT` refusal described under `niagara.create_system` above.
 
+`template` starts the emitter from a copy instead of empty: a short name of an engine template in `/Niagara/DefaultAssets/Templates/Emitters` (`Fountain`, `Minimal`, `DirectionalBurst`, `OmnidirectionalBurst` or `OmniBurst`, `LocationBasedRibbon` or `Ribbon`, `SimpleSpriteBurst`, `ConfettiBurst`, `BlowingParticles`, `HangingParticulates`, `SingleLoopingParticle`, `RecycleParticlesInView`, `UpwardMeshBurst`, `DynamicBeam`, `StaticBeam`) or any `NiagaraEmitter` asset path. The copy goes through the engine's own emitter factory without inheritance, exactly as the editor's "new emitter from template": no parent link, versioning dropped, inheritable. An unknown template is `ASSET_NOT_FOUND` naming the resolved path, before anything is created. The response echoes `template` as the resolved asset path.
+
+### niagara.create_effect_type
+
+Creates a `UNiagaraEffectType`: the scalability profile every system assigned to it shares. Assign it with `niagara.set_effect_type`. `name` / `savePath` follow `niagara.create_system`; an existing asset is `ASSET_ALREADY_EXISTS`.
+
+- `cullReaction` (default `DeactivateImmediate`): `Deactivate` (Kill), `DeactivateImmediate` (Kill and Clear), `DeactivateResume` (Asleep), `DeactivateImmediateResume` (Asleep and Clear), `PauseResume` (Pause). Editor display names are accepted.
+- `updateFrequency` (default `SpawnOnly`): `SpawnOnly`, `Low`, `Medium`, `High`, `Continuous`. A distance cull on a moving camera needs more than `SpawnOnly`.
+- `significance` (default `distance`): which instances survive an instance-count cap. `age` keeps the newest; `none` leaves the engine without a handler.
+- `qualityLevels`: one object per scalability row. `quality` is a level name from the project's Niagara settings (`Low`..`Cinematic` by default), its index, or an array; omitted, the row covers every level. Each limit given turns its cull on: `maxDistance` (cm), `maxInstances` (all systems of this effect type), `maxSystemInstances` (per system asset), `maxTimeWithoutRender` (s), `maxTimeOutsideViewFrustum` (s). `spawnCountScale` writes an emitter scalability row for the same levels. Unknown keys and unknown levels are refused before the asset is created.
+
+The response is read back from the saved asset: `cullReaction`, `updateFrequency`, `significance` (handler class), `systemScalability[]`, `emitterScalability[]`, `saved`.
+
+```json
+{"name": "ET_CarImpacts", "savePath": "/Game/FX/EffectTypes", "cullReaction": "DeactivateImmediate",
+ "updateFrequency": "Medium", "qualityLevels": [
+   {"quality": "Low", "maxDistance": 3000, "maxInstances": 8, "spawnCountScale": 0.5},
+   {"quality": ["Medium", "High", "Epic", "Cinematic"], "maxDistance": 6000, "maxInstances": 24}]}
+```
+
+### niagara.set_effect_type
+
+Assigns `effectTypePath` (or `"none"` to clear) to `systemPath` through `UNiagaraSystem::SetEffectType`, which re-resolves the system's scalability and reinitialises its live components, then saves (`save`, default true). The response reads the assignment back: `previousEffectType`, `effectType`, `effectTypeSettings` (the `create_effect_type` readback), `saved`.
+
 ### niagara.set_curve_keys
 
 **Two addressing forms. Pick by which keys you send; sending both is refused.**

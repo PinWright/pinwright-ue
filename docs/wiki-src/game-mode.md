@@ -36,6 +36,10 @@ Every serving process writes `<Project>/Saved/PinWright/instances/<pid>.json` af
 - A game process generates no wiki. Read the editor's generated wiki (`Saved/PinWright/wiki/`, written at the last editor launch of the project).
 - Runtime methods act on the game viewport's world. In the editor they keep their editor targets (PIE while PIE runs where the method targets PIE today). A runtime method that needs the editor world returns `EDITOR_ONLY` or `NO_EDITOR_WORLD` in a game.
 
+## Capturing frames in a game
+
+`editor.screenshot` is a runtime method: in a `-game` process it captures the game viewport (with `-RenderOffScreen` too) into the game's `Saved/Screenshots/`. `width` + `height` render an exact-size frame including Slate/UMG; `location` + `rotation` replace the local player's view point for that one draw. The runtime `effect.*` methods (`activate_niagara`, `advance_simulation`, `deactivate_niagara`, debug shapes) act on the game world, so a placed or spawned effect can be stepped and then captured. `effect.step_and_capture` and `effect.capture_sheet` are editor only: they drive the Level Editor viewport. A game's own playback (a replay, a cutscene) keeps running between calls; pause it with the game's own controls (or `slomo`/`pause` through `system.console_command`) before capturing a specific instant.
+
 ## Security
 
 - Loopback only (`127.0.0.1`); no LAN, VPN or container exposure.
