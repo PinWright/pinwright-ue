@@ -1,7 +1,7 @@
 {
   "FileVersion": 3,
-  "Version": 9,
-  "VersionName": "1.1.0",
+  "Version": 10,
+  "VersionName": "1.2.0",
   "FriendlyName": "PinWright",
   "Description": "PinWright: drive the Unreal Editor from your AI coding assistant over MCP.",
   "Category": "Automation",
