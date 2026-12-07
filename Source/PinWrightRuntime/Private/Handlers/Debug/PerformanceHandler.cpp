@@ -9,6 +9,7 @@
 #include "Handlers/CVarPriorityPreservingSet.h"
 #include "Handlers/Debug/PerformanceHooks.h"
 #include "Dispatch/PinWrightWorld.h"
+#include "PinWrightRuntimeSubsystem.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Containers/Ticker.h"

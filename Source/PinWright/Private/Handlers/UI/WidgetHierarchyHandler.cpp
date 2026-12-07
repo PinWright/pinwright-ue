@@ -224,6 +224,15 @@ REGISTER_RPC_HANDLER("widget.remove_widget", "widget", "Delete a child widget fr
         BlueprintHandlerUtils::SnapshotBlueprintOrphanGuids(WidgetBP, true);
 
     WidgetBP->WidgetTree->RemoveWidget(TargetWidget);
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    // UE 5.9's compiler counts only widgets still in the tree (not every widget outered to it), so
+    // the removed names' GUIDs must go before the next compile or it ensures "was deleted but still
+    // has a GUID". Earlier compilers still saw the removed widget, hence the post-compile prune below.
+    for (const FName& RemovedName : RemovedNames)
+    {
+        RemoveWidgetVariableGuid(WidgetBP, RemovedName);
+    }
+#endif
     const int32 CompactedPanelSlots = CompactInvalidPanelSlots(WidgetBP, TargetWidget);
 
     // Cascade: purge K2Node_ComponentBoundEvent nodes (plus their exec chains)

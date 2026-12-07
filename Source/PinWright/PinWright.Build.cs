@@ -152,6 +152,9 @@ public class PinWright : ModuleRules
         // engine subsystem exists and the handler can enumerate GF plugins (empty on a
         // host with none). The handler body __has_include-guards GameFeaturesSubsystem.h.
         TryAddConditionalModule(Target, EngineDir, "GameFeatures", "GameFeatures");
+        // UE 5.9 moved the Cascade runtime (Particles/*.h: UParticleSystem, UParticleEmitter, modules)
+        // out of Engine into Plugins/FX/Cascade/Source/CascadeRuntime; older engines keep it in Engine.
+        TryAddConditionalModule(Target, EngineDir, "CascadeRuntime", "CascadeRuntime");
         TryAddConditionalModule(Target, EngineDir, "ChaosVehicles", "ChaosVehicles");
         TryAddConditionalModule(Target, EngineDir, "ChaosVehiclesEditor", "ChaosVehiclesEditor");
 

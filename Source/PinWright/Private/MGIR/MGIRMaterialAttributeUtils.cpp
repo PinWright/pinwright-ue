@@ -7,6 +7,13 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 
+// UE 5.9 fixed the spelling of FMaterialCustomOutputAttributeDefintion and deprecated the old name.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+using FPwMaterialCustomOutputAttributeDefinition = FMaterialCustomOutputAttributeDefinition;
+#else
+using FPwMaterialCustomOutputAttributeDefinition = FMaterialCustomOutputAttributeDefintion;
+#endif
+
 namespace
 {
 bool NamesMatch(const FString& A, const FString& B)
@@ -71,9 +78,9 @@ bool TryMatchKnownAttribute(const FString& Name, UMaterial* Material, FGuid& Out
         }
     }
 
-    TArray<FMaterialCustomOutputAttributeDefintion> CustomAttributes;
+    TArray<FPwMaterialCustomOutputAttributeDefinition> CustomAttributes;
     FMaterialAttributeDefinitionMap::GetCustomAttributeList(CustomAttributes);
-    for (const FMaterialCustomOutputAttributeDefintion& Attribute : CustomAttributes)
+    for (const FPwMaterialCustomOutputAttributeDefinition& Attribute : CustomAttributes)
     {
         if (NamesMatch(Name, Attribute.AttributeName))
         {
@@ -105,7 +112,7 @@ void RebuildInputs(UMaterialExpressionSetMaterialAttributes* Expression)
 
 FString FMGIRMaterialAttributeUtils::GetStableAttributeName(const FGuid& AttributeID)
 {
-    const FMaterialCustomOutputAttributeDefintion* CustomAttribute =
+    const FPwMaterialCustomOutputAttributeDefinition* CustomAttribute =
         FMaterialAttributeDefinitionMap::GetCustomAttribute(AttributeID);
     if (CustomAttribute)
     {

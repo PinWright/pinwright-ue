@@ -7,6 +7,7 @@
 #include "CRIR/CRIRTextEmitter.h"
 
 #include "Utils/ControlRigBlueprintCompat.h"
+#include "Utils/RigControlCompat.h"
 #include "Rigs/RigHierarchy.h"
 #include "Rigs/RigHierarchyDefines.h"
 #include "Rigs/RigHierarchyElements.h"
@@ -187,7 +188,7 @@ FString EmitHierarchyBlock(URigHierarchy* Hierarchy, TArray<FString>& OutWarning
                 const FRigControlElement* ControlElement = Hierarchy->Find<FRigControlElement>(Key);
                 if (ControlElement)
                 {
-                    const FRigControlSettings& Settings = ControlElement->Settings;
+                    const FRigControlSettings Settings = PwMakeControlSettings(Hierarchy, ControlElement);
                     const ERigControlType Type = Settings.ControlType;
                     const FRigControlValue Value = Hierarchy->GetControlValue(
                         const_cast<FRigControlElement*>(ControlElement),
@@ -870,7 +871,12 @@ FString EmitGraphBody(URigVMGraph* Graph, int32 Depth, TArray<FString>& OutWarni
             // package names of the function ref's owning asset and the host.
             FString HostPath;
             const FString OwningAssetPath = Node->GetPackage() ? Node->GetPackage()->GetPathName() : FString();
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+            // UE 5.9 made HostObject private; GetHostPath() prefers the live host path, else the stored one.
+            const FString HostAssetPath = Header.LibraryPointer.GetHostPath().ToString();
+#else
             const FString HostAssetPath = Header.LibraryPointer.HostObject.ToString();
+#endif
             const FString HostPkg = FPackageName::ObjectPathToPackageName(HostAssetPath);
             if (!HostPkg.IsEmpty() && HostPkg != OwningAssetPath)
             {

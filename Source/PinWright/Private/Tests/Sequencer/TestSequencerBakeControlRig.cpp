@@ -47,6 +47,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "UObject/Package.h"
 #include "Utils/AssetUtils.h"
+#include "Utils/RigControlCompat.h"
 
 #include "ControlRig.h"
 #include "ControlRigObjectBinding.h"
@@ -751,7 +752,7 @@ bool FSequencerBakeControlSpaceNoEditorNoMutationTest::RunTest(const FString& Pa
     TestTrue(TEXT("transform control starts parented to the non-world space"),
         Hierarchy->GetFirstParent(ControlKey) == ParentKey);
     TestEqual(TEXT("fixture control remains an Euler transform"),
-        static_cast<int32>(FixtureControl->Settings.ControlType),
+        static_cast<int32>(PwGetControlType(FixtureControl)),
         static_cast<int32>(ERigControlType::EulerTransform));
     TestTrue(TEXT("fixture control is animatable"), Hierarchy->IsAnimatable(FixtureControl));
 

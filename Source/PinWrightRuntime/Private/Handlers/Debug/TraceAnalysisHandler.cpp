@@ -10,6 +10,7 @@
 #include "Handlers/ParamSpec.h"
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/Debug/TraceExportCore.h"
+#include "Handlers/Debug/InsightsHandlerInternal.h"
 #include "State/PluginState.h"
 #include "Dispatch/SafePoint.h"
 

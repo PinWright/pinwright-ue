@@ -493,7 +493,7 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
             const bool bStillRunning = FPluginState::Get().GetJobRegistry().RecordProgress(
                 State->TicketId,
                 FString::Printf(TEXT("PCG generation on '%s' running, %ds elapsed"),
-                    *ActorLabel, FMath::RoundToInt(Elapsed)),
+                    *ActorLabel, FMath::RoundToInt32(Elapsed)),
                 Progress, /*bBypassRateLimit=*/true);
             if (!bStillRunning)
             {

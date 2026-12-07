@@ -22,6 +22,7 @@
 #include "Handlers/ErrorCodes.h"
 #include "Utils/AssetUtils.h"
 #include "Utils/ClassUtils.h"
+#include "Utils/RigControlCompat.h"
 #include "Compat/EngineVersionCompat.h"
 
 #include "Dom/JsonObject.h"
@@ -217,7 +218,7 @@ namespace PinWrightControlRigSequencer
         {
             return false;
         }
-        const int32 Count = NumFloatChannelsForControlType(Element->Settings.ControlType);
+        const int32 Count = NumFloatChannelsForControlType(PwGetControlType(Element));
         if (Count <= 0 || Info->ChannelIndex < 0)
         {
             return false;
@@ -500,7 +501,7 @@ REGISTER_RPC_HANDLER("sequencer.add_controlrig_track", "sequencer",
         if (Existing->GetControlRig() && Existing->GetControlRig()->GetClass() == RigClass)
         {
             const int32 ExistingCount = Existing->GetControlRig()->GetHierarchy()
-                ? Existing->GetControlRig()->GetHierarchy()->GetControls().Num() : 0;
+                ? PwGetControls(Existing->GetControlRig()->GetHierarchy()).Num() : 0;
             TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
             Result->SetStringField(TEXT("sequence"), SeqPath);
             Result->SetStringField(TEXT("binding"), BindingGuid.ToString(EGuidFormats::Digits));
@@ -581,7 +582,7 @@ REGISTER_RPC_HANDLER("sequencer.add_controlrig_track", "sequencer",
     Track->SetTrackName(FName(*ObjectName));
     Track->SetDisplayName(FText::FromString(ObjectName));
 
-    const int32 ControlCount = ControlRig->GetHierarchy() ? ControlRig->GetHierarchy()->GetControls().Num() : 0;
+    const int32 ControlCount = ControlRig->GetHierarchy() ? PwGetControls(ControlRig->GetHierarchy()).Num() : 0;
 
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
     Result->SetStringField(TEXT("sequence"), SeqPath);
@@ -634,7 +635,7 @@ REGISTER_RPC_HANDLER("sequencer.list_controls", "sequencer",
         Entry->SetStringField(TEXT("name"), CName.ToString());
         if (FRigControlElement* Element = ControlRig->FindControl(CName))
         {
-            Entry->SetStringField(TEXT("type"), ControlTypeToString(Element->Settings.ControlType));
+            Entry->SetStringField(TEXT("type"), ControlTypeToString(PwGetControlType(Element)));
         }
         Controls.Add(MakeShared<FJsonValueObject>(Entry));
     }
@@ -1203,7 +1204,7 @@ namespace PinWrightControlRigSequencer
                 bEvaluated &= Channel->Evaluate(FFrameTime(Tick), F);
                 V.Add(F);
             }
-            const ERigControlType Type = Element->Settings.ControlType;
+            const ERigControlType Type = PwGetControlType(Element);
             const FControlTransformParts Parts = TransformPartsForType(Type);
             FRigControlValue Value = Hierarchy->GetControlValue(Element, ERigControlValueType::Current);
             if (!bEvaluated)
@@ -1212,7 +1213,7 @@ namespace PinWrightControlRigSequencer
             }
             if (Parts.Any() && V.Num() >= Parts.NumChannels())
             {
-                Value.SetFromTransform(ChannelValuesToTransform(Parts, V), Type, Element->Settings.PrimaryAxis);
+                Value.SetFromTransform(ChannelValuesToTransform(Parts, V), Type, PwMakeControlSettings(Hierarchy, Element).PrimaryAxis);
             }
             else if ((Type == ERigControlType::Float || Type == ERigControlType::ScaleFloat) && V.Num() >= 1)
             {
@@ -1246,11 +1247,11 @@ namespace PinWrightControlRigSequencer
         PoseRigFromSection(Section, World.Rig, Tick,
             ControlHangsOffBone(World.Rig->GetHierarchy(), FRigElementKey(Control, ERigElementType::Control)));
         const FRigControlElement* Element = World.Rig->FindControl(Control);
-        const ERigControlType Type = Element->Settings.ControlType;
+        const ERigControlType Type = PwGetControlType(Element);
         const FRigControlValue Value = World.Rig->GetControlValueFromGlobalTransform(
             Control, WorldTarget.GetRelativeTransform(World.ComponentWorld), ERigTransformType::CurrentGlobal);
         return TransformToChannelValues(TransformPartsForType(Type),
-            Value.GetAsTransform(Type, Element->Settings.PrimaryAxis));
+            Value.GetAsTransform(Type, PwMakeControlSettings(World.Rig->GetHierarchy(), Element).PrimaryAxis));
     }
 
     struct FWorldKey
@@ -1300,7 +1301,7 @@ namespace PinWrightControlRigSequencer
         {
             const FTransform Got = ControlWorldAt(Section, World, Key.Control, Key.Tick);
             const FControlTransformParts Parts =
-                TransformPartsForType(World.Rig->FindControl(Key.Control)->Settings.ControlType);
+                TransformPartsForType(PwGetControlType(World.Rig->FindControl(Key.Control)));
             FWorldKeyError& Error = Errors.AddDefaulted_GetRef();
             if (Parts.bT)
             {
@@ -1463,12 +1464,12 @@ REGISTER_RPC_HANDLER("sequencer.set_control_keys", "sequencer",
         {
             return true;
         }
-        Entry.Parts = TransformPartsForType(Element->Settings.ControlType);
+        Entry.Parts = TransformPartsForType(PwGetControlType(Element));
         if (bWorld && !Entry.Parts.Any())
         {
             Ctx.SendError(ErrorCodes::ERR_UNSUPPORTED_TYPE, FString::Printf(
                 TEXT("Control '%s' is a %s control with no transform; key it in space 'local'."),
-                *Entry.Control, *ControlTypeToString(Element->Settings.ControlType)));
+                *Entry.Control, *ControlTypeToString(PwGetControlType(Element))));
             return true;
         }
         const TArray<TSharedPtr<FJsonValue>>* ValuesArr = nullptr;
@@ -1749,12 +1750,12 @@ REGISTER_RPC_HANDLER("sequencer.get_control_values", "sequencer",
             }
             return true;
         }
-        if (bWorld && !TransformPartsForType(Element->Settings.ControlType).Any())
+        if (bWorld && !TransformPartsForType(PwGetControlType(Element)).Any())
         {
             World.Rig->GetHierarchy()->SetPose(SavedPose.GetValue());
             Ctx.SendError(ErrorCodes::ERR_UNSUPPORTED_TYPE, FString::Printf(
                 TEXT("Control '%s' is a %s control with no transform; read it in space 'local'."),
-                *Name, *ControlTypeToString(Element->Settings.ControlType)));
+                *Name, *ControlTypeToString(PwGetControlType(Element))));
             return true;
         }
         TArray<TSharedPtr<FJsonValue>> PerFrame;
@@ -1785,7 +1786,7 @@ REGISTER_RPC_HANDLER("sequencer.get_control_values", "sequencer",
         }
         TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
         Entry->SetStringField(TEXT("control"), Name);
-        Entry->SetStringField(TEXT("type"), ControlTypeToString(Element->Settings.ControlType));
+        Entry->SetStringField(TEXT("type"), ControlTypeToString(PwGetControlType(Element)));
         Entry->SetNumberField(TEXT("channelCount"), Channels.Num());
         Entry->SetArrayField(TEXT("values"), PerFrame);
         ControlsOut.Add(MakeShared<FJsonValueObject>(Entry));
@@ -1930,12 +1931,12 @@ REGISTER_RPC_HANDLER("sequencer.pin_controls", "sequencer",
         {
             return true;
         }
-        const FControlTransformParts Parts = TransformPartsForType(Element->Settings.ControlType);
+        const FControlTransformParts Parts = TransformPartsForType(PwGetControlType(Element));
         if (!Parts.bT && !Parts.bR)
         {
             Ctx.SendError(ErrorCodes::ERR_UNSUPPORTED_TYPE, FString::Printf(
                 TEXT("Control '%s' is a %s control with no position or rotation to pin."),
-                *Name, *ControlTypeToString(Element->Settings.ControlType)));
+                *Name, *ControlTypeToString(PwGetControlType(Element))));
             return true;
         }
         AllChannels.Append(Channels);
@@ -1995,7 +1996,7 @@ REGISTER_RPC_HANDLER("sequencer.pin_controls", "sequencer",
     for (int32 ControlIndex = 0; ControlIndex < Controls.Num(); ++ControlIndex)
     {
         const FControlTransformParts Parts =
-            TransformPartsForType(World.Rig->FindControl(FName(*Controls[ControlIndex]))->Settings.ControlType);
+            TransformPartsForType(PwGetControlType(World.Rig->FindControl(FName(*Controls[ControlIndex]))));
         double MaxCm = 0.0, MaxDeg = 0.0;
         for (int32 Index = ControlIndex * FramesPerControl; Index < (ControlIndex + 1) * FramesPerControl; ++Index)
         {

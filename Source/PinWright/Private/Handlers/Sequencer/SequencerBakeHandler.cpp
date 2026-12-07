@@ -55,6 +55,7 @@
 #include "Utils/AssetUtils.h"
 #include "Utils/ClassUtils.h"
 #include "Utils/TransactionUtils.h"
+#include "Utils/RigControlCompat.h"
 #include "Compat/EngineVersionCompat.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -391,7 +392,7 @@ namespace PinWrightSequencerBake
         {
             return false;
         }
-        const int32 Count = BakeNumFloatChannelsForControlType(Element->Settings.ControlType);
+        const int32 Count = BakeNumFloatChannelsForControlType(PwGetControlType(Element));
         if (Count <= 0 || Info->ChannelIndex < 0)
         {
             return false;
@@ -853,8 +854,15 @@ REGISTER_RPC_HANDLER("sequencer.bake_to_controlrig", "sequencer",
     const FMovieSceneBindingProxy BindingProxy(BindingGuid, Sequence);
 
     // The 7-argument overload: bResetControls keeps its default of true.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    // UE 5.9 deprecated the UClass* overload for one taking a Control Rig asset reference.
+    const bool bEngineReportedSuccess = UControlRigSequencerEditorLibrary::BakeToControlRigFromReference(
+        World, Sequence, FControlRigAssetStrongReference(TSubclassOf<UControlRig>(RigClass)), ExportOptions,
+        bReduceKeys, static_cast<float>(Tolerance), BindingProxy);
+#else
     const bool bEngineReportedSuccess = UControlRigSequencerEditorLibrary::BakeToControlRig(
         World, Sequence, RigClass, ExportOptions, bReduceKeys, static_cast<float>(Tolerance), BindingProxy);
+#endif
 
     UMovieSceneControlRigParameterTrack* Track = BakeFindControlRigTrack(MovieScene, BindingGuid);
     UMovieSceneControlRigParameterSection* Section = nullptr;
@@ -881,7 +889,7 @@ REGISTER_RPC_HANDLER("sequencer.bake_to_controlrig", "sequencer",
     const FBakeChannelKeyStats Stats = BakeMeasureSectionKeys(Section);
     UControlRig* BakedRig = Track->GetControlRig();
     const int32 ControlCount = (BakedRig && BakedRig->GetHierarchy())
-        ? BakedRig->GetHierarchy()->GetControls().Num() : 0;
+        ? PwGetControls(BakedRig->GetHierarchy()).Num() : 0;
 
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
     Result->SetStringField(TEXT("sequence"), SeqPath);
@@ -1100,6 +1108,15 @@ REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
     // GetTransform(CurrentGlobal) reads the target, its recursive parents, and the control
     // offset. Inspect only dirty flags before any evaluation or transform read so validation
     // itself cannot trigger the ensure it guards.
+    auto IsDirty = [&](const FRigCurrentAndInitialDirtyState& State, ERigTransformType::Type Type) -> bool
+    {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+        // UE 5.9 keeps dirty flags in the hierarchy's storage, so IsDirty takes it explicitly.
+        return State.IsDirty(Hierarchy->GetRigHierarchyStorage(), Type);
+#else
+        return State.IsDirty(Type);
+#endif
+    };
     auto ValidateCurrentTransformPath = [&]() -> bool
     {
         TArray<FRigElementKey> TransformKeys =
@@ -1111,16 +1128,16 @@ REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
             const FRigTransformElement* Element =
                 Hierarchy->Find<FRigTransformElement>(TransformKey);
             if (Element &&
-                Element->GetDirtyState().IsDirty(ERigTransformType::CurrentLocal) &&
-                Element->GetDirtyState().IsDirty(ERigTransformType::CurrentGlobal))
+                IsDirty(Element->GetDirtyState(), ERigTransformType::CurrentLocal) &&
+                IsDirty(Element->GetDirtyState(), ERigTransformType::CurrentGlobal))
             {
                 InvalidElement = Element;
                 break;
             }
         }
         const bool bOffsetInvalid =
-            ControlElement->GetOffsetDirtyState().IsDirty(ERigTransformType::CurrentLocal) &&
-            ControlElement->GetOffsetDirtyState().IsDirty(ERigTransformType::CurrentGlobal);
+            IsDirty(ControlElement->GetOffsetDirtyState(), ERigTransformType::CurrentLocal) &&
+            IsDirty(ControlElement->GetOffsetDirtyState(), ERigTransformType::CurrentGlobal);
         if (!InvalidElement && !bOffsetInvalid)
         {
             return true;

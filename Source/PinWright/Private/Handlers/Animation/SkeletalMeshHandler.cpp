@@ -1555,7 +1555,7 @@ REGISTER_RPC_HANDLER("skeleton.bind_cloth_to_skeletal_mesh", "skeleton",
             ClothObj->SetStringField(TEXT("name"), ClothAsset->GetName());
             if (UClothingAssetCommon* ClothAssetCommon = Cast<UClothingAssetCommon>(ClothAsset))
             {
-                ClothObj->SetNumberField(TEXT("numLods"), ClothAssetCommon->GetNumLods());
+                ClothObj->SetNumberField(TEXT("numLods"), ClothAssetCommon->LodData.Num());
             }
             ClothingArray.Add(MakeShareable(new FJsonValueObject(ClothObj)));
         }

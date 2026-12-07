@@ -1555,6 +1555,32 @@ FCRIRCompileResult CompileRigHierarchyBlock(
         return FindExistingHierarchyElement(Hierarchy, FName(*ParentName), OutKey);
     };
 
+    // Replace mode: remove the pre-existing elements the text redeclares up front, children
+    // before parents, so no removal has to reparent surviving children. UE 5.9 asserts inside
+    // URigHierarchy::RemoveElement (RigHierarchyTopology.cpp, NumElementsRemoved == 1) when a
+    // parent is removed ahead of its children. The per-element removal below then only sees
+    // names repeated within the text itself.
+    if (bReplaceMode)
+    {
+        TSet<FRigElementKey> Redeclared;
+        for (const FCRIRElementInstruction& Elem : Block.Elements)
+        {
+            FRigElementKey ExistingKey;
+            if (FindExistingHierarchyElement(Hierarchy, FName(*Elem.Name), ExistingKey))
+            {
+                Redeclared.Add(ExistingKey);
+            }
+        }
+        const TArray<FRigElementKey> ParentsFirst = Hierarchy->GetAllKeys(/*bTraverse*/ true);
+        for (int32 Index = ParentsFirst.Num() - 1; Index >= 0; --Index)
+        {
+            if (Redeclared.Contains(ParentsFirst[Index]))
+            {
+                Controller->RemoveElement(ParentsFirst[Index], /*bSetupUndo*/ false, /*bPrintPythonCommand*/ false);
+            }
+        }
+    }
+
     for (const FCRIRElementInstruction& Elem : Block.Elements)
     {
         FRigElementKey ParentKey;

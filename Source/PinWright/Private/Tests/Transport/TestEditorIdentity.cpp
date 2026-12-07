@@ -450,7 +450,18 @@ bool FPwEditorIdentityLogFileTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("log_file is readable while the editor writes it"),
         FFileHelper::LoadFileToString(
             Contents, *LogFile, FFileHelper::EHashOptions::None, FILEREAD_AllowWrite));
-    TestTrue(TEXT("a line this process just logged is in log_file"), Contents.Contains(Marker));
+    // FAsyncWriter::FlushBuffer returns once the writer thread has taken the buffer, before that
+    // thread's archive flush reaches the OS (UE 5.9 wakes the writer at once, so the read can
+    // land in that gap). Bounded re-read; a wrong log_file still fails after it.
+    for (int32 Attempt = 0; Attempt < 50 && !Contents.Contains(Marker); ++Attempt)
+    {
+        FPlatformProcess::Sleep(0.02f);
+        GLog->Flush();
+        FFileHelper::LoadFileToString(
+            Contents, *LogFile, FFileHelper::EHashOptions::None, FILEREAD_AllowWrite);
+    }
+    TestTrue(FString::Printf(TEXT("a line this process just logged is in log_file '%s' (%d chars read)"),
+        *LogFile, Contents.Len()), Contents.Contains(Marker));
 
     return true;
 }

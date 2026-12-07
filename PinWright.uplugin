@@ -95,6 +95,12 @@
       "TargetAllowList": ["Editor", "Game", "Client", "Server"]
     },
     {
+      "Name": "Cascade",
+      "Enabled": true,
+      "Optional": true,
+      "TargetAllowList": ["Editor"]
+    },
+    {
       "Name": "Chooser",
       "Enabled": true,
       "Optional": true,

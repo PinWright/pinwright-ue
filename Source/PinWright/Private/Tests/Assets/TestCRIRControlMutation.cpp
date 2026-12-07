@@ -8,6 +8,7 @@
 #include "CRIR/CRIRCompiler.h"
 #include "CRIR/CRIRDecompiler.h"
 #include "Utils/ControlRigBlueprintCompat.h"
+#include "Utils/RigControlCompat.h"
 #include "Editor.h"
 #include "EulerTransform.h"
 #include "Misc/Guid.h"
@@ -134,7 +135,7 @@ bool FCRIRControlBoolRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=bool value=bool(true)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Bool"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Bool));
+    TestEqual(TEXT("ControlType=Bool"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Bool));
     TestEqual(TEXT("value=true"), GetCtlValue(F.BP).Get<bool>(), true);
     return true;
 }
@@ -152,7 +153,7 @@ bool FCRIRControlFloatRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=float value=float(1.5)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Float"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Float));
+    TestEqual(TEXT("ControlType=Float"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Float));
     TestTrue(TEXT("value≈1.5"), FMath::IsNearlyEqual(GetCtlValue(F.BP).Get<float>(), 1.5f, kEps));
     return true;
 }
@@ -170,7 +171,7 @@ bool FCRIRControlIntRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=int value=int(42)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Integer"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Integer));
+    TestEqual(TEXT("ControlType=Integer"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Integer));
     TestEqual(TEXT("value=42"), GetCtlValue(F.BP).Get<int32>(), 42);
     return true;
 }
@@ -188,7 +189,7 @@ bool FCRIRControlVector2DRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=vector2d value=vector2d(0.25, 0.75)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Vector2D"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Vector2D));
+    TestEqual(TEXT("ControlType=Vector2D"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Vector2D));
     const FVector3f V = GetCtlValue(F.BP).Get<FVector3f>();
     TestTrue(TEXT("v.X≈0.25"), FMath::IsNearlyEqual(V.X, 0.25f, kEps));
     TestTrue(TEXT("v.Y≈0.75"), FMath::IsNearlyEqual(V.Y, 0.75f, kEps));
@@ -208,7 +209,7 @@ bool FCRIRControlPositionRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=position value=position(1, 2, 3)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Position"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Position));
+    TestEqual(TEXT("ControlType=Position"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Position));
     const FVector3f V = GetCtlValue(F.BP).Get<FVector3f>();
     TestTrue(TEXT("v.X≈1"), FMath::IsNearlyEqual(V.X, 1.f, kEps));
     TestTrue(TEXT("v.Y≈2"), FMath::IsNearlyEqual(V.Y, 2.f, kEps));
@@ -229,7 +230,7 @@ bool FCRIRControlScaleRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=scale value=scale(2, 2, 2)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Scale"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Scale));
+    TestEqual(TEXT("ControlType=Scale"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Scale));
     const FVector3f V = GetCtlValue(F.BP).Get<FVector3f>();
     TestTrue(TEXT("v.X≈2"), FMath::IsNearlyEqual(V.X, 2.f, kEps));
     return true;
@@ -248,7 +249,7 @@ bool FCRIRControlScaleFloatRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=scale_float value=scale_float(0.5)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=ScaleFloat"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::ScaleFloat));
+    TestEqual(TEXT("ControlType=ScaleFloat"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::ScaleFloat));
     TestTrue(TEXT("value≈0.5"), FMath::IsNearlyEqual(GetCtlValue(F.BP).Get<float>(), 0.5f, kEps));
     return true;
 }
@@ -266,7 +267,7 @@ bool FCRIRControlRotatorRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=rotator value=rotator(p=10, y=20, r=30)"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Rotator"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Rotator));
+    TestEqual(TEXT("ControlType=Rotator"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Rotator));
     const FVector3f V = GetCtlValue(F.BP).Get<FVector3f>();
     TestTrue(TEXT("Pitch≈10"), FMath::IsNearlyEqual(V.X, 10.f, kEps));
     TestTrue(TEXT("Yaw≈20"), FMath::IsNearlyEqual(V.Y, 20.f, kEps));
@@ -287,7 +288,7 @@ bool FCRIRControlTransformRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=transform value=transform(loc=(1,2,3), rot=(0,0,0), scale=(1,1,1))"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=Transform"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::Transform));
+    TestEqual(TEXT("ControlType=Transform"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::Transform));
     const FTransform Xf = GetCtlValue(F.BP).Get<FRigControlValue::FTransform_Float>().ToTransform();
     TestTrue(TEXT("Loc.X≈1"), FMath::IsNearlyEqual(Xf.GetLocation().X, 1.0, kEps));
     return true;
@@ -306,7 +307,7 @@ bool FCRIRControlTransformNoScaleRoundTripTest::RunTest(const FString& Parameter
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=transform_no_scale value=transform_no_scale(loc=(4,5,6), rot=(0,0,0))"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=TransformNoScale"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::TransformNoScale));
+    TestEqual(TEXT("ControlType=TransformNoScale"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::TransformNoScale));
     const FTransformNoScale Xf = GetCtlValue(F.BP).Get<FRigControlValue::FTransformNoScale_Float>().ToTransform();
     TestTrue(TEXT("Loc.X≈4"), FMath::IsNearlyEqual(Xf.Location.X, 4.0, kEps));
     return true;
@@ -325,7 +326,7 @@ bool FCRIRControlEulerTransformRoundTripTest::RunTest(const FString& Parameters)
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject,
         TEXT("    control \"C\" type=euler_transform value=euler_transform(loc=(7,8,9), rot=(0,0,0), scale=(1,1,1))"));
     if (!Ctrl) { return false; }
-    TestEqual(TEXT("ControlType=EulerTransform"), static_cast<int32>(Ctrl->Settings.ControlType), static_cast<int32>(ERigControlType::EulerTransform));
+    TestEqual(TEXT("ControlType=EulerTransform"), static_cast<int32>(PwGetControlType(Ctrl)), static_cast<int32>(ERigControlType::EulerTransform));
     const FEulerTransform Xf = GetCtlValue(F.BP).Get<FRigControlValue::FEulerTransform_Float>().ToTransform();
     TestTrue(TEXT("Loc.X≈7"), FMath::IsNearlyEqual(Xf.Location.X, 7.0, kEps));
     return true;
@@ -367,7 +368,7 @@ bool FCRIRControlMaximalSettingsRoundTripTest::RunTest(const FString& Parameters
         "    }");
     const FRigControlElement* Ctrl = CompileAndFindControl(*this, F.BP, F.TargetObject, Body);
     if (!Ctrl) { return false; }
-    const FRigControlSettings& S = Ctrl->Settings;
+    const FRigControlSettings S = PwMakeControlSettings(F.BP->GetHierarchy(), Ctrl);
     TestEqual(TEXT("animation_type=ProxyControl"), static_cast<int32>(S.AnimationType), static_cast<int32>(ERigControlAnimationType::ProxyControl));
     TestEqual(TEXT("draw_limits=true"), S.bDrawLimits, true);
     TestEqual(TEXT("display_name"), S.DisplayName.ToString(), FString(TEXT("My Display")));

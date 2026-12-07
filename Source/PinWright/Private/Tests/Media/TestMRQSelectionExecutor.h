@@ -5,6 +5,7 @@
 #include "CoreMinimal.h"
 #include "MoviePipelineExecutor.h"
 #include "MoviePipelineQueue.h"
+#include "Misc/EngineVersionComparison.h"
 #if WITH_DEV_AUTOMATION_TESTS
     #include "Handlers/MRQ/MRQHandlerTestHooks.h"
 #endif
@@ -53,6 +54,11 @@ protected:
                 SetStatusMessage(FailureMessage);
                 OnExecutorErroredImpl(nullptr, Injected->bExecutorFailureFatal,
                     FText::FromString(FailureMessage));
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+                // UE 5.9's OnExecutorErroredImpl only broadcasts the error; the engine's own
+                // executors follow it with OnExecutorFinishedImpl (MoviePipelineLinearExecutor.cpp).
+                OnExecutorFinishedImpl();
+#endif
                 return;
             }
         }
