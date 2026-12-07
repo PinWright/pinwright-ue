@@ -14,7 +14,7 @@ body:
         [bug report](https://github.com/PinWright/pinwright-ue/issues/new?template=bug_report.yml)
         form instead.
 
-        Supported engines are **UE 5.3 through 5.8, on Windows or Linux**. Reports from outside that range are
+        Supported engines are **UE 5.5 through 5.9, on Windows or Linux** (5.9 is tested against the UE 5.9 Preview until it ships final). Reports from outside that range are
         still worth filing — they tell us what to support next — but they are not defects against a
         supported configuration.
 
@@ -24,15 +24,14 @@ body:
     id: engine
     attributes:
       label: Unreal Engine version
-      description: Supported range is UE 5.3 through 5.8. Pick "Other" if yours is not listed.
+      description: Supported range is UE 5.5 through 5.9. Pick "Other" if yours is not listed.
       options:
-        - "5.3"
-        - "5.4"
         - "5.5"
         - "5.6"
         - "5.7"
         - "5.8"
-        - "Other — not listed (5.2 or older, 6.x, or a custom fork)"
+        - "5.9 (preview)"
+        - "Other — not listed (5.4 or older, 6.x, or a custom fork)"
     validations:
       required: true
   - type: input
@@ -76,7 +75,7 @@ body:
     id: version
     attributes:
       label: Plugin version
-      description: From the plugin's .uplugin VersionName (e.g. 1.1.0). If the plugin never loaded, read it straight out of the .uplugin file.
+      description: From the plugin's .uplugin VersionName (e.g. 1.2.0). If the plugin never loaded, read it straight out of the .uplugin file.
     validations:
       required: true
   - type: input

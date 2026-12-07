@@ -1,8 +1,7 @@
 # Package-fix protocol
 
 Guidance for clearing the Rocket / BuildPlugin **packaging gate** for the PinWright plugin. The gate runs
-`scripts/package-prebuilt.ps1` (RunUAT `BuildPlugin -Rocket`, `-StrictIncludes` on 5.4+, MSVC 14.38 pinned on
-5.3) and treats plugin-attributable warnings in the packaging log as failures. This is Fab parity: Epic
+`scripts/package-prebuilt.ps1` (RunUAT `BuildPlugin -Rocket -StrictIncludes`) and treats plugin-attributable warnings in the packaging log as failures. This is Fab parity: Epic
 rejects a submission on "errors or consequential warnings", so a warning that survives the gate would fail
 review. Zero tolerance.
 
@@ -39,7 +38,7 @@ warning emitted from three translation units is one site, not three.
 
 | Warning | Likely cause | Canonical fix |
 |---|---|---|
-| `C4996: '<symbol>' ... deprecated` | A UE API deprecated in a newer minor; the plugin still calls the old spelling | Find the replacement API in the engine source (`C:\UE_<ver>\Engine\Source\`); swap the call. When the replacement does not exist on all of 5.3-5.8, guard the two spellings with `UE_VERSION_NEWER_THAN_OR_EQUAL` / `UE_VERSION_OLDER_THAN` (the codebase's canonical pattern, 15+ existing examples) so every matrix version stays green. Known day-one sites are listed below. |
+| `C4996: '<symbol>' ... deprecated` | A UE API deprecated in a newer minor; the plugin still calls the old spelling | Find the replacement API in the engine source (`C:\UE_<ver>\Engine\Source\`); swap the call. When the replacement does not exist on all of 5.5-5.9, guard the two spellings with `UE_VERSION_NEWER_THAN_OR_EQUAL` / `UE_VERSION_OLDER_THAN` (the codebase's canonical pattern, 15+ existing examples) so every matrix version stays green. Known day-one sites are listed below. |
 | `C4996` on a deprecated **include** (e.g. `MaterialTypes.h` pulling the deprecated `Materials/MaterialParameters.h`) | The header include was itself deprecated in favor of a renamed / moved header | Switch to the header the deprecation message names. Use `__has_include(...)` when the replacement exists only on newer engines. |
 | UBT descriptor warning: `Plugin 'PinWright' does not list plugin 'VoiceChat' ...` | A module linked at build time is not declared in the `.uplugin` `Plugins[]` | Add `{ "Name": "VoiceChat", "Enabled": true, "Optional": true }` to `PinWright.uplugin` `Plugins[]`. `Optional` is mandatory: the module is linked conditionally (`TryAddConditionalModule` in `Build.cs:132`) and may be absent on some engines; a non-optional entry would break plugin mount there. |
 
@@ -59,7 +58,7 @@ table above:
 
 - Never `#pragma warning(disable: ...)` or any other warning suppression. A silenced warning still fails Fab
   review; suppression only hides it from the gate.
-- Never an unguarded cross-version API swap. The replacement must compile on all of 5.3-5.8, or it goes behind
+- Never an unguarded cross-version API swap. The replacement must compile on all of 5.5-5.9, or it goes behind
   a `UE_VERSION_*` guard.
 - A warning you deliberately choose to ignore requires an explicit allowlist entry naming the warning code and
   the justification, never a wildcard.

@@ -1411,8 +1411,7 @@ matching their defaults up would be inventing one.
 
 **There is no spherical projection in UE 5.8.** `mode=spherical` is rejected by name with
 `PWSRC_BAD_VALUE` rather than falling through to a "did you mean" list, because the name is the
-right one and the engine simply lacks it. `mode=layout` requires UE 5.5 or newer
-(`MeshUVFunctions.h:558`; see `docs/engine-version-support.md`).
+right one and the engine simply lacks it.
 
 **Missing channels are filled, with one warning.** If *any* part writes a channel, every part must
 end up with elements in it. Otherwise the merged mesh has elements in that channel — so the bake's
@@ -1583,9 +1582,7 @@ Two warnings:
 **reflected from that enum at runtime** rather than listed in the parser: on UE 5.8 it is
 `aligned_boxes`, `oriented_boxes`, `minimal_spheres`, `capsules`, `convex_hulls`, `swept_hulls`,
 `min_volume_shapes`, `level_sets`. An unknown method is rejected by name, listing the valid ones
-(`PWSRC_BAD_VALUE`). `level_sets` first exists on UE 5.4 (`CollisionFunctions.h:26`); on an older
-engine it is absent from the vocabulary and rejected as an unknown method rather than failing at the
-call.
+(`PWSRC_BAD_VALUE`).
 
 **`max_hulls_per_component=` (default 8) is a PER-COMPONENT CEILING, not a quota.**
 `ComputeCollisionFromMesh` splits its input into one submesh per connected component *before* any

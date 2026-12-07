@@ -10,7 +10,7 @@ A typical setup creates one IA per action and one IMC per gameplay mode, then ca
 
 Triggers and modifiers exist at two different levels. Use `property.set` for an IA's action-level `Triggers` / `Modifiers` arrays. For one IMC key mapping, pass `modifiers` / `triggers` to `input.add_mapping`; those objects run before the action-level objects.
 
-On UE 5.7 and newer, including UE 5.8, the IMC's live default array is `DefaultKeyMappings.Mappings` (`default_key_mappings.mappings` in Python). The legacy top-level `Mappings` property is deprecated and can read back empty. UE 5.3–5.6 store the same data in the legacy `Mappings` array. Prefer `input.add_mapping` and `input.get_input_info` over reflected writes so the plugin follows the correct store for the running engine version.
+On UE 5.7 and newer, including UE 5.8, the IMC's live default array is `DefaultKeyMappings.Mappings` (`default_key_mappings.mappings` in Python). The legacy top-level `Mappings` property is deprecated and can read back empty. UE 5.5–5.6 store the same data in the legacy `Mappings` array. Prefer `input.add_mapping` and `input.get_input_info` over reflected writes so the plugin follows the correct store for the running engine version.
 
 Runtime context activation still happens in gameplay code through `AddMappingContext` on the Enhanced Input local-player subsystem, not here.
 
@@ -73,4 +73,4 @@ Hardware key strings come from UE's `EKeys` table (`SpaceBar`, `LeftShift`, `Gam
 For an IMC, the result includes `mappingCount`, `mappingStorage`, and `mappings`. Each
 mapping contains its `actionPath`, `key`, and ordered `modifiers` / `triggers`; each
 instanced object includes `class`, `classPath`, and its editable `properties`. On UE 5.7+
-`mappingStorage` is `DefaultKeyMappings.Mappings`; on UE 5.3–5.6 it is `Mappings`.
+`mappingStorage` is `DefaultKeyMappings.Mappings`; on UE 5.5–5.6 it is `Mappings`.

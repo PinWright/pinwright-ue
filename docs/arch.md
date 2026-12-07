@@ -157,7 +157,7 @@ tags: [architecture, runtime-module, game-mode, multi-instance, instance-files, 
 │         Private/State/SaveThrottler.h/.cpp                   │
 ├─────────────────────────────────────────────────────────────┤
 │  Utilities                                                   │
-│  - UE 5.3-5.8 compat: Misc/EngineVersionComparison.h        │
+│  - UE 5.5-5.9 compat: Misc/EngineVersionComparison.h        │
 │  - PathUtils: path sanitization, validation                  │
 │  - AssetUtils: loading, saving, throttled saves              │
 │  - ClassUtils: multi-strategy class resolution (ResolveUClass)│
@@ -532,7 +532,7 @@ Five sub-modules (`PinWrightGeometry`, `PinWrightPCG`, `PinWrightChooser`, `PinW
 
 - **Gate table:** `Private/IntegrationGates.h/.cpp`, a static plugin → module → method-prefix table (`GIntegrations`). `LoadEnabledIntegrations()` checks `IPluginManager::FindPlugin(...)->IsEnabled()` per entry and calls `FModuleManager::LoadModulePtr` for enabled ones; disabled/absent ones are recorded as skipped indices. One greppable startup line: `PinWright integrations: loaded=[...] skipped=[...]` (`LogPinWrightIntegrations`).
 - **Skipped-method behavior:** the dispatcher's unknown-action path consults `IntegrationGates::FindSkippedByMethod` and returns `PLUGIN_DISABLED` naming the disabled engine plugin (instead of fuzzy suggestions) for methods matching a skipped prefix (`geometry.`, `pcg.`, `chooser.`, `pose_search.`, `ui.activatable_`, `ui.list_stack_widgets`, `ui.get_active_widget`). `WikiHandler` consults `FindSkippedByNamespace` and prepends an unavailability banner on skipped-namespace pages (CommonUI shares the `ui` namespace and has no exclusive slug, so it never banners).
-- **Descriptor rules:** every optional engine-plugin ref in the `.uplugin` is `"Enabled": true, "Optional": true`. `Optional` makes launcher hosts whose receipt lacks the plugin skip it silently (UE 5.4+ receipt gate; BP-only projects use the stock `UnrealEditor.target`) and satisfies UBT's undeclared-dependency validation (checks `bOptional` only). `Enabled` must be true: every listed name is seen-marked in the engine's reference BFS before any flag check, so an `Enabled:false` ref silently blocks a later enabled ref to the same plugin from elsewhere in the closure (this broke default 5.8 boots via SkeletalMeshModelingTools -> GeometryScripting; see `lessons.md`). Where the receipt allows the plugin the ref enables it and the sub-module loads; where it does not, the integration is skipped gracefully.
+- **Descriptor rules:** every optional engine-plugin ref in the `.uplugin` is `"Enabled": true, "Optional": true`. `Optional` makes launcher hosts whose receipt lacks the plugin skip it silently (receipt gate; BP-only projects use the stock `UnrealEditor.target`) and satisfies UBT's undeclared-dependency validation (checks `bOptional` only). `Enabled` must be true: every listed name is seen-marked in the engine's reference BFS before any flag check, so an `Enabled:false` ref silently blocks a later enabled ref to the same plugin from elsewhere in the closure (this broke default 5.8 boots via SkeletalMeshModelingTools -> GeometryScripting; see `lessons.md`). Where the receipt allows the plugin the ref enables it and the sub-module loads; where it does not, the integration is skipped gracefully.
 - **Boundary notes:** `SplineHandler.cpp`/`SplineHelpers.h` stayed in the main module (`spline.*` has no GeometryScripting dependency). The `pcgir.txt` sidecar registers through the main module's `IrSidecarRegistry` from `PinWrightPCG`'s `PCGDecompileHandler.cpp`. The former `ai.*` SmartObject/Mass handlers did NOT become a sub-module: they were rewritten reflection-only in `Handlers/AI/AIHandler.cpp` (zero linkage; the SmartObjects/MassGameplay plugin refs were removed from the `.uplugin`).
 
 ## FHandlerContext API
@@ -668,10 +668,10 @@ Tests in `Source/PinWright/Private/Tests/` — compiled into the main module DLL
 | `Private/State/JobRegistry.h` | Job ticket registry (owned by FPluginState) |
 | `Private/Utils/JobMonitorLog.h` | JSONL event writer for job monitoring |
 | `Private/Handlers/System/JobControlHandler.cpp` | system.job_status/list/cancel RPCs |
-| `Misc/EngineVersionComparison.h` (engine) | `UE_VERSION_NEWER_THAN_OR_EQUAL` / `UE_VERSION_OLDER_THAN` guards — the UE 5.3-5.8 compat primitive |
+| `Misc/EngineVersionComparison.h` (engine) | `UE_VERSION_NEWER_THAN_OR_EQUAL` / `UE_VERSION_OLDER_THAN` guards — the UE 5.5-5.9 compat primitive |
 | `Private/Material/MaterialInputIterCompat.h` | `ForEachExpressionInput` — version-safe material-input iteration |
 | `Source/PinWrightGeometry/Private/Handlers/Geometry/CollisionHelpers.h` | version-safe collision-from-mesh wrapper (moved with the geometry cluster) |
-| `Private/Handlers/Audio/MetaSound/MetaSoundPathUtils.h` | MetaSound paged-graph accessors (5.4 vs 5.6+) |
+| `Private/Handlers/Audio/MetaSound/MetaSoundPathUtils.h` | MetaSound paged-graph accessors (5.5 vs 5.6+) |
 | `Private/Utils/AssetUtils.h/.cpp` | Asset operations |
 | `Private/PinWrightSettings.h` | Project Settings UI |
 | `PinWright.Build.cs` | Build rules + conditional modules |

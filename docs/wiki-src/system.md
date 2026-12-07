@@ -333,7 +333,7 @@ Cancels a `running` ticket by `ticket_id`. **Most ticketed verbs cannot be cance
 says so instead of reporting a cancellation that did not happen.**
 
 Cancellation works only where the handler registered a callback: `asset.dump`, `asset.dump_folder`,
-`localization.gather`, `localization.compile`, `pcg.generate` (UE 5.4+), and
+`localization.gather`, `localization.compile`, `pcg.generate`, and
 `render.nanite_rebuild_mesh`; `system.run_tests` also registers one when `isolateGroups:true`.
 Other ticketed verbs—level/lighting builds, in-process `system.run_tests`,
 `mrq.run_jobs`, `performance.*`, `blueprint.build_api_index`, `editor.screenshot`,

@@ -535,7 +535,7 @@ function Assert-ProductFactsConsistent {
     # figure of 1,169.
     #
     # Scope is the published documentation surface (.md) plus the descriptor - NOT C++/Python
-    # source. Engine-compat comments in source legitimately name other ranges ("UE 5.3-5.7"
+    # source. Engine-compat comments in source legitimately name other ranges ("UE 5.5-5.7"
     # for an API that changed in 5.8) and are per-API notes, not product claims.
     param([Parameter(Mandatory = $true)][string]$StagePluginRoot)
 
@@ -573,7 +573,7 @@ function Assert-ProductFactsConsistent {
     }
 
     # All four UE-range spellings in circulation after an explicit UE/Unreal Engine
-    # introducer: UE 5.3-5.8, UE 5.3-5.8 (en/em dash), UE 5.3 to 5.8, UE 5.3 - 5.8.
+    # introducer: UE 5.5-5.9, UE 5.5-5.9 (en/em dash), UE 5.5 to 5.9, UE 5.5 - 5.9.
     # Requiring that context avoids treating ordinary dotted numeric ranges such as
     # "1.0-1.25 canopy diameters" as product compatibility claims. Dashes come from char
     # codes so this file stays pure ASCII (Windows PowerShell would otherwise decode a
@@ -595,14 +595,10 @@ function Assert-ProductFactsConsistent {
     # Per-file exemptions: staged-relative path -> claim literals allowed in that file.
     $fileExemptions = @{
         # A per-API engine-compat gotcha about NiagaraEditor helpers, not the supported range.
-        'docs\wiki-src\niagara.authoring.md' = @('5.3-5.7')
+        'docs\wiki-src\niagara.authoring.md' = @('5.5-5.7')
         # Which array an Input Mapping Context stores its mappings in, per engine, not the
         # supported range: 5.7 moved the live data to DefaultKeyMappings.Mappings.
-        'docs\wiki-src\input.md' = @('5.3-5.6')
-        # A cvar's per-engine default (fx.Niagara.OnDemandCompileEnabled), not the supported range.
-        'docs\wiki-src\niagara.compile-state.md' = @('5.3-5.5')
-        # Where PoseSearch's channel headers live per engine (Private to 5.5), not the supported range.
-        'docs\wiki-src\pose_search.md' = @('5.3-5.5')
+        'docs\wiki-src\input.md' = @('5.5-5.6')
     }
     $textExtensions = @('.md', '.uplugin')
 
@@ -796,13 +792,11 @@ function Assert-PluginRefsCoverModuleDeps {
     # Plugin-owned modules that legitimately carry no descriptor reference. Keep this list
     # tiny and justified - anything absent from it must be declared. A reference that exists
     # but is disabled is never exempt: that is the failure mode this check exists for.
-    $undeclaredExemptions = @{
-        'StructUtils' = 'linked only on UE 5.4 and older (folded into CoreUObject from 5.5), so a permanent descriptor reference would be dead weight on every newer engine'
-    }
+    $undeclaredExemptions = @{}
     $reportedExemptions = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
 
     if ([string]::IsNullOrWhiteSpace($EngineRoot)) {
-        foreach ($candidate in @('C:\UE_5.8', 'C:\UE_5.7', 'C:\UE_5.6', 'C:\UE_5.5', 'C:\UE_5.4', 'C:\UE_5.3')) {
+        foreach ($candidate in @('C:\UE_5.9', 'C:\UE_5.8', 'C:\UE_5.7', 'C:\UE_5.6', 'C:\UE_5.5')) {
             if (Test-Path -LiteralPath (Join-Path $candidate 'Engine\Plugins')) {
                 $EngineRoot = $candidate
                 break

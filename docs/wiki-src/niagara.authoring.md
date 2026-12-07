@@ -89,9 +89,9 @@ A linked-parameter write:
 
 Validation: a `User.*` parameter must already exist (create it first with `niagara.add_parameter`) and its type must match the input — otherwise the call returns `PARAMETER_NOT_FOUND` or `PARAMETER_TYPE_MISMATCH` (no silent literal fallback). Engine/system-scope reads (`Engine.*`, `System.*`, particle attributes) are linked using the module input's declared type. The NIR decompiler reads a linked input back as `$Namespace.Name`; a literal reads back as its serialised default.
 
-## Engine-helper non-export gotcha (UE 5.3-5.7)
+## Engine-helper non-export gotcha (UE 5.5-5.7)
 
-The following NiagaraEditor helpers are *not* `NIAGARAEDITOR_API`-exported on any UE 5.3-5.7 branch and cannot be called from a plugin. The symptom is a clean compile but link errors against `unresolved external symbol`.
+The following NiagaraEditor helpers are *not* `NIAGARAEDITOR_API`-exported on any UE 5.5-5.7 branch and cannot be called from a plugin. The symptom is a clean compile but link errors against `unresolved external symbol`.
 
 | Helper | Header location | Plugin workaround |
 |---|---|---|

@@ -239,10 +239,17 @@ def main():
     # --- UE versions: the engine range the packaging loop is run against ------------------
     # One list, verified by running scripts/package-prebuilt.ps1 -EngineRoot C:\UE_<v> per
     # entry plus the version matrix; widen or narrow it here when that loop changes.
-    ue_versions = ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8']
+    ue_versions = ['5.5', '5.6', '5.7', '5.8', '5.9']
     if len(ue_versions) < 2:
         fail('The UE version list must hold at least two versions, found %d.' % len(ue_versions))
     ue_range = ue_versions[0] + '-' + ue_versions[-1]
+    # Versions built and tested against an engine Preview only; retest each when it ships final.
+    ue_preview_versions = ['5.9']
+    if not set(ue_preview_versions) <= set(ue_versions):
+        fail('ue_preview_versions %s must be a subset of ue_versions %s.' % (ue_preview_versions, ue_versions))
+    preview_note = ''.join(
+        f' UE {v} support is built and tested against UE {v} Preview and will be retested when {v} ships final.'
+        for v in ue_preview_versions)
 
     # --- tests: the count published at docs/test-organization.md -------------------------
     tests = count_tests(os.path.join(plugin_root, 'Source'))
@@ -269,6 +276,7 @@ def main():
         ('version', version),
         ('ueRange', ue_range),
         ('ueVersions', ue_versions),
+        ('uePreviewVersions', ue_preview_versions),
         ('operations', operations),
         ('operationsRounded', operations_rounded),
         ('namespaceCount', namespace_count),
@@ -295,7 +303,7 @@ and regenerate this file whenever product-facts.json changes.
 ## Short description
 
 Drive the Unreal Editor from your AI coding assistant over MCP: {operations_rounded} editor
-operations across {namespaces_rounded} namespaces, on Unreal Engine {ue_range}.
+operations across {namespaces_rounded} namespaces, on Unreal Engine {ue_range}.{preview_note}
 
 ## Long description
 
@@ -309,12 +317,12 @@ One-click setup for {', '.join(clients_one_click)}. {' and '.join(clients_manual
 short manual config entry.
 
 Works on Unreal Engine {ue_range}, editor-only, Windows and Linux. Covered by {tests_rounded}
-automated tests run against every supported engine version.
+automated tests run against every supported engine version.{preview_note}
 
 ## Technical details
 
 - Plugin version: {version}
-- Supported engine versions: {', '.join(ue_versions)}
+- Supported engine versions: {', '.join(v + (' (Preview)' if v in ue_preview_versions else '') for v in ue_versions)}
 - Editor operations: {operations_rounded}
 - Namespaces: {namespaces_rounded}
 - Automated tests: {tests_rounded}

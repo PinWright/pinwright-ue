@@ -56,7 +56,7 @@ Every other key names an editable property of that channel class (case-insensiti
 
 The response's `channels[]` echoes each created channel in request order as `{ kind, className, settings }`, where `settings` holds every editable property's resolved value. `channelCount` is the schema's finalized channel count, which can exceed the request when the engine injects dependent channels. Group channels (`Group`) are created, but their instanced `subChannels` cannot be authored through this verb.
 
-Channels are reached through reflection rather than their C++ headers, which are Private on UE 5.3-5.5 and Public from 5.6, so the namespace compiles in on every supported engine.
+Channels are reached through reflection rather than their C++ headers, which are Private on UE 5.5 and Public from 5.6, so the namespace compiles in on every supported engine.
 
 ## Validation
 

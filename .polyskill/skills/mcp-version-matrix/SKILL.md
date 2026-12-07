@@ -1,17 +1,17 @@
 ---
 name: mcp-version-matrix
-description: Drive the PinWright plugin to a green compile + automation suite on every installed UE version (5.3-5.8), one version at a time, windowless, as a background Workflow — front-loading a primary version, fixing each host to green, and pushing one commit per version straight to origin/master until all versions are green at one commit. Use when the user says "mcp-version-matrix", "fix all UE versions", "test against every engine version", "version matrix", "make all versions green", or asks to compile+test the plugin across the whole UE matrix.
+description: Drive the PinWright plugin to a green compile + automation suite on every installed UE version (5.5-5.9), one version at a time, windowless, as a background Workflow — front-loading a primary version, fixing each host to green, and pushing one commit per version straight to origin/master until all versions are green at one commit. Use when the user says "mcp-version-matrix", "fix all UE versions", "test against every engine version", "version matrix", "make all versions green", or asks to compile+test the plugin across the whole UE matrix.
 ---
 
 # MCP Version Matrix
 
 Take the PinWright plugin to green stdio-connector unit tests + a clean compile + green automation suite + a
-clean Rocket packaging gate on **every installed UE version** (5.3-5.8), as a background Workflow. Builds are
+clean Rocket packaging gate on **every installed UE version** (5.5-5.9), as a background Workflow. Builds are
 machine-serial on one box, so the run processes **one version at a time**: it syncs that version's host clone
 to `origin/master`, then runs the Python connector's unit tests on that engine's bundled interpreter, builds,
 tests, and packages it to green with the editor running in **`offscreen`** mode (`-RenderOffScreen`, real RHI), then pushes
-**one commit per version** straight to `origin/master` so the other clones inherit the fix on their next sync. It front-loads a primary version (default 5.7) so version-agnostic fixes land once and propagate, then
-walks the rest newest-to-oldest and defers 5.8 to the very end (order: 5.7, 5.6, 5.5, 5.4, 5.3, 5.8), then
+**one commit per version** straight to `origin/master` so the other clones inherit the fix on their next sync. It front-loads a primary version (default 5.8) so version-agnostic fixes land once and propagate, then
+walks the rest newest-to-oldest and defers 5.9 to the very end (order: 5.8, 5.7, 5.6, 5.5, 5.9), then
 converges to an all-green cross-version fixpoint. Once every non-blocked version is green at one commit, a
 final **Fab artifacts** phase stages a Fab-ready zip per green version (staging only, no compile).
 
@@ -33,19 +33,22 @@ Invoke the **Workflow** tool with:
 - `args`:
   - `hostsRoot` (**required**) — directory holding the per-version host projects.
   - `hostPrefix` (**required**) — their common name prefix: version `5.6` uses `<hostsRoot>\<hostPrefix>56`
-    with `<hostPrefix>56.uproject` and `Plugins\PinWright` inside. A Content Examples host project copied
-    per engine version is a good choice, since it exercises every integration sub-module. There is no
-    default: a baked-in checkout path would only ever be right on one machine.
+    with `<hostPrefix>56.uproject` and `Plugins\PinWright` inside (e.g. `PwHost55` ... `PwHost59`). Make each
+    host a blank project from that engine's `TP_Blank` template, with PinWright's optional engine plugins
+    (the `Plugins[]` entries of `PinWright.uplugin`) enabled so every integration sub-module compiles in,
+    and `Plugins\PinWright` a real git clone on `master`. Its `origin` may be a local bare hub repo instead
+    of GitHub; the workflow only needs `origin/master`. There is no default: a baked-in checkout path would
+    only ever be right on one machine.
   - `engineRootTemplate` (default `C:\UE_{version}`) — engine install per version; `{version}` is substituted.
   - `protoDir` (optional) — directory holding this skill's fix protocols; defaults to the compiled copy
     inside the `primary` version's host project.
-  - `primary` (default `"5.7"`) — the front-load version greened first.
-  - `deferLast` (default `"5.8"`) — the version held back to the very end. Everything between `primary`
+  - `primary` (default `"5.8"`) — the front-load version greened first.
+  - `deferLast` (default `"5.9"`) — the version held back to the very end. Everything between `primary`
     and `deferLast` runs newest-to-oldest, so the deepest compat drift (oldest engines) is hit while there
     is still cycle budget, and the newest engine — the baseline the code is written against — is the final
     cheap confirmation.
   - `maxCyclesPerVersion` (default `20`) — compile/test cycle cap before a version is declared BLOCKED.
-  - `versions` (optional) — explicit candidate list; default is the full `5.3`-`5.8` matrix (missing
+  - `versions` (optional) — explicit candidate list; default is the full `5.5`-`5.9` matrix (missing
     engines/hosts are skipped in preflight).
   - `maxRegressions` (default `3`) — a version that regresses this many times is treated as non-converging
     ping-pong and hard-fails the run.
@@ -61,19 +64,18 @@ Report the task id, then **begin supervision** — do not fully return control; 
 ## Connector compat gate (bundled Python)
 
 Before COMPILE, the per-version agent runs the stdio MCP connector's unit tests on **that engine's bundled
-Python** (`<engine>\Engine\Binaries\ThirdParty\Python3\Win64\python.exe` — 3.9 on 5.3, 3.11 on 5.4+):
+Python** (`<engine>\Engine\Binaries\ThirdParty\Python3\Win64\python.exe`, 3.11 on every supported version):
 `python -m unittest discover` under `Content\Python\tests`, teed to `Saved\Logs\mcp-version-matrix-pytest.log`.
 This proves `mcp_proxy.py` imports and passes stdlib-only on every supported UE version — a non-stdlib import
-or a 3.9-vs-3.11 syntax incompatibility fails the run. The agent fixes `Content\Python` (keeping it stdlib-only
-and 3.9–3.11 compatible) and re-runs; the fix is committed like any source change. It **gates green**
+or syntax the bundled 3.11 rejects fails the run. The agent fixes `Content\Python` (keeping it stdlib-only
+and 3.11-compatible) and re-runs; the fix is committed like any source change. It **gates green**
 (`pyTestsPassed`), so a version whose connector tests fail is `blocked`, not green. The step is fast (no editor,
 no plugin DLL) and runs before the expensive compile so a broken connector fails early.
 
 ## Packaging gate (Fab parity)
 
 After a version's suite is green, the per-version agent runs the **Rocket packaging gate**:
-`scripts\package-prebuilt.ps1` drives RunUAT `BuildPlugin -Rocket` (with `-StrictIncludes` on 5.4+, and the
-MSVC `14.38.33130` pinned via `BuildConfiguration.xml` on 5.3 - the full version, quoted) and tees the output to
+`scripts\package-prebuilt.ps1` drives RunUAT `BuildPlugin -Rocket` with `-StrictIncludes` and tees the output to
 `Saved\Logs\mcp-version-matrix-package.log`. Only the **test-stripped staged tree** is compiled, so the gate
 sees exactly the file set Fab would.
 
@@ -96,7 +98,7 @@ when the whole task dies.
 
 The background Workflow is **not** a `TaskGet`/`TaskList` task — calling those returns "task not found". Read
 progress from durable state instead:
-- **Active leg:** `Get-CimInstance Win32_Process -Filter "Name='cl.exe' or Name='UnrealEditor.exe' or Name='UnrealBuildTool.exe'"` — the `<hostPrefix><NN>` in a command line is the active version (`53`→5.3 … `58`→5.8). A `cl.exe` swarm = compiling; an `UnrealEditor.exe` on that host = running the suite; neither = the agent is fixing between cycles. Ignore `-fuzz` hosts (separate `mcp-fix-workflow` runs).
+- **Active leg:** `Get-CimInstance Win32_Process -Filter "Name='cl.exe' or Name='UnrealEditor.exe' or Name='UnrealBuildTool.exe'"` — the `<hostPrefix><NN>` in a command line is the active version (`PwHost55`→5.5 … `PwHost59`→5.9). A `cl.exe` swarm = compiling; an `UnrealEditor.exe` on that host = running the suite; neither = the agent is fixing between cycles. Ignore `-fuzz` hosts (separate `mcp-fix-workflow` runs).
 - **PACKAGE phase:** the Rocket packaging gate shows up as `AutomationTool.exe` / `UnrealBuildTool.exe`
   processes plus a `cl.exe` swarm compiling under `C:\ea_pkg_tmp_mtx` (the short scratch root, **not** the host
   project tree), writing `<host>\Saved\Logs\mcp-version-matrix-package.log`. This is normal progress on a green
@@ -132,7 +134,7 @@ When the user asks to stop:
 3. **Kill only the editors this run started** (at most the active leg's suite editor), never
    an editor the user has open for another project or the `-fuzz` hosts. OS-kill scoped by command line is the practical mechanism
    (the MCP is wired to only one editor): `Stop-Process` the `UnrealEditor.exe` whose command line matches
-   `<hostPrefix>5[3-8]\` **and not** `fuzz`, never a blanket `taskkill /IM UnrealEditor.exe`. After
+   `<hostPrefix>5[5-9]\` **and not** `fuzz`, never a blanket `taskkill /IM UnrealEditor.exe`. After
    `Stop-Process`, re-query to confirm — `Get-CimInstance` can read stale for a beat (a "still running" list
    right after the kill is usually already-dead processes).
 
@@ -141,8 +143,8 @@ When the user asks to stop:
 - **Capped launches:** the per-version agent builds (C2) and runs the full suite (T1) through the capped,
   detached supervisor behind `editor_build` / `editor_run_tests` (`Content/Python/pinwright_supervisor.py`
   in that host's clone), via its multi-engine entry point `--spawn <request.json>` (`spawn_request`):
-  the proxy tools always target the MCP client's own project and its `EngineAssociation`, never engines
-  5.3-5.7. Same guarantees: 0.60-of-RAM Job Object cap, BelowNormal, kill-on-close, WMI-detached,
+  the proxy tools always target the MCP client's own project and its `EngineAssociation`, never the other
+  matrix engines. Same guarantees: 0.60-of-RAM Job Object cap, BelowNormal, kill-on-close, WMI-detached,
   required `reason` and (suite) `mode`, the one-line `PINWRIGHT_JOB_RESULT` / `PINWRIGHT_SUITE_RESULT`
   verdict beside the log; the suite verdict comes from `check_suite_log.py`.
 - **Offscreen:** the suite runs with `mode: offscreen` (the `-Cmd` twin with the `editor_run_tests` argv:
@@ -176,8 +178,5 @@ When the user asks to stop:
 - **Partial-stop result is durable.** Each version's fix is committed+pushed the moment it greens, so stopping
   mid-sweep keeps every landed fix; only the cross-version regression *confirmation* is lost.
 - **Packaging roughly doubles per-version wall time.** The gate is a full from-scratch Rocket `BuildPlugin`
-  (no incremental reuse), so each newly-green version pays a second full build on top of its editor build. 5.3
-  packages **non-strict** (no `-StrictIncludes`) and pins MSVC `14.38.33130` through `BuildConfiguration.xml` (the FULL version, quoted: `14.38` is rejected, and PowerShell splits the value if unquoted); a crash
-  mid-gate can leave a stale pin in that file, which the script self-heals on its next run (backup / restore
-  around the build). Per-version commits may now include `PinWright.uplugin` when the gate needed a descriptor
+  (no incremental reuse), so each newly-green version pays a second full build on top of its editor build. Per-version commits may now include `PinWright.uplugin` when the gate needed a descriptor
   fix.

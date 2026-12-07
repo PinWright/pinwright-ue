@@ -1,5 +1,5 @@
 // mcp-version-matrix — drive the PinWright plugin to a green compile + automation
-// suite on every installed UE version (5.3-5.8), one version at a time, then push
+// suite on every installed UE version (5.5-5.9), one version at a time, then push
 // one commit per version straight to origin/master so the other host clones inherit
 // the fix on their next sync.
 //
@@ -28,28 +28,28 @@ const opts = (args && typeof args === 'object') ? args
 
 // Front-load version: greened first so version-agnostic fixes land once on
 // origin/master and the rest inherit them on sync (then only chase compat deltas).
-const PRIMARY = opts.primary || '5.7';
+const PRIMARY = opts.primary || '5.8';
 // Deferred to the very end: the newest engine is the baseline the code is written
 // against, so it is the cheapest confirmation and earns the least by running early.
 // Going PRIMARY -> oldest first surfaces the deep compat drift while there is still
 // cycle budget to fix it.
-const DEFER_LAST = opts.deferLast || '5.8';
+const DEFER_LAST = opts.deferLast || '5.9';
 // Hard cap on compile/test cycles for one version before it is declared BLOCKED.
 const MAX_CYCLES = (typeof opts.maxCyclesPerVersion === 'number' && opts.maxCyclesPerVersion > 0) ? opts.maxCyclesPerVersion : 20;
 // A version that regresses (needs fixes again at a newer tip) more than this many
 // times is cross-version ping-pong — hard-fail rather than spin.
 const MAX_REGRESSIONS = (typeof opts.maxRegressions === 'number' && opts.maxRegressions > 0) ? opts.maxRegressions : 3;
-// Optional explicit candidate list; default is the full 5.3-5.8 matrix.
+// Optional explicit candidate list; default is the full 5.5-5.9 matrix.
 // Every agent runs on Opus (override with args.model); never inherit the session model.
 const MODEL = opts.model || 'opus';
-const CANDIDATES = Array.isArray(opts.versions) && opts.versions.length ? opts.versions : ['5.3', '5.4', '5.5', '5.6', '5.7', '5.8'];
+const CANDIDATES = Array.isArray(opts.versions) && opts.versions.length ? opts.versions : ['5.5', '5.6', '5.7', '5.8', '5.9'];
 // After the matrix reaches its fixpoint, stage a Fab-ready zip per green version
 // (staging only, no compile). Default on; pass emitFabZips:false to skip.
 const EMIT_FAB_ZIPS = opts.emitFabZips !== false;
 
 // One host project per engine version, laid out as <hostsRoot>\<hostPrefix><nn> with a matching
-// <hostPrefix><nn>.uproject inside (a Content Examples host project copied per version works well,
-// since it exercises every integration sub-module). Both are mandatory: there is no canonical
+// <hostPrefix><nn>.uproject inside (a blank project from the engine's TP_Blank template with
+// PinWright's optional engine plugins enabled, so every integration sub-module compiles in). Both are mandatory: there is no canonical
 // location, so a baked-in checkout path would only ever be right on one machine.
 const HOSTS_ROOT = opts.hostsRoot;
 const HOST_PREFIX = opts.hostPrefix;
@@ -60,8 +60,6 @@ if (!HOSTS_ROOT || !HOST_PREFIX) {
 const ENGINE_ROOT_TEMPLATE = opts.engineRootTemplate || 'C:\\UE_{version}';
 
 // Per-version parameters, derived from the version string.
-// 5.3 needs the older MSVC toolchain pinned (engine-header C4668 under the machine
-// default); 5.4+ use the default.
 function paramsFor(v) {
     const nn = v.replace('.', '');
     const engine = ENGINE_ROOT_TEMPLATE.replace('{version}', v);
@@ -78,12 +76,11 @@ function paramsFor(v) {
         testLog: `${host}\\Saved\\Logs\\${HOST_PREFIX}${nn}.log`,
         buildLog: `${host}\\Saved\\Logs\\mcp-version-matrix-build.log`,
         packageLog: `${host}\\Saved\\Logs\\mcp-version-matrix-package.log`,
-        // Per-version BUNDLED Python (5.3 -> 3.9, 5.4+ -> 3.11): the stdio MCP proxy runs on it, so
+        // Per-version BUNDLED Python (3.11 on every supported version): the stdio MCP proxy runs on it, so
         // its unit tests must pass here to prove the connector works stdlib-only on this UE version.
         bundledPython: `${engine}\\Engine\\Binaries\\ThirdParty\\Python3\\Win64\\python.exe`,
         pyTestsDir: `${clone}\\Content\\Python\\tests`,
         pyTestLog: `${host}\\Saved\\Logs\\mcp-version-matrix-pytest.log`,
-        strictIncludes: v !== '5.3',
         packageScript: `${clone}\\scripts\\package-prebuilt.ps1`,
         // The capped, detached supervisor behind the proxy's editor_build / editor_run_tests, driven
         // through its multi-engine entry point (`--spawn <request.json>`, see spawn_request in the
@@ -99,7 +96,6 @@ function paramsFor(v) {
         suiteResult: `${host}\\Saved\\Logs\\${HOST_PREFIX}${nn}.log.result.txt`,
         pkgOut: `${host}\\Saved\\mcp-matrix-pkg`,
         scratchRoot: 'C:\\ea_pkg_tmp_mtx',
-        msvcPin: v === '5.3' ? '14.38.33130' : null,
     };
 }
 
@@ -139,7 +135,7 @@ const btSchema = {
     properties: {
         status: { type: 'string', enum: ['OK', 'BLOCKED', 'FATAL'] },
         green: { type: 'boolean' },              // true only after a passing Python-connector run AND a final clean full-suite run AND a clean Rocket packaging gate
-        pyTestsPassed: { type: 'boolean' },      // mcp_proxy.py unit tests green under THIS version's bundled Python (3.9 on 5.3, 3.11 on 5.4+), stdlib-only
+        pyTestsPassed: { type: 'boolean' },      // mcp_proxy.py unit tests green under THIS version's bundled Python (3.11), stdlib-only
         tipBuiltAgainst: { type: 'string' },     // origin/master HEAD after the agent's pull --rebase
         touched: { type: 'array', items: { type: 'string' } },  // plugin source paths edited (empty if already green)
         cyclesRun: { type: 'number' },
@@ -192,20 +188,12 @@ ${table}
 1. ELIGIBILITY: for each candidate, it is eligible only if BOTH the editor exe AND the host uproject exist on disk (Test-Path). Record the rest as skipped with the reason (missing engine / missing host).
 2. CLONES: for each eligible version, confirm "<clone>\\.git" exists and the clone is on branch master (git -C "<clone>" rev-parse --abbrev-ref HEAD). If an eligible version's clone is missing or not on master, that is a setup error you cannot safely proceed past for the whole run -> return status FATAL with the reason and the offending clone path.
 3. TIP: in ONE eligible clone, run git -C "<clone>" fetch origin, then read git -C "<clone>" rev-parse origin/master — that SHA is the current tip. If the fetch fails (auth/network), return status FATAL with the git error.
-4. ORDER: return the eligible versions ordered as (a) "${PRIMARY}" FIRST if eligible, then (b) every remaining eligible version EXCEPT "${DEFER_LAST}", DESCENDING by version number (newest to oldest), then (c) "${DEFER_LAST}" LAST if eligible. "${DEFER_LAST}" must never appear anywhere but the very end, and "${PRIMARY}" never anywhere but the very front. With the whole 5.3-5.8 matrix eligible and the defaults, that is exactly: 5.7, 5.6, 5.5, 5.4, 5.3, 5.8. If "${PRIMARY}" is not eligible, drop step (a) and keep the rest. If "${PRIMARY}" and "${DEFER_LAST}" are the same version, it goes first and is not repeated at the end.
+4. ORDER: return the eligible versions ordered as (a) "${PRIMARY}" FIRST if eligible, then (b) every remaining eligible version EXCEPT "${DEFER_LAST}", DESCENDING by version number (newest to oldest), then (c) "${DEFER_LAST}" LAST if eligible. "${DEFER_LAST}" must never appear anywhere but the very end, and "${PRIMARY}" never anywhere but the very front. With the whole 5.5-5.9 matrix eligible and the defaults, that is exactly: 5.8, 5.7, 5.6, 5.5, 5.9. If "${PRIMARY}" is not eligible, drop step (a) and keep the rest. If "${PRIMARY}" and "${DEFER_LAST}" are the same version, it goes first and is not repeated at the end.
 
 Return {status:'OK', order:[...], tip:'<sha>', skipped:[{version,reason}], note} on success, or {status:'FATAL', reason, ...} if no version is eligible or a clone/git problem blocks the whole run. Do NOT build anything.`;
 }
 
 function buildTestPrompt(p, regressing) {
-    // NOTE the quotes: unquoted, PowerShell splits -CompilerVersion=14.38.33130 into
-    // "-CompilerVersion=14" and ".38.33130", and UBT then reports "Unable to find valid
-    // 14 C++ toolchain". The value must be the FULL version - "14.38" is rejected too.
-    // As a single-quoted element of the C2 request's argv array the quotes do that job (one
-    // literal token, kept whole through the JSON request and the supervisor's command line).
-    const pin = p.msvcPin ? `, '-CompilerVersion=${p.msvcPin}'` : '';
-    const strict = p.strictIncludes ? ' -StrictIncludes' : '';
-    const cver = p.msvcPin ? ` -CompilerVersion ${p.msvcPin}` : '';
     return `You are the build-test-fix agent for **UE ${p.version}** of the PinWright plugin. Drive THIS version's host to a passing Python-connector unit-test run (the stdio proxy on the bundled Python), a clean compile, a fully green PinWright automation suite, AND a clean Rocket packaging gate (Fab warning parity), windowless, in this one session. Hold the build errors, the test failures, the packaging warnings, and your edits all in your own context across cycles. Run commands in PowerShell. Hard cap: ${MAX_CYCLES} compile/test/package-fix cycles.
 
 Paths for this version:
@@ -222,16 +210,16 @@ S1. git -C "${p.clone}" pull --rebase origin master  — so you build against cu
 S2. If the pull CONFLICTS and you cannot reconcile it (keeping both sides), STOP and return status FATAL, phase "sync", with the git error in 'reason'/'excerpt' — do NOT git rebase --abort-and-guess; a human reconciles. The tree should normally be clean here.
 
 == PYTEST (after SYNC, before COMPILE — fast, stdlib-only, no editor/DLL) ==
-Y1. The stdio MCP connector (${p.clone}\\Content\\Python\\mcp_proxy.py) must run on THIS version's BUNDLED Python (UE 5.3 ships Python 3.9, 5.4+ ship 3.11) using the STANDARD LIBRARY ONLY — no pip / third-party deps. Run its unit tests with ONE foreground BLOCKING PowerShell call (these are fast, no editor, no plugin DLL):
+Y1. The stdio MCP connector (${p.clone}\\Content\\Python\\mcp_proxy.py) must run on THIS version's BUNDLED Python (3.11 on every supported UE version) using the STANDARD LIBRARY ONLY — no pip / third-party deps. Run its unit tests with ONE foreground BLOCKING PowerShell call (these are fast, no editor, no plugin DLL):
     & "${p.bundledPython}" -m unittest discover -s "${p.pyTestsDir}" -p "test_*.py" 2>&1 | Out-File -FilePath "${p.pyTestLog}" -Encoding utf8; "EXIT=$LASTEXITCODE" | Out-File -FilePath "${p.pyTestLog}" -Append -Encoding utf8
     If the bundled Python exe does not exist (unusual — it ships with the engine), note it and set pyTestsPassed true; do NOT fail the version on a missing interpreter.
-Y2. Read the tail (Get-Content "${p.pyTestLog}" -Tail 40). PASS = the run ends with "OK" and EXIT=0. A "FAILED", an ImportError (a non-stdlib import), or a SyntaxError (a 3.9-vs-3.11 incompatibility) means the connector is broken on this UE version -> set pyTestsPassed false and FIX ${p.clone}\\Content\\Python (mcp_proxy.py and/or its tests) so it passes on this bundled Python while staying stdlib-only and syntax-compatible across 3.9-3.11; add every file you edit to 'touched' (it is committed like any source fix), then re-run PYTEST. If the SAME failure persists after ~10 attempts, return status BLOCKED, phase "pytest", citing ${p.pyTestLog}.
+Y2. Read the tail (Get-Content "${p.pyTestLog}" -Tail 40). PASS = the run ends with "OK" and EXIT=0. A "FAILED", an ImportError (a non-stdlib import), or a SyntaxError (syntax the bundled 3.11 rejects) means the connector is broken on this UE version -> set pyTestsPassed false and FIX ${p.clone}\\Content\\Python (mcp_proxy.py and/or its tests) so it passes on this bundled Python while staying stdlib-only and 3.11-compatible; add every file you edit to 'touched' (it is committed like any source fix), then re-run PYTEST. If the SAME failure persists after ~10 attempts, return status BLOCKED, phase "pytest", citing ${p.pyTestLog}.
 Y3. When PYTEST passes, set pyTestsPassed true and proceed to COMPILE.
 
 == COMPILE ==
 C1. Stop the host editor for THIS project ONLY so the plugin DLL is unlocked: stop the UnrealEditor.exe whose command line contains "${p.host}" (Get-CimInstance Win32_Process filter, Stop-Process by that PID). NEVER a blanket taskkill /IM UnrealEditor.exe. Wait until it exits.
 C2. Build under the capped, detached supervisor editor_build uses (memory cap at 0.60 of physical RAM, BelowNormal priority for UBT's dotnet, cl.exe and link.exe, kill-on-close, started through WMI so it outlives this shell), through its multi-engine entry point. editor_build itself cannot do this: it always builds the MCP client's own project on that project's EngineAssociation. First confirm Test-Path "${p.supervisor}" - it lives in THIS host's plugin clone and arrives with the S1 pull; if it is missing, S1 did not run or did not reach the tip that added it -> return status FATAL, phase "compile". Then ONE PowerShell call writes the request and starts the build; it returns within seconds:
-    $req = @{ kind = 'command'; reason = 'version-matrix C2 build on UE ${p.version}'; launchedBy = 'mcp-version-matrix'; outputPath = '${p.buildLog}'; argv = @('${p.buildBat}', 'UnrealEditor', 'Win64', 'Development', '-Project=${p.uproject}', '-WaitMutex', '-NoHotReloadFromIDE', '-Log=${p.host}\\Saved\\Logs\\ubt-mtx.txt'${pin}) }
+    $req = @{ kind = 'command'; reason = 'version-matrix C2 build on UE ${p.version}'; launchedBy = 'mcp-version-matrix'; outputPath = '${p.buildLog}'; argv = @('${p.buildBat}', 'UnrealEditor', 'Win64', 'Development', '-Project=${p.uproject}', '-WaitMutex', '-NoHotReloadFromIDE', '-Log=${p.host}\\Saved\\Logs\\ubt-mtx.txt') }
     $req | ConvertTo-Json | Set-Content -Path '${p.buildRequest}' -Encoding utf8
     & '${p.bundledPython}' '${p.supervisor}' --spawn '${p.buildRequest}'; "EXIT=$LASTEXITCODE"
     It prints ONE JSON line. EXIT=0: note supervisorPid (the detached supervisor; it exits right after writing ${p.buildResult}) and pid (Build.bat). EXIT=2: the request was malformed (the JSON 'error' names the missing / unknown key) - fix the request and re-run. EXIT=1 or 3: the supervisor could not start (3 = SUPERVISOR_VERSION_MISMATCH) -> return status FATAL, phase "compile", quoting the 'error'.
@@ -268,7 +256,7 @@ T4. Otherwise fix the failures per test-fix-protocol.md - map each failing test 
 
 == PACKAGE (after TEST is green) ==
 P1. Run the Rocket packaging gate: ONE foreground, BLOCKING PowerShell tool call with the tool timeout at max (600000 ms). Do NOT background it, do NOT poll. No editor shutdown is needed (it builds a staged copy under the scratch dir, not the host plugin DLL):
-    & "${p.packageScript}" -EngineRoot "${p.engine}" -OutputDir "${p.pkgOut}" -ScratchRoot "${p.scratchRoot}" -BuildLogPath "${p.packageLog}"${strict}${cver}
+    & "${p.packageScript}" -EngineRoot "${p.engine}" -OutputDir "${p.pkgOut}" -ScratchRoot "${p.scratchRoot}" -BuildLogPath "${p.packageLog}" -StrictIncludes
     If the TOOL reports a timeout (vs the command returning), re-run the EXACT same command. BuildPlugin does not resume, it rebuilds from scratch.
 P2. On a script throw / non-zero exit: read the tail (~400 lines) of ${p.packageLog}. If it contains cl.exe/LNK error lines (strip the AutomationTool/UBT log prefix to recover the raw file.cpp(NN): error C#### shape), these are strict-includes / unity-hidden compile errors the Rocket build surfaced: fix them in ${p.clone}\\Source per compile-fix-protocol.md, go back to COMPILE, get the suite green again, then re-run PACKAGE. If it failed with NO compiler/linker error (a RunUAT infra failure, a .Build.cs C# rules-compiler error, or a package-fab staging assertion), that is unrecoverable from here: return status FATAL, phase "package", citing ${p.packageLog}. If the SAME error signature persists after ~10 attempts, return status BLOCKED, phase "package".
 P3. On exit 0: scan ${p.packageLog} for plugin-attributable warnings, ZERO tolerance. A line GATES if ANY of: (1) a compiler warning line (": warning C####:") whose file path is under the scratch or stage plugin tree; (2) any "warning C4996" line OR any warning line containing "deprecated", even when the path is an engine header (C4996 IS the deprecation code and its message text may omit the word "deprecated", e.g. the MaterialTypes.h case; only plugin TUs compile in a BuildPlugin run, so an engine-header deprecation is triggered by a plugin include); (3) a UBT/descriptor warning naming Plugin 'PinWright'. EXCLUDE: note / message continuation lines; UHT-phase warnings unless they name a plugin header path; engine-path warnings that are neither C4996 nor deprecation-keyword. Dedupe repeats to distinct sites (warning code + symbol + plugin-relative path:line). If ZERO sites gate: set gatePassed true and go to FINISH. Otherwise fix each distinct site per package-fix-protocol.md, add every edited file (including PinWright.uplugin if touched) to touched, record the sites in packageWarnings, then go back to COMPILE (the fixes must re-pass the suite) and re-run PACKAGE. If the SAME site set persists past ~10 attempts, return status BLOCKED, phase "package", citing ${p.packageLog} and the stuck warning lines in excerpt.

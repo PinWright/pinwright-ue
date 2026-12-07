@@ -383,8 +383,6 @@ Per test: the assertion, and **what would make it unable to fail** — the failu
 
 **Fixtures.** Promote `NewTransientSkeletonWithBones` / `NewTransientAnimSequence` out of `TestAnimSequenceDumpBuilder.cpp:66` into a shared `Tests/Assets/AnimAuthoringTestFixtures.h`, named-namespace inline per the Unity-ODR rule. Extend the skeleton builder to take per-bone ref-pose transforms — T4 cannot exist without that.
 
-**Engine-version note to carry forward:** `TestAnimSequenceDumpBuilder.cpp:224-238` records that authoring bone tracks through the controller hard-asserts inside the engine's DDC anim compression on UE 5.3/5.4. Every test here that closes a controller bracket needs the same gate, and the constraint belongs in `docs/engine-version-support.md` as a row against the whole `.pwanim` compile path, not just against one test.
-
 ---
 
 ## What cannot be built here, and why — technical, not scheduling

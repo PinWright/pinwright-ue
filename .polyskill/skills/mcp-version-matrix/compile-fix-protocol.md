@@ -47,7 +47,7 @@ Common patterns and the canonical fix for each:
 | `C1060: compiler is out of heap space` | Build flags issue, not source | Not a source-fix. SKIP and report. |
 | ODR / multiple-definition errors | A Unity-build collision | Consolidate shared anonymous-namespace helpers into a per-cluster named-namespace header (the plugin's established workaround). If it is plainly a build-config drift, SKIP. |
 
-This module builds on UE 5.3–5.8. Version-specific API differences are guarded with
+This module builds on UE 5.5–5.9. Version-specific API differences are guarded with
 `Misc/EngineVersionComparison.h` macros (`UE_VERSION_NEWER_THAN_OR_EQUAL`, `UE_VERSION_OLDER_THAN`). When an
 error is a version-compat difference, prefer an additive `#if`-guarded branch over editing shared code, so a
 fix for one version cannot regress another. Engine `UCLASS()` types lacking a `*_API` export macro must be

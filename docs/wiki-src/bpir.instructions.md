@@ -436,7 +436,7 @@ bind_dispatcher OnSomethingChanged(Target: %externalRef, event: @HandleIt)
 
 ## Field Notifications
 
-`field_notify_subscribe` and `field_notify_unsubscribe` are the UE 5.4+ FieldNotification equivalent of `bind_dispatcher`. They emit `UK2Node_CallFunction` for `K2_AddFieldValueChangedDelegate` / `K2_RemoveFieldValueChangedDelegate` (`UFUNCTION(BlueprintCallable)` on `UWidget`), synthesize a local `UK2Node_CreateDelegate`, and set `FieldId` to `(FieldName="X")`.
+`field_notify_subscribe` and `field_notify_unsubscribe` are the FieldNotification equivalent of `bind_dispatcher`. They emit `UK2Node_CallFunction` for `K2_AddFieldValueChangedDelegate` / `K2_RemoveFieldValueChangedDelegate` (`UFUNCTION(BlueprintCallable)` on `UWidget`), synthesize a local `UK2Node_CreateDelegate`, and set `FieldId` to `(FieldName="X")`.
 
 ```
 field_notify_subscribe FieldName(event: @Handler)

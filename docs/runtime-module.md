@@ -84,4 +84,4 @@ Automation tests stay in their current module and test layout; tests of moved co
 
 ## Engine support
 
-UE 5.3-5.8, Win64 + Linux, as for every module: guard version-specific APIs at the call site and record them in `docs/engine-version-support.md`.
+UE 5.5-5.9, Win64 + Linux, as for every module: guard version-specific APIs at the call site and record them in `docs/engine-version-support.md`.

@@ -1212,7 +1212,7 @@ asset is refused `ASSET_WRONG_TYPE`).
 | `issues[]` | `issueId`, `severity` (`error` \| `warning` \| `info`), `shortDescription`, `longDescription`, `canBeDismissed`, `emitter` / `scriptUsage` / `module` (null when the issue is not inside one), `stackPath`, `fixes[]` |
 | `fixes[]` | `fixId`, `description`, `style` (`fix` \| `link`), `applicable` — a `link` fix only opens editor UI and cannot be applied |
 | `issueCount` / `errorCount` / `warningCount` / `infoCount` | counts over `issues` |
-| `idStability` | `stable` on UE 5.8 (ids hash localization keys and survive restarts); `session` on 5.3–5.7 (ids hash the displayed text, so re-list after a restart or culture change) |
+| `idStability` | `stable` on UE 5.8 (ids hash localization keys and survive restarts); `session` on 5.5–5.7 (ids hash the displayed text, so re-list after a restart or culture change) |
 | `compilePending` | measured after the read. Building the editor view model requests a non-forced compile, which starts one only on a system edited since its last compile; `true` means the listed issues predate that compile and the next call is refused `COMPILE_IN_PROGRESS` until it lands. Compile after editing (`niagara.compile {wait:true}`), then list |
 
 A system with compile work in flight is refused `COMPILE_IN_PROGRESS`: its issues would mix pre- and
@@ -1243,8 +1243,7 @@ re-list), `ISSUE_AMBIGUOUS` (the id is reported by more than one stack entry), `
 ### niagara.create_module_script
 
 Creates a standalone module script whose body is one CustomHlsl node, wired
-`Input -> MapGet(Module.<in>) -> CustomHlsl -> MapSet(<namespace>.<out>) -> Output`. UE 5.5+; 5.3/5.4
-refuse with `UNSUPPORTED_ENGINE_VERSION` (the exported map-pin helpers do not exist there).
+`Input -> MapGet(Module.<in>) -> CustomHlsl -> MapSet(<namespace>.<out>) -> Output`.
 
 ```json
 {
@@ -1286,7 +1285,7 @@ is the same data as the editor's Generated Code tab.
 - Text longer than `maxChars` (default 20000) is cut and reports `hlslTruncated` / `hlslTotalChars`
   (and the `assembly*` pair).
 - Missing text is reported as `hlslMissing` / `assemblyMissing` `{reason, hint}`, never `""`. CPU HLSL,
-  assembly and op count are Transient on 5.4+: they are empty after an editor restart or a DDC-hit
+  assembly and op count are Transient: they are empty after an editor restart or a DDC-hit
   compile (`reason: "transientNotRetained"`). The GPU HLSL is persisted.
 - `forceCompile: true` (system and script assets) forces a fresh translate and compile first, which
   fills the transient fields. It stops the system's running instances, preserves rapid-iteration

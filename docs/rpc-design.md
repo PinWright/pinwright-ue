@@ -337,7 +337,7 @@ The advertised engine range is a promise the whole plugin makes, and one new cal
 Shipped instance: `0fe35187` landed `ALandscapeProxy::RetrieveAllLandscapeMaterials` (5.8-only) and `UWaterBodyRiverComponent::{Get,Set}River{Width,Depth}AtSplineInputKey` (5.6+) unguarded, in a changeset carrying zero `UE_VERSION_*` macros against 221 elsewhere in the plugin, while `CLAUDE.md` advertised UE 5.3–5.8 in three places. Both calls were right for the target engine; the defect was the untouched range claim.
 
 - **The two absences have different remedies — do not confuse them.** *Runtime* absence (the plugin compiled, the feature is not in this editor) is `Ctx.SendUnsupportedEngineVersion`, §1. *Compile-time* absence has no runtime remedy at all; reaching for the error code does not address it.
-- **Establish a symbol's first version before using one you met in the current headers.** All six engines are installed at `C:\UE_5.3` … `C:\UE_5.8` on the dev host. The sibling call on the next line is not evidence: `UpdateAllComponentMaterialInstances` is on all six, `RetrieveAllLandscapeMaterials` on one.
+- **Establish a symbol's first version before using one you met in the current headers.** All supported engines are installed at `C:\UE_5.5` … `C:\UE_5.9` on the dev host. The sibling call on the next line is not evidence: `UpdateAllComponentMaterialInstances` is on all six, `RetrieveAllLandscapeMaterials` on one.
 
 ## 15. Speak the identity the user sees, and refuse the one that does not identify
 

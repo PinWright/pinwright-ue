@@ -110,7 +110,7 @@ reconciles the two row strides. On a mismatch the call still returns `success: t
   overlay lands as a diagonal smear, not a corner placement;
 - an overlay with **fewer pixels** than the base stops the blend early, and the rest of the output
   is left **zero-filled (transparent black)** on UE 5.8, where the engine zero-fills a source
-  created without data (unverified on 5.3-5.7) — it is not the base's pixels. Combining a small
+  created without data (unverified on 5.5-5.7) — it is not the base's pixels. Combining a small
   overlay into a large base discards the tail of the base.
 
 **An existing asset at the output is refused with `ASSET_ALREADY_EXISTS`**, whatever its class,

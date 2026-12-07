@@ -2126,10 +2126,8 @@ _SKIP_STARTUP_COMPILE_FLAG = "-SKIPCOMPILE"
 # run totals 5.8 s of thread time across the whole suite, so even a genuine miss is cheap. The
 # fixtures are created fresh per run under randomized names and miss the cache either way.
 #
-# ENGINE RANGE. The graph exists from UE 5.4. On 5.3 the name resolves to nothing and the engine
-# warns `Unable to create cache graph ... Reverting to the default graph`
-# (DerivedDataBackends.cpp:168) and carries on - non-fatal, and 5.3's default graph has no Zen
-# store to wait for anyway. So the flag is safe to pass unconditionally across the 5.3-5.8 range.
+# ENGINE RANGE. The graph exists from UE 5.4, so every supported engine (5.5-5.9) has it and the
+# flag is passed unconditionally.
 _DDC_GRAPH_FLAG = "-ddc=InstalledNoZenLocalFallback"
 
 

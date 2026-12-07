@@ -1960,7 +1960,7 @@ Not listed: internal plumbing namespaces, not intended for direct use - `pipelin
 
 ## Requirements
 
-Unreal Engine 5.3-5.8 editor build with C++ plugin support, on Windows or Linux. Per-version notes and known engine-specific caveats are in [docs/engine-version-support.md](docs/engine-version-support.md). Shipping builds contain no PinWright code. Debug, DebugGame and Development builds (editor, `-game`, packaged) include the `PinWrightRuntime` module, which stays idle in a game unless the game is launched with `-PinWright` or `-PinWrightPort` (see [Games and several instances](#games-and-several-instances)); everything else is editor-only. PinWright enables the standard Epic engine plugins it integrates with (Niagara, ControlRig, GeometryScripting, PCG, Enhanced Input, GameplayAbilities and others; the full list is in `PinWright.uplugin`).
+Unreal Engine 5.5-5.9 editor build with C++ plugin support, on Windows or Linux. UE 5.9 support is built and tested against UE 5.9 Preview (launcher build 5.9.0-60738873) and will be retested when 5.9 ships final. Per-version notes and known engine-specific caveats are in [docs/engine-version-support.md](docs/engine-version-support.md). Shipping builds contain no PinWright code. Debug, DebugGame and Development builds (editor, `-game`, packaged) include the `PinWrightRuntime` module, which stays idle in a game unless the game is launched with `-PinWright` or `-PinWrightPort` (see [Games and several instances](#games-and-several-instances)); everything else is editor-only. PinWright enables the standard Epic engine plugins it integrates with (Niagara, ControlRig, GeometryScripting, PCG, Enhanced Input, GameplayAbilities and others; the full list is in `PinWright.uplugin`).
 
 ## How it works
 
