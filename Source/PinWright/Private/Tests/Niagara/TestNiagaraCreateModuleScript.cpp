@@ -191,8 +191,11 @@ bool FNiagaraCreateModuleScriptBadHlslTest::RunTest(const FString& Parameters)
     const FString PackagePath = NewModulePackagePath();
     ON_SCOPE_EXIT { CleanupTestAsset(PackagePath); };
 
-    // The VM backend compiler's own reaction to the broken body (NiagaraCompiler.cpp).
+    // The VM backend compiler's own reaction to the broken body (NiagaraCompiler.cpp). Before 5.8 it
+    // logs nothing at Error: the failure only reaches the compile log as a Warning.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
     AddExpectedErrorPlain(TEXT("errors encountered compiling Vector VM shaders"), EAutomationExpectedErrorFlags::Contains, 1);
+#endif
 
     FTestResponseCapture Capture;
     if (!NiagaraEditTestUtils::InvokeExpectSuccess(*this, TEXT("niagara.create_module_script"),

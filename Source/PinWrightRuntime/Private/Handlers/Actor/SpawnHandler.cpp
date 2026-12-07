@@ -31,6 +31,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshActor.h"
+#include "Engine/World.h"
 #include "Animation/SkeletalMeshActor.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/Volume.h"

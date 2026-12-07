@@ -17,6 +17,7 @@
 #include "CoreMinimal.h"
 #include "DynamicRHI.h"
 #include "Editor/UnrealEdEngine.h"
+#include "Engine/Engine.h"
 #include "GameFramework/GameModeBase.h"
 #include "HAL/IConsoleManager.h"
 #include "LevelEditor.h"
@@ -52,11 +53,30 @@ inline bool IsPixelStreamingPieStreamerLive()
         && AutoStreamPie && AutoStreamPie->GetBool();
 }
 
+// A host with CommonUI enabled creates UCommonUIActionRouterBase for the PIE local player, and its
+// Initialize logs this Error once when CommonUI.Debug.CheckGameViewportClientValid is on (the
+// default before UE 5.9) and the engine's game viewport client is not a UCommonGameViewportClient
+// (CommonUIActionRouterBase.cpp). CommonUI is an optional plugin here, so the class is found by path.
+inline bool IsCommonUiViewportClientCheckLive()
+{
+    const IConsoleVariable* CheckValid =
+        IConsoleManager::Get().FindConsoleVariable(TEXT("CommonUI.Debug.CheckGameViewportClientValid"));
+    const UClass* CommonViewportClient =
+        FindObject<UClass>(nullptr, TEXT("/Script/CommonUI.CommonGameViewportClient"));
+    return CheckValid && CheckValid->GetBool() && CommonViewportClient && GEngine
+        && GEngine->GameViewportClientClass && !GEngine->GameViewportClientClass->IsChildOf(CommonViewportClient);
+}
+
 inline void ExpectHostPieStartErrors(FAutomationTestBase& Test)
 {
     if (IsPixelStreamingPieStreamerLive())
     {
         Test.AddExpectedErrorPlain(TEXT("Cannot set target window - GEngine is not valid."),
+            EAutomationExpectedErrorFlags::Contains, 1);
+    }
+    if (IsCommonUiViewportClientCheckLive())
+    {
+        Test.AddExpectedErrorPlain(TEXT("Using CommonUI without a CommonGameViewportClient derived game viewport client."),
             EAutomationExpectedErrorFlags::Contains, 1);
     }
 }

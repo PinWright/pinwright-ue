@@ -20,6 +20,7 @@
 #include "AudioGen/PwSynthRecipe.h"
 
 #include "Dom/JsonObject.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -199,9 +200,19 @@ bool FPwSynthLoopCookbookWindTest::RunTest(const FString& Parameters)
 {
     using namespace PwSynthLoopTestHelpers;
 
+    // Below 5.8 LUFS normalization is refused (no FLKFSAnalyzer, PwAudioFeatures.cpp). It is one
+    // uniform gain, which neither the seam ratio nor the head/tail level step depends on, so the
+    // bed is rendered peak-normalized there instead.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
+    const FString Bed = CookbookWindBed;
+#else
+    const FString Bed = FString(CookbookWindBed)
+        .Replace(TEXT("\"mode\": \"lufs\", \"target\": -20"), TEXT("\"mode\": \"peak\", \"target\": -3"));
+#endif
+
     FPwAudioBuffer Buffer;
     FPwAudioAnalysis Analysis;
-    if (!RenderAndAnalyze(*this, CookbookWindBed, Buffer, Analysis))
+    if (!RenderAndAnalyze(*this, Bed, Buffer, Analysis))
     {
         return false;
     }
@@ -234,7 +245,7 @@ bool FPwSynthLoopCookbookWindTest::RunTest(const FString& Parameters)
     FString Measured;
     for (int32 Seed = 21; Seed < 29; ++Seed)
     {
-        FString HardCut = FString(CookbookWindBed)
+        FString HardCut = Bed
             .Replace(TEXT("\"loopCrossfadeMs\": 500"), TEXT("\"loopCrossfadeMs\": 0"))
             .Replace(TEXT("\"seed\": 21"), *FString::Printf(TEXT("\"seed\": %d"), Seed));
         FPwAudioBuffer HardCutBuffer;
