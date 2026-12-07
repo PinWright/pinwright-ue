@@ -11,6 +11,7 @@
 // to AssetDumpTestHelpers / WidgetXmlTestHelpers / BpirGraphTestHelpers (see AGENTS.md > Building).
 
 #include "CoreMinimal.h"
+#include "Animation/AnimSequence.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Async/TaskGraphInterfaces.h"
 #include "Compat/EngineVersionCompat.h"
@@ -69,6 +70,15 @@ namespace PwTestAssetTeardown
         // Join every other pending wave before a later suite GC can reclaim unnamed transient
         // waves whose platform-data workers still hold raw references into the UObject.
         FSoundWaveCompilingManager::Get().FinishAllCompilation();
+
+        // Same for an AnimSequence: its compression worker reads the sequence and its Skeleton
+        // (FCompressibleAnimData::FetchData) and outlived the teardown of
+        // PinWright.animation.check_morph_curves.FlagAndNameDecideDrives on UE 5.5. Waits with
+        // results: a cancel landing late logs "Failed to generate compressed animation data".
+        if (UAnimSequence* Sequence = Cast<UAnimSequence>(Asset))
+        {
+            Sequence->WaitOnExistingCompression(/*bWantResults*/ true);
+        }
 #endif
         // Production create_* handlers (and the fixtures that mimic them so audit_folder can
         // enumerate the asset) register via FAssetRegistryModule::AssetCreated; mirror that with

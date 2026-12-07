@@ -140,6 +140,10 @@ bool FCheckMorphCurvesFlagAndNameTest::RunTest(const FString& Parameters)
         Controller.AddCurve(FAnimationCurveIdentifier(FName(Curve), ERawCurveTrackTypes::RCT_Float));
     }
     Controller.NotifyPopulated();
+    // NotifyPopulated starts async compression, whose worker iterates the Skeleton's curve
+    // metadata; adding metadata below while it runs tripped "Container has changed during
+    // ranged-for iteration" on UE 5.5.
+    Clip->WaitOnExistingCompression(/*bWantResults*/ true);
     FAssetRegistryModule::AssetCreated(Clip);
 
     // Skeleton metadata: Jaw and Ghost flagged, Blink present but unflagged.

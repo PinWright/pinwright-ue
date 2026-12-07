@@ -169,6 +169,20 @@ namespace
         FAutomationTestBase::bElevateLogWarningsToErrors = false;
         FAutomationTestBase::LoadDefaultLogSettings();
 
+#if UE_VERSION_OLDER_THAN(5, 6, 0)
+        // The pre-5.6 GPU profiler trace logs an Error when one GPU frame's draw events overflow
+        // its 32 kB scratch buffer (GpuProfilerTrace.cpp). A multi-shot capture can, and the line
+        // lands frames later, failing whichever test runs then
+        // (camera.orbit_shots.LongSetOverTheOldCeilingCarriesCoverage -> the next test).
+        static IConsoleVariable* GpuProfilerBufferKB =
+            IConsoleManager::Get().FindConsoleVariable(TEXT("r.GpuProfilerMaxEventBufferSizeKB"));
+        constexpr int32 SuiteGpuProfilerBufferKB = 1024;
+        if (GpuProfilerBufferKB && GpuProfilerBufferKB->GetInt() < SuiteGpuProfilerBufferKB)
+        {
+            GpuProfilerBufferKB->Set(SuiteGpuProfilerBufferKB, ECVF_SetByCode);
+        }
+#endif
+
         GTransientBlueprintsAtTestStart.Reset();
         for (TObjectIterator<UBlueprint> It; It; ++It)
         {
