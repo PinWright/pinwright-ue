@@ -54,6 +54,7 @@
 #include "Components/SceneComponent.h"
 #include "Handlers/ParamAliasUtils.h"
 #include "Handlers/Sequencer/ControlRigKeyTestHooks.h"
+#include "Handlers/Sequencer/SequencerKeyInterp.h"
 
 namespace PinWrightControlRigSequencer
 {
@@ -1093,7 +1094,7 @@ namespace PinWrightControlRigSequencer
         for (const FChannelSnapshot& Snap : Snapshots)
         {
             const FChannelSnapshot Now = CaptureChannel(Snap.Channel);
-            if (Now.Times != Snap.Times || Now.Values != Snap.Values)
+            if (Now.Times != Snap.Times || !SequencerSectionHelpers::FloatKeyValuesEqual(Now.Values, Snap.Values))
             {
                 return false;
             }

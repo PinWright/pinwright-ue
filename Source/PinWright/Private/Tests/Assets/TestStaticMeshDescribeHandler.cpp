@@ -17,7 +17,7 @@
 #include "PhysicsEngine/BoxElem.h"
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStaticMeshDescribeReturnsDumpShapeTest,
     "PinWright.static_mesh.describe.ReturnsDumpShape",

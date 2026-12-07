@@ -19,7 +19,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "IPythonScriptPlugin.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "PythonScriptTypes.h"
 
 #include "Tests/TestSkipReporting.h"

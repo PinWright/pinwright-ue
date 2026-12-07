@@ -20,7 +20,7 @@
 #include "AudioGen/PwSynthRecipe.h"
 
 #include "Dom/JsonObject.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 

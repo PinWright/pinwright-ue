@@ -26,7 +26,7 @@
 #include "Handlers/Editor/PieTimeControl.h"
 #include "Components/SceneComponent.h"
 #include "Kismet2/KismetEditorUtilities.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"

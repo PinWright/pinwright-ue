@@ -20,7 +20,7 @@
 #include "Editor.h"
 #include "Engine/World.h"
 #include "Interfaces/IPluginManager.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Tests/TestUtils.h"

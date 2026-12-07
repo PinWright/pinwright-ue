@@ -23,7 +23,7 @@
 #include "Components/PanelWidget.h"
 #include "Components/PanelSlot.h"
 #include "Kismet2/BlueprintEditorUtils.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "UObject/Package.h"
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
 // 5.5 reparent: UPanelWidget::InsertChildAt has no SlotTemplate overload, so slot

@@ -22,6 +22,7 @@
 #include "Utils/AssetUtils.h"
 #include "Compat/EngineVersionCompat.h"
 #include "Handlers/Sequencer/ControlRigKeyTestHooks.h"
+#include "Handlers/Sequencer/SequencerKeyInterp.h"
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -282,7 +283,7 @@ namespace
         }
         for (int32 I = 0; I < A.Num(); ++I)
         {
-            if (A[I].Key != B[I].Key || A[I].Value != B[I].Value)
+            if (A[I].Key != B[I].Key || !SequencerSectionHelpers::FloatKeyValuesEqual(A[I].Value, B[I].Value))
             {
                 return false;
             }

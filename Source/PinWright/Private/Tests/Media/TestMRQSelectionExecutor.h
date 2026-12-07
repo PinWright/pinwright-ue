@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "MoviePipelineExecutor.h"
 #include "MoviePipelineQueue.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #if WITH_DEV_AUTOMATION_TESTS
     #include "Handlers/MRQ/MRQHandlerTestHooks.h"
 #endif

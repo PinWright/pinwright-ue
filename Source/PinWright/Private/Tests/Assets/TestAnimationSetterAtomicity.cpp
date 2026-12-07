@@ -4,7 +4,7 @@
 // validating a later field. A refusal must preserve the complete authored node state.
 
 #include "Misc/AutomationTest.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
 

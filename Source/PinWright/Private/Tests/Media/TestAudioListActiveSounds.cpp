@@ -36,7 +36,7 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Sound/SoundWave.h"
 #include "Sound/SoundWaveProcedural.h"
 

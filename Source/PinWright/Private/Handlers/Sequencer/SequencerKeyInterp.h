@@ -9,6 +9,8 @@
 // FJsonObject — ParseKeyTangents reads the two optional numbers straight off a payload (or off
 // one entry of a batch verb's keys[] array), so the presence test lives here once.
 #include "Dom/JsonObject.h"
+// FMovieSceneFloatValue for FloatKeyValuesEqual.
+#include "Channels/MovieSceneFloatChannel.h"
 
 // Shared parsers for the `interp` / `tangentMode` / `arriveTangent` / `leaveTangent` wire
 // vocabulary taken by every keyframe-authoring verb in the Sequencer cluster:
@@ -123,5 +125,31 @@ namespace SequencerSectionHelpers
         {
             KeyValue.Tangent.LeaveTangent = static_cast<float>(Tangents.Leave);
         }
+    }
+
+    // Field-wise FMovieSceneFloatValue array equality. UE 5.5 declares
+    // FMovieSceneFloatValue::operator== (and FMovieSceneTangentData's) without MOVIESCENE_API, so
+    // TArray::operator== on these values fails to link there; this compares the same fields.
+    inline bool FloatKeyValuesEqual(TConstArrayView<FMovieSceneFloatValue> A, TConstArrayView<FMovieSceneFloatValue> B)
+    {
+        if (A.Num() != B.Num())
+        {
+            return false;
+        }
+        for (int32 Index = 0; Index < A.Num(); ++Index)
+        {
+            const FMovieSceneFloatValue& L = A[Index];
+            const FMovieSceneFloatValue& R = B[Index];
+            if (L.Value != R.Value || L.InterpMode != R.InterpMode || L.TangentMode != R.TangentMode ||
+                L.Tangent.ArriveTangent != R.Tangent.ArriveTangent ||
+                L.Tangent.LeaveTangent != R.Tangent.LeaveTangent ||
+                L.Tangent.TangentWeightMode != R.Tangent.TangentWeightMode ||
+                L.Tangent.ArriveTangentWeight != R.Tangent.ArriveTangentWeight ||
+                L.Tangent.LeaveTangentWeight != R.Tangent.LeaveTangentWeight)
+            {
+                return false;
+            }
+        }
+        return true;
     }
 }

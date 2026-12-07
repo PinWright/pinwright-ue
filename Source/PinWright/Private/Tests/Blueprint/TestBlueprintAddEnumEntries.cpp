@@ -88,7 +88,8 @@ namespace AddEnumEntriesTestUtils
 
             FGraphNodeCreator<UK2Node_SwitchEnum> Creator(*Graph);
             Switch = Creator.CreateNode(false);
-            Switch->SetEnum(Enum);
+            // Virtual, so it links on UE 5.5 where SetEnum is not BLUEPRINTGRAPH_API; it forwards to SetEnum.
+            Switch->ReloadEnum(Enum);
             Creator.Finalize();
             Print = BpirGraphTestHelpers::AddPrintStringNode(Graph);
             FGraphNodeCreator<UK2Node_EnumLiteral> LiteralCreator(*Graph);

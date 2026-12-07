@@ -17,7 +17,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EdGraph/EdGraphPin.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraGraph.h"
