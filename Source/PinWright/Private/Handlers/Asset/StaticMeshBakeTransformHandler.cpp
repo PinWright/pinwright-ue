@@ -26,15 +26,9 @@
 #include "Utils/MeshRebuildRenderGuard.h"
 #include "Dom/JsonObject.h"
 
-// UE 5.4 added the bApplyCorrectNormalTransform parameter to FStaticMeshOperations::ApplyTransform;
-// 5.3 has only the 2-arg overload.
 static void ApplyBakeTransformToMeshDescription(FMeshDescription& MeshDescription, const FTransform& Transform)
 {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     FStaticMeshOperations::ApplyTransform(MeshDescription, Transform, /*bApplyCorrectNormalTransform*/ true);
-#else
-    FStaticMeshOperations::ApplyTransform(MeshDescription, Transform);
-#endif
 }
 
 REGISTER_RPC_HANDLER("static_mesh.bake_transform", "static_mesh",

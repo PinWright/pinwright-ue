@@ -713,24 +713,6 @@ FSkeletalMeshCreateResult CreateSkeletalMesh(UDynamicMesh* Mesh, const FSkeletal
 
     USkeletalMesh* NewMesh = CreateResults.SkeletalMesh;
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.4 made FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromMeshDescriptions pin
-    // the LOD it creates to identity reduction (NumOfTrianglesPercentage/NumOfVertPercentage = 1,
-    // MaxDeviationPercentage = 0, LODHysteresis = 0.02). On 5.3 that same function leaves
-    // FSkeletalMeshOptimizationSettings at its struct defaults, which make LOD 0 reduction ACTIVE:
-    // the build then runs the simplifier over the mesh just converted ("LogSkeletalMeshReduction:
-    // Reducing skeletal mesh for LOD 0") and welds sections that differ only by material, so a
-    // two-material source is persisted as one section. Restore the 5.4 values and rebuild, so this
-    // verb writes the caller's geometry rather than a simplification of it on every engine.
-    if (FSkeletalMeshLODInfo* ConvertedLODInfo = NewMesh->GetLODInfo(0))
-    {
-        ConvertedLODInfo->ReductionSettings.NumOfTrianglesPercentage = 1.0f;
-        ConvertedLODInfo->ReductionSettings.NumOfVertPercentage = 1.0f;
-        ConvertedLODInfo->ReductionSettings.MaxDeviationPercentage = 0.0f;
-        ConvertedLODInfo->LODHysteresis = 0.02f;
-        NewMesh->Build();
-    }
-#endif
 
     if (!EnsureSkeletalMeshMaterialSlots(NewMesh, Out.MaterialCoverage))
     {

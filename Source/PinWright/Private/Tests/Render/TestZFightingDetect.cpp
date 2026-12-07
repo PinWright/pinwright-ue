@@ -600,12 +600,10 @@ bool FRenderZFightingProbeTargetFormatPortableTest::RunTest(const FString& Param
             static_cast<int32>(Source), GetPixelFormatString(Format)), bPortable);
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     // Depth is centimetres out to kilometres; a half float (11-bit mantissa, max 65504) would
     // quantise it into the z-fight noise the detector is trying to separate.
     const EPixelFormat DepthFormat = PinWrightSceneCaptureProbe::AnalysisTargetFormat(true);
     TestEqual(TEXT("scene depth keeps 32-bit float precision per channel"),
         static_cast<int32>(GPixelFormats[DepthFormat].BlockBytes / GPixelFormats[DepthFormat].NumComponents), 4);
-#endif
     return true;
 }

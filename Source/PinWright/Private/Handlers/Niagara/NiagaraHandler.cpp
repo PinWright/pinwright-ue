@@ -352,9 +352,8 @@ REGISTER_RPC_HANDLER("niagara.add_emitter", "niagara", "Add one existing UNiagar
         // of which shipped an effect missing the size ramp its emitter asset carried the whole
         // time, past a clean compile, a clean save and a clean strict validate).
         //
-        // Read back rather than re-derived: the engine spells the inheritability rule differently
-        // on different versions (bIsInheritable on 5.4+, TemplateSpecification on 5.3), and a
-        // duplicated rule would drift silently. The copy's own parent pointer cannot.
+        // Read back rather than re-derived: a duplicated inheritability rule (bIsInheritable)
+        // would drift silently. The copy's own parent pointer cannot.
         FVersionedNiagaraEmitterData* AddedData = NewHandle.GetEmitterData();
         UNiagaraEmitter* AddedEmitter = NewHandle.GetInstance().Emitter;
         bInherited = AddedData != nullptr && AddedData->GetParent().Emitter == Emitter;

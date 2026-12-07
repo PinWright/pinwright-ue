@@ -56,14 +56,7 @@ namespace NiagaraEditorOpenGuardTest
         virtual double GetLastActivationTime() override { return 0.0; }
         virtual void RemoveEditingAsset(UObject* Asset) override {}
         // Keeps NotifyAssetOpened from routing this fixture into the restore-open-assets config.
-        // The UObject*-taking overload arrived in UE 5.4 (and deprecated the no-arg one there), so
-        // each engine gets exactly the spelling it declares — overriding the other would either
-        // not override anything (5.3) or trip the deprecation warning the Fab gate rejects (5.4+).
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        virtual bool IncludeAssetInRestoreOpenAssetsPrompt() const override { return false; }
-#else
         virtual bool IncludeAssetInRestoreOpenAssetsPrompt(UObject* Asset) const override { return false; }
-#endif
     };
 
     // Registers the stub against one asset and guarantees it is unregistered again, so a failed

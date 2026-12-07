@@ -66,21 +66,8 @@ namespace
 
 int32 GrassComponentInstanceCount(const UHierarchicalInstancedStaticMeshComponent& Foliage)
 {
-    // Attribution for all branches is on the declaration in LandscapeGrassSettle.h.
+    // Attribution is on the declaration in LandscapeGrassSettle.h.
     const int32 RenderInstances = Foliage.GetNumRenderInstances();
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // On 5.3 UGrassInstancedStaticMeshComponent does not override GetNumRenderInstances -- the
-    // override arrives in 5.4 -- so the virtual resolves to the base spelling over
-    // PerInstanceSMData, the array AcceptPrebuiltTree asserts is empty for grass. The built count
-    // is still written to the public NumBuiltRenderInstances member on 5.3
-    // (HierarchicalInstancedStaticMesh.cpp:2889), and that member is exactly what the 5.4+
-    // override returns, so reading it here makes 5.3 report the same number every later engine
-    // reports rather than the structural zero the ticket is about.
-    if (RenderInstances <= 0 && Foliage.NumBuiltRenderInstances > 0)
-    {
-        return Foliage.NumBuiltRenderInstances;
-    }
-#endif
     return RenderInstances > 0 ? RenderInstances : Foliage.GetInstanceCount();
 }
 

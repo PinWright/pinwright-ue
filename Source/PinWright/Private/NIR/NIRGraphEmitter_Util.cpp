@@ -160,7 +160,7 @@ bool NIRGraphEmit_Util(UNiagaraNode* Node, FNIRTextEmitter& Out)
         return true;
     }
     // UNiagaraNodeConvert has no NIAGARAEDITOR_API; resolve its UClass via reflection
-    // to avoid an unresolved GetPrivateStaticClass link error on UE 5.4-5.7.
+    // to avoid an unresolved GetPrivateStaticClass link error on UE 5.5-5.7.
     UClass* NiagaraNodeConvertClass = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraNodeConvert"));
     if (NiagaraNodeConvertClass && Node->IsA(NiagaraNodeConvertClass))
     {

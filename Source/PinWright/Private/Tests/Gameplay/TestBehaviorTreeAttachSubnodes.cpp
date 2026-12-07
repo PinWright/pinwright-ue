@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Alexander Penkin. MIT License.
 
 #include "Misc/AutomationTest.h"
-// Compat header, not the raw engine one: UE 5.3 does not define
+// Compat header, not the raw engine one: UE 5.5 does not define
 // UE_VERSION_NEWER_THAN_OR_EQUAL, which this file's version gate uses.
 #include "Compat/EngineVersionCompat.h"
 #include "Misc/Guid.h"
@@ -21,7 +21,6 @@
 #include "BehaviorTree/Services/BTService_DefaultFocus.h"
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
-#include "Handlers/AI/BehaviorTreeGraphNodeCompat.h"
 #include "BehaviorTreeGraphNode_Root.h"
 
 namespace
@@ -37,7 +36,7 @@ UBehaviorTreeGraphNode* FindBTTestGraphNode(UBehaviorTreeGraph* Graph, const FSt
     const bool bHasGuid = FGuid::Parse(NodeId, ParsedGuid);
     for (UEdGraphNode* Node : Graph->Nodes)
     {
-        UBehaviorTreeGraphNode* BTNode = PinWright::BehaviorTree::CastGraphNode(Node);
+        UBehaviorTreeGraphNode* BTNode = Cast<UBehaviorTreeGraphNode>(Node);
         if (BTNode && ((bHasGuid && BTNode->NodeGuid == ParsedGuid) || BTNode->NodeGuid.ToString() == NodeId))
         {
             return BTNode;

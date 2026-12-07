@@ -333,9 +333,7 @@ namespace
         }
         // Movie Render Graph jobs publish the same files through GraphData instead; ShotData is
         // empty for them, so reading only one of the two would report a graph render as having
-        // written nothing. FMoviePipelineOutputData::GraphData arrived in UE 5.4 — on 5.3 the
-        // struct carries ShotData alone, so a graph job has nothing to read here.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+        // written nothing.
         for (const FMovieGraphRenderOutputData& GraphData : OutputData.GraphData)
         {
             AccumulateShotTiming(GraphData.Shot.Get());
@@ -348,7 +346,6 @@ namespace
                 }
             }
         }
-#endif
 
         if (bAnyFrameCount)
         {

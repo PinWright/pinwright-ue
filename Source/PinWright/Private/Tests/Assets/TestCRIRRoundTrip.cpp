@@ -326,7 +326,7 @@ bool FCRIRHierarchyEmitTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    URigHierarchy* Hierarchy = GetControlRigHierarchy(BP);
+    URigHierarchy* Hierarchy = BP->GetHierarchy();
     if (!TestNotNull(TEXT("Control Rig hierarchy present"), Hierarchy)) return false;
     const int32 Expected = Hierarchy->Num();
     if (!TestTrue(TEXT("Mannequin Control Rig has hierarchy elements"), Expected > 0)) return false;
@@ -429,15 +429,11 @@ bool FCRIRRoundTripHierarchyTest::RunTest(const FString& Parameters)
         /*bTransformInGlobal*/ false,
         /*bSetupUndo*/ false, /*bPrintPythonCommand*/ false);
     TestTrue(TEXT("source ctrl_root null added"), CtrlRootKey.Type == ERigElementType::Null);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // ControlRig sockets (AddSocket / ERigElementType::Socket) are UE 5.4+; on 5.3 the round-trip
-    // fixture omits the socket element and still exercises bone/null/control parenting.
     const FRigElementKey AttachKey = SourceHierController->AddSocket(
         FName(TEXT("attach_point")), RootKey, FTransform::Identity,
         /*bTransformInGlobal*/ false, FLinearColor::White, FString(),
         /*bSetupUndo*/ false, /*bPrintPythonCommand*/ false);
     TestTrue(TEXT("source attach_point socket added"), AttachKey.Type == ERigElementType::Socket);
-#endif
 
     // Decompile #1: source ground truth.
     FCRIRDecompileResult Result1 = FCRIRDecompiler(SourceBP).Decompile();

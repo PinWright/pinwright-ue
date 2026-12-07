@@ -21,7 +21,7 @@
 #include "NiagaraScriptSource.h"
 #include "Misc/EngineVersionComparison.h"
 #include "NiagaraSystem.h"
-// NiagaraTypeRegistry.h was split out of NiagaraTypes.h in UE 5.6; on UE 5.4 the class lives in NiagaraTypes.h below.
+// NiagaraTypeRegistry.h was split out of NiagaraTypes.h in UE 5.6; on UE 5.5 the class lives in NiagaraTypes.h below.
 #if __has_include("NiagaraTypeRegistry.h")
 #include "NiagaraTypeRegistry.h"
 #endif

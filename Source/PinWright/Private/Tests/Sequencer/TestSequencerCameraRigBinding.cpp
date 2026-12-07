@@ -188,7 +188,7 @@ bool FSequencerCameraRigRailBindsPossessableTest::RunTest(const FString& Paramet
     // CORRECT-BEHAVIOR ASSERTIONS (the defect surfaces here). The possessable the handler
     // just minted must be object-bound to the rig actor: the reverse lookup must resolve the
     // actor back to the returned bindingGuid. The 5.7-deprecated (UObject* Context) overload
-    // is the only headless-viable path across UE 5.3-5.7 (matches B's adopted red test and
+    // is the only headless-viable path across UE 5.5-5.7 (matches B's adopted red test and
     // ControlRigSequencerHandler.cpp).
     //
     // Pre-fix: AddPossessable wrote no FLevelSequenceBindingReference, so FindBindingFromObject

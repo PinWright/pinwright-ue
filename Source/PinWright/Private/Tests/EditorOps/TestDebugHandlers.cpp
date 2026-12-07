@@ -74,24 +74,10 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfGenerateMemoryReportNoCrashTest,
 
 bool FPerfGenerateMemoryReportNoCrashTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // The handler runs the engine `memreport` console command, whose deferred path
-    // (UEngine::HandleMemReportDeferredCommand) unconditionally forces a full-purge
-    // CollectGarbage before writing the report. On UE 5.4, that GC's reachability
-    // traversal dereferences a stale pointer in an accumulated transient test object
-    // and hard-crashes the editor (EXCEPTION_ACCESS_VIOLATION). It is the first forced
-    // full GC in the suite, so it is where the latent corruption surfaces; the trigger
-    // is incidental to this smoke test. 5.5+ is stable. Assert the handler is registered
-    // without exec'ing the GC-forcing command on 5.4.
-    TestTrue(TEXT("performance.generate_memory_report is registered"),
-        IsRegistered(TEXT("performance.generate_memory_report")));
-    return true;
-#else
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
     Payload->SetBoolField(TEXT("detailed"), false);
     TestTrue(TEXT("performance.generate_memory_report handled"), InvokeHandler(TEXT("performance.generate_memory_report"), Payload));
     return true;
-#endif
 }
 
 // Regression test for E-memory-report-no-path.
@@ -110,13 +96,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfGenerateMemoryReportReturnsPathTest,
 
 bool FPerfGenerateMemoryReportReturnsPathTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // Same UE 5.4 GC-crash hazard as the no-crash smoke test above: do not exec the
-    // GC-forcing memreport path on 5.4. Pin the registration/param contract only.
-    TestTrue(TEXT("performance.generate_memory_report is registered"),
-        IsRegistered(TEXT("performance.generate_memory_report")));
-    return true;
-#else
     // The handler needs GEditor (it errors NO_EDITOR otherwise). In a commandlet/headless
     // automation context without an editor world, skip the live assertion.
     if (!GEditor)
@@ -159,7 +138,6 @@ bool FPerfGenerateMemoryReportReturnsPathTest::RunTest(const FString& Parameters
         }
     }
     return true;
-#endif
 }
 
 // ============================================================================

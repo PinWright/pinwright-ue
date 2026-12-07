@@ -487,14 +487,9 @@ bool FGeometryOpsModelingOptionsDefaultsMatchEngineTest::RunTest(const FString& 
     {
         const GeometryOps::FBevelParams Bevel;
         const FGeometryScriptMeshBevelOptions Engine;
-        // Subdivisions / RoundWeight exist on the engine struct only from UE 5.4. On 5.3 the op
-        // rejects a non-zero subdivision count outright (GeometryOps_Modeling.cpp), so there is no
-        // engine default to compare the op's default against.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         TestEqual(TEXT("bevel Subdivisions"), Bevel.Subdivisions, Engine.Subdivisions);
         ModelingOptionsTest_ExpectSameScalar(*this, TEXT("bevel RoundWeight"),
             Bevel.RoundWeight, (double)Engine.RoundWeight);
-#endif
         TestEqual(TEXT("bevel bInferMaterialID"), Bevel.bInferMaterialID, Engine.bInferMaterialID);
         TestEqual(TEXT("bevel SetMaterialID"), Bevel.SetMaterialID, Engine.SetMaterialID);
         TestEqual(TEXT("bevel bApplyFilterBox"), Bevel.bApplyFilterBox, Engine.bApplyFilterBox);
@@ -953,10 +948,6 @@ bool FGeometryOpsModelingOptionsBevelOptionsTest::RunTest(const FString& Paramet
     TestTrue(TEXT("filtered bevel succeeds"), Filtered.Get<0>().bSuccess);
     TestTrue(TEXT("loosely-filtered bevel succeeds"), FilteredLoose.Get<0>().bSuccess);
 
-    // FGeometryScriptMeshBevelOptions::Subdivisions arrived in UE 5.4. GeometryOps::Bevel rejects
-    // a non-zero subdivision count before it touches the mesh on older engines, so 5.3 asserts the
-    // refusal rather than a triangle-count increase the engine cannot produce.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("subdivided bevel succeeds"), Subdivided.Get<0>().bSuccess);
 
     // segments adds edge loops ACROSS each bevel face, so it can only add triangles.
@@ -964,12 +955,6 @@ bool FGeometryOpsModelingOptionsBevelOptionsTest::RunTest(const FString& Paramet
         *FString::Printf(TEXT("bevel segments reaches the engine (%d triangles at 0, %d at 2)"),
             Plain.Get<1>(), Subdivided.Get<1>()),
         Subdivided.Get<1>() > Plain.Get<1>());
-#else
-    TestFalse(TEXT("subdivided bevel is refused on an engine without Subdivisions"),
-        Subdivided.Get<0>().bSuccess);
-    TestEqual(TEXT("with UNSUPPORTED_ENGINE_VERSION"),
-        Subdivided.Get<0>().ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-#endif
 
     // The filter box removes edges from the set, so it can only remove triangles.
     TestTrue(

@@ -166,49 +166,9 @@ void CopySkeletonBonesToMesh(USkeleton* Skeleton, UDynamicMesh* Mesh)
         return;
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     FGeometryScriptCopyBonesFromMeshOptions BoneOptions;
     UGeometryScriptLibrary_MeshBoneWeightFunctions::CopyBonesFromSkeleton(
         Skeleton, Mesh, BoneOptions, nullptr);
-#else
-    // See the header: no CopyBonesFromSkeleton on this engine. Under the 5.5 defaults that
-    // function copies the RAW reference skeleton in index order - names, parent indices and the
-    // reference pose - onto a freshly enabled bone attribute set, which is exactly this.
-    const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
-    const int32 NumBones = RefSkeleton.GetRawBoneNum();
-    if (NumBones <= 0)
-    {
-        return;
-    }
-
-    const TArray<FMeshBoneInfo>& BoneInfo = RefSkeleton.GetRawRefBoneInfo();
-    const TArray<FTransform>& BonePose = RefSkeleton.GetRawRefBonePose();
-
-    Mesh->EditMesh([&](UE::Geometry::FDynamicMesh3& EditMesh)
-    {
-        if (!EditMesh.HasAttributes())
-        {
-            EditMesh.EnableAttributes();
-        }
-        EditMesh.Attributes()->EnableBones(NumBones);
-
-        UE::Geometry::FDynamicMeshBoneNameAttribute* Names = EditMesh.Attributes()->GetBoneNames();
-        UE::Geometry::FDynamicMeshBoneParentIndexAttribute* Parents =
-            EditMesh.Attributes()->GetBoneParentIndices();
-        UE::Geometry::FDynamicMeshBonePoseAttribute* Poses = EditMesh.Attributes()->GetBonePoses();
-        if (!Names || !Parents || !Poses)
-        {
-            return;
-        }
-
-        for (int32 BoneIndex = 0; BoneIndex < NumBones; ++BoneIndex)
-        {
-            Names->SetValue(BoneIndex, BoneInfo[BoneIndex].Name);
-            Parents->SetValue(BoneIndex, BoneInfo[BoneIndex].ParentIndex);
-            Poses->SetValue(BoneIndex, BonePose[BoneIndex]);
-        }
-    }, EDynamicMeshChangeType::AttributeEdit, EDynamicMeshAttributeChangeFlags::Unknown, false);
-#endif
 }
 
 int32 ClampSegments(int32 Value, int32 Default)
@@ -788,7 +748,7 @@ bool MeshHasUVsOnEveryTriangle(UDynamicMesh* Mesh, int32 UVChannel)
     // IsSetTriangle indexes ElementTriangles[3*TID] with no bounds test of its own, so the
     // storage-coverage question has to be answered BEFORE the sweep, not inside it. UE 5.8
     // only - see docs/engine-version-support.md, which prescribes exactly this backport: on
-    // 5.3-5.7 the predicate cannot be reimplemented from outside the class (ElementTriangles is
+    // 5.5-5.7 the predicate cannot be reimplemented from outside the class (ElementTriangles is
     // protected with no public accessor), so the sweep below runs unguarded there, as every
     // engine caller other than MeshBakeFunctions does.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)

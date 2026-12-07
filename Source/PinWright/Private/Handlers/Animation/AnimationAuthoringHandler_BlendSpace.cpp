@@ -67,17 +67,8 @@
 #define MCP_HAS_CONTROLRIG_BLUEPRINT 0
 #endif
 
-// RigVM Blueprint Generated Class (needed for ControlRig creation fallback in UE 5.1-5.4)
-#if __has_include("RigVMBlueprintGeneratedClass.h")
-#include "RigVMBlueprintGeneratedClass.h"
-#endif
-
 // Control Rig Factory (for creating Control Rig assets)
-// Note: ControlRigBlueprintFactory header is Public only in UE 5.5+
-// For UE 5.4 we use a fallback implementation
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-  #include "ControlRigBlueprintFactory.h"
-#endif
+#include "ControlRigBlueprintFactory.h"
 
 // IK Rig support (UE 5.0+). Cross-module consumers must include the public header as
 // "Rig/IKRigDefinition.h" (the bare path only resolves intra-module). Keep this guard

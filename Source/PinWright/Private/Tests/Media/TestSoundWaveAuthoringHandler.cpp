@@ -240,7 +240,7 @@ bool FAudioAuthoringSetSoundWavePropertiesRefreshesCompressionQualityTest::RunTe
 
     UPackage* const WavePackage = Wave->GetOutermost();
     const bool bPackageWasDirty = WavePackage && WavePackage->IsDirty();
-    const FGuid BeforeGuid = MCP_SOUND_WAVE_GUID(Wave);
+    const FGuid BeforeGuid = MCP_SOUND_WAVE_DATA(Wave)->GetGUID();
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
     Payload->SetStringField(TEXT("assetPath"), Wave->GetPathName());
@@ -270,7 +270,7 @@ bool FAudioAuthoringSetSoundWavePropertiesRefreshesCompressionQualityTest::RunTe
     }
 
     TestTrue(TEXT("Compressed-data GUID changed after compression refresh"),
-        MCP_SOUND_WAVE_GUID(Wave) != BeforeGuid);
+        MCP_SOUND_WAVE_DATA(Wave)->GetGUID() != BeforeGuid);
 
     return true;
 }

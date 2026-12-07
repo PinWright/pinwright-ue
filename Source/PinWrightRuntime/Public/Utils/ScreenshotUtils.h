@@ -227,13 +227,11 @@ namespace PinWrightScreenshotUtils
     //     never a caller's local. It is the only address the plugin ever hands the renderer, so it
     //     stays valid for as long as the renderer could dereference it. Pixels are moved into
     //     OutColorData only after the readback has completed.
-    //  2. On UE 5.5 and later the state is disarmed on EVERY exit path, by re-arming it at a null
+    //  2. The state is disarmed on EVERY exit path, by re-arming it at a null
     //     window - which no FSlateViewportInfo can ever match, so no draw pass can run the
     //     readback. It is unconditional because the engine exposes no way to read ScreenshotState
     //     back, and it is a re-arm rather than a clear because PrepareToTakeScreenshot check()s a
-    //     non-null buffer. Through 5.4 that call has no safe form (it dereferences
-    //     WindowToViewportInfo.Find() and always raises bTakingAScreenShot), so property 1 carries
-    //     the guarantee alone there: a leaked request writes into the live static buffer.
+    //     non-null buffer.
     //
     // Returns TRUE only when the readback COMPLETED INSIDE THIS CALL and OutColorData holds at
     // least OutSize.X * OutSize.Y pixels; the engine flushes rendering commands itself before

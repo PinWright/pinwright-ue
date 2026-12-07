@@ -25,9 +25,7 @@
 #include "PhysicsEngine/BodySetup.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODModel.h"
 #include "UObject/Package.h"

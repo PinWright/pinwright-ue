@@ -28,8 +28,7 @@ public class PinWrightGeometry : ModuleRules
         // IPluginManager reports GeometryScripting enabled.
         string GeometryScriptingDir = FindEnginePluginDir(EngineDir, "GeometryScripting", new string[]
         {
-            Path.Combine("Plugins", "Runtime"),      // UE 5.4-5.8
-            Path.Combine("Plugins", "Experimental")  // UE 5.3
+            Path.Combine("Plugins", "Runtime")
         });
 
         if (string.IsNullOrEmpty(GeometryScriptingDir))
@@ -52,7 +51,7 @@ public class PinWrightGeometry : ModuleRules
         // break a build that works today.
         string MeshModelingToolsetDir = FindEnginePluginDir(EngineDir, "MeshModelingToolset", new string[]
         {
-            Path.Combine("Plugins", "Runtime")       // UE 5.3-5.8
+            Path.Combine("Plugins", "Runtime")
         });
 
         if (string.IsNullOrEmpty(MeshModelingToolsetDir))
@@ -111,7 +110,7 @@ public class PinWrightGeometry : ModuleRules
     /// Resolves an optional engine plugin's root directory, or returns an empty string when the
     /// engine does not ship it. Reuses the main PinWright module's TryAddConditionalModule probe
     /// idiom (Path.GetFullPath(Target.RelativeEnginePath) plus Directory/File.Exists over explicit
-    /// layouts, then a bounded recursive fallback): the verified UE 5.3-5.8 layouts are checked
+    /// layouts, then a bounded recursive fallback): the verified layouts are checked
     /// first, and the fallback keeps a custom engine that relocated the plugin from tripping the
     /// guard, since a false negative here would break a build that works today.
     /// </summary>

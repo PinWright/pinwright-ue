@@ -262,7 +262,7 @@ namespace PwMusicGraphInternal
         ClassInput.VertexID = FGuid::NewGuid();
         ClassInput.NodeID = FGuid::NewGuid();
         ClassInput.AccessType = EMetasoundFrontendVertexAccessType::Reference;
-        PinWright::MetaSound::SetClassInputDefault(ClassInput, Literal);
+        ClassInput.InitDefault(Literal);
         return Builder.AddGraphInput(MoveTemp(ClassInput));
     }
 
@@ -303,8 +303,8 @@ namespace PwMusicGraphInternal
         {
             return false;
         }
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
-        const FMetasoundFrontendGraph* Graph = PinWright::MetaSound::FindGraphClassConstGraph(Doc.RootGraph);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
+        const FMetasoundFrontendGraph* Graph = Doc.RootGraph.FindConstGraph(Metasound::Frontend::DefaultPageID);
         if (!Graph)
         {
             return false;
@@ -651,7 +651,7 @@ bool PwBuildInteractiveMusicGraph(const FString& PackagePath, const FString& Ass
         }
         GraphOutputVertexNames = DesiredInfo->OutputVertexChannelOrder;
 
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
         if (!Doc.Interfaces.Contains(DesiredInfo->InterfaceVersion))
         {
             // Same shape as UMetaSoundSourceBuilder::SetFormat: add the wanted format and
@@ -957,8 +957,8 @@ bool PwBuildInteractiveMusicGraph(const FString& PackagePath, const FString& Ass
     //    assertion is against the const document, the same one describe_metasound and the
     //    MSIR decompiler read. A failure here fails the build.
     // -----------------------------------------------------------------------------
-    const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
-    const FMetasoundFrontendGraph* Graph = PinWright::MetaSound::FindGraphClassConstGraph(Doc.RootGraph);
+    const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
+    const FMetasoundFrontendGraph* Graph = Doc.RootGraph.FindConstGraph(Metasound::Frontend::DefaultPageID);
     if (!Graph)
     {
         return Fail(ErrorCodes::ERR_VERIFICATION_FAILED,
@@ -1045,7 +1045,7 @@ bool PwBuildInteractiveMusicGraph(const FString& PackagePath, const FString& Ass
         const FMetasoundFrontendClassInput* StemClassInput = ClassInterface.Inputs.FindByPredicate(
             [&Entry](const FMetasoundFrontendClassInput& Candidate) { return Candidate.Name == Entry.InputName; });
         const FMetasoundFrontendLiteral* StoredWave = StemClassInput
-            ? PinWright::MetaSound::FindClassInputDefault(*StemClassInput)
+            ? StemClassInput->FindConstDefault(Metasound::Frontend::DefaultPageID)
             : nullptr;
         UObject* StoredObject = nullptr;
         if (!StoredWave || !StoredWave->TryGet(StoredObject) || StoredObject != Entry.Wave)

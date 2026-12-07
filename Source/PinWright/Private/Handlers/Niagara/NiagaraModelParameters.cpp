@@ -177,8 +177,8 @@ namespace
 
         if (Type.IsUObject())
         {
-            // GetUObjects() returns TArray<UObject*> in UE 5.4 and TArray<TObjectPtr<UObject>> in UE 5.6+.
-            // auto avoids a hard-typed declaration incompatible with 5.4. Both element types
+            // GetUObjects() returns TArray<UObject*> before UE 5.6 and TArray<TObjectPtr<UObject>> from 5.6.
+            // auto avoids a hard-typed declaration incompatible with one of them. Both element types
             // implicitly convert to UObject* so the explicit cast below compiles on all versions.
             const auto& Objects = Store.GetUObjects();
             const UObject* Object = Objects.IsValidIndex(Variable.Offset) ? static_cast<const UObject*>(Objects[Variable.Offset]) : nullptr;

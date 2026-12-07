@@ -12,7 +12,7 @@
 #include "Misc/PackageName.h"
 
 // FVersioningManager backs WaitForDocumentVersioning (see the header for why the wait exists).
-// The manager is a 5.8 addition and its whole header is #if WITH_EDITORONLY_DATA; on 5.3-5.7
+// The manager is a 5.8 addition and its whole header is #if WITH_EDITORONLY_DATA; on 5.5-5.7
 // the header does not exist at all and PostLoad versions the document synchronously, so both
 // arms of this gate mean "nothing to wait for".
 #if WITH_EDITORONLY_DATA && __has_include("MetasoundFrontendDocumentVersioning.h")

@@ -22,7 +22,7 @@
 #include "StateTreeState.h"
 #include "StateTreeTaskBase.h"
 #include "ScopedTransaction.h"
-#include "Compat/InstancedStructCompat.h"
+#include "StructUtils/InstancedStruct.h"
 #define MCP_STATE_TREE_AUTHORING_AVAILABLE 1
 #else
 #define MCP_STATE_TREE_AUTHORING_AVAILABLE 0
@@ -31,7 +31,7 @@
 #if MCP_STATE_TREE_AUTHORING_AVAILABLE
 // The StateTree binding-path type was renamed FStateTreePropertyPath -> FPropertyBindingPath in UE 5.6.
 // FStateTreePropertyPath still exists (deprecated) on 5.6+ as a subclass of FPropertyBindingPath, but the
-// 5.4/5.5 builds only have FStateTreePropertyPath. Alias to the canonical type for the running engine so the
+// 5.5 builds only have FStateTreePropertyPath. Alias to the canonical type for the running engine so the
 // binding logic (SetStructID/FromString/ToString and UStateTreeEditorData::AddPropertyBinding) compiles on all.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
 using FMcpStateTreeBindingPath = FStateTreePropertyPath;
@@ -761,34 +761,19 @@ REGISTER_RPC_HANDLER("state_tree.set_transition_trigger", "state_tree",
     SourceState->Modify();
 
     Transition->Trigger = Trigger;
-    // FStateTreeTransition::RequiredEvent (FStateTreeEventDesc) was added in UE 5.5. On 5.4 the transition's
-    // gameplay event is a bare FGameplayTag EventTag and there is no per-transition payload-struct field, so the
-    // resolved payload struct cannot be persisted on a 5.4 transition (5.4 carries the payload on the runtime event).
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    Transition->EventTag = FGameplayTag();
-    if (Trigger == EStateTreeTransitionTrigger::OnEvent)
-    {
-        Transition->EventTag = RequiredEventTag;
-    }
-#else
     Transition->RequiredEvent = FStateTreeEventDesc();
     if (Trigger == EStateTreeTransitionTrigger::OnEvent)
     {
         Transition->RequiredEvent.Tag = RequiredEventTag;
         Transition->RequiredEvent.PayloadStruct = RequiredPayloadStruct;
     }
-#endif
 
     const bool bSaved = FinishStateTreeMutation(StateTree, bSave);
 
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
     Result->SetStringField(TEXT("transitionId"), Transition->ID.ToString(EGuidFormats::DigitsWithHyphens));
     Result->SetStringField(TEXT("trigger"), TriggerString);
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    Result->SetStringField(TEXT("gameplayEventTag"), Transition->EventTag.ToString());
-#else
     Result->SetStringField(TEXT("gameplayEventTag"), Transition->RequiredEvent.Tag.ToString());
-#endif
     Result->SetBoolField(TEXT("saved"), bSaved);
     Result->SetStringField(TEXT("message"), TEXT("StateTree transition trigger updated"));
     AddAssetVerification(Result, StateTree);
@@ -839,7 +824,7 @@ REGISTER_RPC_HANDLER("state_tree.bind_property", "state_tree",
     Result->SetStringField(TEXT("sourcePath"), SourcePath.ToString());
     Result->SetStringField(TEXT("targetPath"), TargetPath.ToString());
     // FStateTreeEditorPropertyBindings::GetNumBindings() was added in UE 5.6.
-    // On 5.4/5.5 use GetBindings().Num(), the underlying array accessor.
+    // On 5.5 use GetBindings().Num(), the underlying array accessor.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     const int32 BindingCount = EditorData->GetPropertyEditorBindings() ? EditorData->GetPropertyEditorBindings()->GetBindings().Num() : 0;
 #else

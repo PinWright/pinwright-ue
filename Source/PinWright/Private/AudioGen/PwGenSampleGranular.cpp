@@ -42,8 +42,8 @@
 // index, which grain indices (always >= 0) cannot collide with.
 //
 // ENGINE VERSION. The only engine DSP symbol used is Audio::GetFrequencyMultiplier
-// (DSP/Dsp.h:409 on 5.8, :375 on 5.3), an inline 2^(semitones/12); it is present across the whole
-// intended 5.3-5.8 range, so this file owes no row in docs/engine-version-support.md.
+// (DSP/Dsp.h:409 on 5.8/5.9, :371 on 5.5), an inline 2^(semitones/12); it is present across the whole
+// supported 5.5-5.9 range, so this file owes no row in docs/engine-version-support.md.
 
 #include "AudioGen/PwSynthDsp.h"
 

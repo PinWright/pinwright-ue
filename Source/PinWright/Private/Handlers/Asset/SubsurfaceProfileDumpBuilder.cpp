@@ -31,7 +31,7 @@ TSharedPtr<FJsonObject> SubsurfaceProfileDumpBuilder::BuildSubsurfaceProfileJson
     Root->SetObjectField(TEXT("falloffColor"),          JsonBuilders::BuildLinearColorJson(S.FalloffColor));
     Root->SetObjectField(TEXT("boundaryColorBleed"),    JsonBuilders::BuildLinearColorJson(S.BoundaryColorBleed));
     // 5.6+: FSubsurfaceProfileStruct::Implementation and the enum
-    // ESubsurfaceImplementationTechniqueHint were added. On 5.4/5.5 neither exists, so we
+    // ESubsurfaceImplementationTechniqueHint were added. On 5.5 neither exists, so we
     // emit the same "implementation" key with an empty string to keep the JSON shape stable.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     Root->SetStringField(TEXT("implementation"),        FString());

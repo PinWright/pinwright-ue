@@ -104,7 +104,6 @@ namespace PinWrightAnimationTestFixtures
             Controller.SetFrameRate(FrameRate);
             Controller.SetNumberOfFrames(FFrameNumber(NumberOfFrames));
 
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
             if (Skeleton->GetReferenceSkeleton().GetRawBoneNum() > 0)
             {
                 const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
@@ -121,7 +120,6 @@ namespace PinWrightAnimationTestFixtures
                 Controller.SetBoneTrackKeys(
                     RootBoneName, PositionalKeys, RotationalKeys, ScalingKeys);
             }
-#endif
 
             if (FootLocations)
             {

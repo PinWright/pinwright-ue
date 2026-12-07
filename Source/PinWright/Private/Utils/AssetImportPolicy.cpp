@@ -22,9 +22,7 @@
 #include "Misc/PackageSegment.h"
 #include "Misc/Paths.h"
 #include "Misc/SecureHash.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 #include "Serialization/BulkDataCookedIndex.h"
-#endif
 #include "UObject/Package.h"
 #include "UObject/PackageResourceManager.h"
 #include "UObject/StrongObjectPtr.h"
@@ -227,7 +225,7 @@ namespace
         {
             FPackagePath UpdatedPath;
             if (!Resources.DoesPackageExist(
-                    MCP_PACKAGE_RESOURCE_ARGS(PackagePath, Segment),
+                    PackagePath, FBulkDataCookedIndex::Default, Segment,
                     &UpdatedPath))
             {
                 continue;
@@ -244,7 +242,7 @@ namespace
             FPackageResource& Resource = OutResources.AddDefaulted_GetRef();
             Resource.Filename = Filename;
             Resource.Size = Resources.FileSize(
-                MCP_PACKAGE_RESOURCE_ARGS(PackagePath, Segment));
+                PackagePath, FBulkDataCookedIndex::Default, Segment);
             if (Resource.Size < 0)
             {
                 OutError = FString::Printf(
@@ -1077,13 +1075,8 @@ AssetImportPolicy::FReimportOutcome AssetImportPolicy::RunReimport(
             Factory.Get(),
             /*SourceFileIndex=*/INDEX_NONE,
             /*bForceNewFile=*/false,
-            /*bAutomated=*/true
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // FReimportManager::Reimport gained bInForceShowDialog in UE 5.5; through 5.4 it has
-            // no such parameter and never forces a dialog, which is what false asks for.
-            , /*bInForceShowDialog=*/false
-#endif
-            );
+            /*bAutomated=*/true,
+            /*bInForceShowDialog=*/false);
     Outcome.bAdapterInvoked = Factory->WasReimportInvoked();
     const bool bRunnerSucceeded =
         bManagerSucceeded && Outcome.bAdapterInvoked;

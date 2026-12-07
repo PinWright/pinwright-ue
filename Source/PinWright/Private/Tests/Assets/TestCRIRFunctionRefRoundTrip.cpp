@@ -83,15 +83,10 @@ bool FCRIRFunctionRef_LibraryAndRef_RoundTrip::RunTest(const FString& Parameters
     TestNotNull(TEXT("source client"), Client);
     if (!Client) { return false; }
 
-    // On UE 5.3 a freshly created Control Rig Blueprint has no local function library yet
-    // (GetFunctionLibrary() returns null until first use); 5.4+ pre-creates it. GetOrCreateFunctionLibrary
-    // returns the existing library on 5.4+ and lazily creates it on 5.3, keeping this setup version-agnostic.
     URigVMFunctionLibrary* Library = Client->GetOrCreateFunctionLibrary(/*bSetupUndoRedo*/ false);
     TestNotNull(TEXT("source local function library"), Library);
     if (!Library) { return false; }
 
-    // GetOrCreateController materializes the library's controller on 5.3 (where the lazily
-    // created library has no registered controller yet); returns the existing one on 5.4+.
     URigVMController* LibController = Client->GetOrCreateController(Library);
     TestNotNull(TEXT("source library controller"), LibController);
     if (!LibController) { return false; }

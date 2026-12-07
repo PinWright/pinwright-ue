@@ -146,11 +146,8 @@ namespace WidgetAuthoringHelpers
     // Drops every null entry from Panel's Slots array; returns how many were removed.
     //
     // Null entries are reachable: Slots is a reflected UPROPERTY, so a caller-supplied property
-    // payload can put one there. They must NOT be removed through UPanelWidget::RemoveChildAt,
-    // which dereferences Slots[Index] before null-checking it through UE 5.3 (5.4 moved that body
-    // inside an `if (PanelSlot)`); on 5.3 the deref is a process-killing access violation rather
-    // than a refusal, and ClearChildren() walks straight into it. Compaction therefore goes
-    // through the same reflected array the property writer used to create the entry.
+    // payload can put one there. Compaction goes through the same reflected array the property
+    // writer used to create the entry, ahead of any RemoveChildAt / ClearChildren pass.
     PINWRIGHT_API int32 RemoveNullPanelSlots(UPanelWidget* Panel);
 
     PINWRIGHT_API int32 CompactInvalidPanelSlots(UWidgetBlueprint* WidgetBP, UWidget* RemovedWidget = nullptr);

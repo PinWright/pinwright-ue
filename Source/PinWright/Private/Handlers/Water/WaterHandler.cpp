@@ -526,7 +526,7 @@ REGISTER_RPC_HANDLER("water.set_water_body_underwater_post_process", "water",
 //
 // ENGINE VERSION.
 // All four {Get,Set}River{Width,Depth}AtSplineInputKey accessors are 5.6+
-// (WaterBodyRiverComponent.h:45,48,51,54); they are absent on 5.3-5.5. MCP_HAS_WATER does
+// (WaterBodyRiverComponent.h:45,48,51,54); they are absent on 5.5. MCP_HAS_WATER does
 // NOT cover this — it gates on the Water plugin being present, not on engine version. The
 // pre-5.6 path in WriteRiverCurveAtPoint / ReadRiverCurveAtPoint below reproduces the 5.6
 // accessor bodies (WaterBodyRiverComponent.cpp:379-405) against

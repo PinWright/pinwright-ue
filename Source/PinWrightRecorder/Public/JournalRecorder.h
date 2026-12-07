@@ -4,9 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "JournalTypes.h"
-#if __has_include("Templates/Requires.h")
-#include "Templates/Requires.h"  // UE_REQUIRES moved here in 5.5; on 5.4 it comes from CoreMinimal's UnrealTypeTraits.h
-#endif
+#include "Templates/Requires.h"  // UE_REQUIRES
 #include "Templates/IsEnum.h"
 #include "UObject/Class.h"
 

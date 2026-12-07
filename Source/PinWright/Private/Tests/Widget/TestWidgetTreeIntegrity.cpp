@@ -116,9 +116,6 @@ bool FWidgetRemoveCompactsInvalidPanelSlotsTest::RunTest(const FString& Paramete
         Capture.Result->TryGetNumberField(TEXT("compactedPanelSlots"), CompactedPanelSlots));
     TestTrue(TEXT("planted invalid slots were compacted"),
         CompactedPanelSlots >= 2.0);
-    // FAutomationTestBase::TestSamePtr was added after UE 5.4 (it exists on 5.6/5.7
-    // but not 5.4). An explicit pointer-identity comparison via TestTrue is equivalent
-    // and compiles on every supported engine version.
     TestTrue(TEXT("stale duplicate compaction preserves valid content slot"),
         StaleLabel->Slot.Get() == StaleSlot);
     TestTrue(TEXT("stale duplicate content remains in parent"),

@@ -86,7 +86,7 @@ bool FNiagaraNirGraphConvertTest::RunTest(const FString& Parameters)
     if (!Graph) return false;
 
     // UNiagaraNodeConvert has no NIAGARAEDITOR_API; resolve its UClass via reflection
-    // to avoid an unresolved GetPrivateStaticClass link error on UE 5.4-5.7.
+    // to avoid an unresolved GetPrivateStaticClass link error on UE 5.5-5.7.
     UClass* ConvertClass = FindObject<UClass>(nullptr, TEXT("/Script/NiagaraEditor.NiagaraNodeConvert"));
     TestNotNull(TEXT("UNiagaraNodeConvert class resolved via reflection"), ConvertClass);
     if (!ConvertClass) return false;

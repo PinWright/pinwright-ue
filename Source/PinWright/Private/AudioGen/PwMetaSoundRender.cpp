@@ -19,7 +19,7 @@ namespace PwMetaSoundRenderInternal
     /**
      * The engine cvar that decides whether FMetasoundConstGraphGenerator::BuildGraph runs
      * StartBackgroundTask or StartSynchronousTask (MetasoundGenerator.cpp:1184-1199).
-     * Present on UE 5.3-5.8 under this exact name.
+     * Present on UE 5.5-5.9 under this exact name.
      */
     const TCHAR* const AsyncBuilderCVarName = TEXT("au.MetaSound.EnableAsyncGeneratorBuilder");
 
@@ -321,19 +321,9 @@ bool PwRenderMetaSoundSource(UMetaSoundSource* Source,
     // The rate the OPERATOR runs at, which is the requested device rate put through the
     // asset's own SampleRateOverride and quality settings. Published beside the request
     // because a buffer labelled with the wrong rate reports the wrong duration.
-    // UMetaSoundSource::GetOperatorSettings became public in UE 5.4, the release that also gave it
-    // something to say: cooked quality settings plus the sample-rate/block-rate cvars. Through 5.3
-    // it is private AND inert - its whole body is FOperatorSettings(InSampleRate,
-    // GetDefaultBlockRate()) (MetasoundSource.cpp:959), and that constructor stores InSampleRate
-    // unchanged for any positive rate, which the range check above already guaranteed. So on 5.3
-    // the operator rate IS the requested rate; there is no asset override to consult.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     const int32 EffectiveSampleRate = FMath::RoundToInt(
         Source->GetOperatorSettings(static_cast<Metasound::FSampleRate>(Params.SampleRate))
             .GetSampleRate());
-#else
-    const int32 EffectiveSampleRate = Params.SampleRate;
-#endif
     if (EffectiveSampleRate < PwMetaSoundRenderLimits::MinSampleRate)
     {
         EndGenerate(Source, Generator);

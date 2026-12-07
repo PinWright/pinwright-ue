@@ -234,7 +234,7 @@ namespace
     // brand-new map package that delete-notification chain crashes the editor under
     // -unattended -RenderOffScreen (FUObjectArray::AllocateSerialNumber null-deref via
     // BlueprintActionDatabase::OnAssetsPendingDelete) — the same never-reloaded-asset hazard
-    // CleanupTestAsset documents for 5.4 and TestAudioHandlers' DiscardCreatedAssetByObjectPath
+    // CleanupTestAsset documents and TestAudioHandlers' DiscardCreatedAssetByObjectPath
     // works around. Detach the probe world from the roots, rename its package into the transient
     // package, GC it, then delete the .umap file from disk and drop the registry entry — the way
     // the engine discards throwaway maps, never touching ForceDeleteObjects.
@@ -308,10 +308,6 @@ namespace
     //   3. MapGuard member destructs LAST (members destruct after the destructor body, in
     //      reverse declaration order; it is the only member) and reloads the original map —
     //      after the probe world is destroyed and discarded.
-    //
-    // Gated off on UE 5.3: tearing down a freshly-created partitioned world asserts inside a
-    // TVariant (check(Index == TypeIndex), TVariant.h:118). When IsValidEnv() returns false on
-    // 5.3 the staging never runs, so callers early-out before any create/destroy round-trip.
     struct FScopedProbeWorld
     {
         // bWantPartition: pass true to request a World-Partition world (sets
@@ -319,11 +315,6 @@ namespace
         FScopedProbeWorld(FAutomationTestBase& Test, const TCHAR* NamePrefix, bool bWantPartition)
             : MapGuard(Test)
         {
-            // On UE 5.3 the staging body is compiled out (the create+destroy round-trip
-            // crashes inside a TVariant); reference the params so they are not "unused" there.
-            (void)NamePrefix;
-            (void)bWantPartition;
-#if !UE_VERSION_OLDER_THAN(5, 4, 0)
             if (!GEditor)
             {
                 return;
@@ -357,7 +348,6 @@ namespace
                 }
                 bStaged = true;
             }
-#endif // !UE_VERSION_OLDER_THAN(5, 4, 0)
         }
 
         ~FScopedProbeWorld()
@@ -376,8 +366,8 @@ namespace
         FScopedProbeWorld(const FScopedProbeWorld&) = delete;
         FScopedProbeWorld& operator=(const FScopedProbeWorld&) = delete;
 
-        // True once create_level returned success (the world was staged); false on the 5.3
-        // gate, missing GEditor, or a create_level failure — callers should skip in that case.
+        // True once create_level returned success (the world was staged); false on missing
+        // GEditor or a create_level failure — callers should skip in that case.
         bool IsStaged() const { return bStaged; }
         // Whether the dispatcher even found the create_level handler (for the found-assert).
         bool WasHandlerFound() const { return bHandlerFound; }
@@ -526,15 +516,7 @@ bool FLightingCreateLevelReportsHonestPersistenceTest::RunTest(const FString& Pa
     // expected. Negative occurrence = suppress/optional (the honest-success branch, if the
     // save ever lands a file, logs nothing); the explicit assertions below do the real
     // verification. Plain (non-regex) substring match on the stable, GUID-independent prefix.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.3: AddExpectedError rejects negative Occurrences (optional semantics and the IsRegex
-    // parameter both arrived in 5.4), and Occurrences=0 would fail the honest-success (no log)
-    // branch. Suppress log capture for this test instead; the explicit TestEqual/TestTrue
-    // assertions below (which bypass log capture) still do the real verification.
-    bSuppressLogs = true;
-#else
     AddOptionalExpectedMessage(*this, TEXT("create_lighting_enabled_level: save reported="));
-#endif
 
     FTestResponseCapture Capture;
     const bool bFound = InvokeHandlerWithCapture(
@@ -1423,18 +1405,6 @@ bool FLevelStructureCreateLevelAttachesWorldPartitionTest::RunTest(const FString
         return true;
     }
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // On UE 5.3 tearing down a freshly-created World Partition world crashes inside the
-    // engine: DestroyWorld() -> the WorldPartition / data-layer descriptor teardown reads a
-    // TVariant with the wrong active type and asserts check(Index == TypeIndex) (TVariant.h:118).
-    // The create+destroy round-trip this test needs is therefore not safe on 5.3. The required
-    // DestroyWorld cleanup cannot be skipped (it prevents a later orphaned-partition crash on
-    // 5.4+; see below), so the whole fixture is gated off here. The production handler's WP
-    // attachment is exercised on 5.4+.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-crashes-on-partitioned-teardown"),
-        TEXT("Skipping create_level World Partition attach test on UE 5.3: tearing down a partitioned world crashes the engine (TVariant index assert) on this version."));
-    return true;
-#else
     // create_level now makes the created world the ACTIVE editor world (fix for
     // E-create-level-save-false-world-not-active), so this probe run swaps the active
     // world out from under the rest of the suite. Declared FIRST so it destructs LAST
@@ -1528,7 +1498,6 @@ bool FLevelStructureCreateLevelAttachesWorldPartitionTest::RunTest(const FString
 
     // DiscardProbeMapPackage tears the in-memory world down on scope exit.
     return true;
-#endif // UE_VERSION_OLDER_THAN(5, 4, 0)
 }
 
 // Regression for E-create-level-save-false-world-not-active: level.structure.create_level
@@ -1624,7 +1593,7 @@ bool FLevelStructureCreateLevelMakesWorldActiveTest::RunTest(const FString& Para
 
             // Pointer-identity via TestTrue (FAutomationTestBase::TestSamePtr is not on
             // every supported engine version — see TestWidgetTreeIntegrity.cpp); == / != is
-            // equivalent and portable across UE 5.3–5.7.
+            // equivalent and portable across UE 5.5–5.7.
             UWorld* const ActiveWorldNow = GEditor->GetEditorWorldContext().World();
             TestTrue(TEXT("active editor world is the just-created world"),
                 ActiveWorldNow == CreatedWorld);
@@ -2242,7 +2211,7 @@ bool FLevelStructureCreateLevelInstanceValidParamsNoCrashTest::RunTest(const FSt
 }
 
 // Real level asset for the level-instance / packed-level-actor ground-truth checks below:
-// the engine's Basic template map ships with every supported engine (5.3–5.8) and is tiny,
+// the engine's Basic template map ships with every supported engine (5.5–5.9) and is tiny,
 // so instancing / packing it exercises the production path without dragging a project map
 // (which may be huge, or World Partition) into the test.
 static const TCHAR* GTemplateMapPackage = TEXT("/Engine/Maps/Templates/Template_Default");
@@ -2430,8 +2399,7 @@ bool FLevelStructureGetLevelStructureInfoValidParamsNoCrashTest::RunTest(const F
 // active editor world, create_data_layer registers a real UDataLayerInstance on it, then
 // get_level_structure_info must enumerate that layer in its dataLayers array. The reverted
 // stub writes `[]` and the "layer appears in dataLayers" assertion fails. Skipped
-// gracefully without GEditor (commandlet ctx) and gated off on UE 5.3, where tearing down
-// a freshly-created partitioned world crashes the engine (see AttachesWorldPartition).
+// gracefully without GEditor (commandlet ctx).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLevelStructureGetLevelStructureInfoEnumeratesDataLayersTest,
     "PinWright.level.structure.get_level_structure_info.EnumeratesDataLayers",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -2447,23 +2415,15 @@ bool FLevelStructureGetLevelStructureInfoEnumeratesDataLayersTest::RunTest(const
     }
 
     // Stage a partitioned world and make it the active editor world via the shared
-    // create+teardown scaffold (FScopedProbeWorld owns the 5.3 gate, the create_level call,
-    // and the DestroyWorld-then-discard-then-restore teardown — see its definition).
+    // create+teardown scaffold (FScopedProbeWorld owns the create_level call and the
+    // DestroyWorld-then-discard-then-restore teardown — see its definition).
     FScopedProbeWorld ProbeWorld(*this, TEXT("__EARG_DLEnumProbe"), /*bWantPartition=*/true);
-#if !UE_VERSION_OLDER_THAN(5, 4, 0)
-    // The found-assert is only meaningful where FScopedProbeWorld actually invokes
-    // create_level. On UE 5.3 the scaffold's staging body (including the handler call) is
-    // compiled out — the create+destroy round-trip crashes the engine — so WasHandlerFound()
-    // is always false there by design; asserting it would false-fail the deliberately-gated
-    // 5.3 path. IsStaged() is likewise false on 5.3, so control falls through to the graceful
-    // skip below.
     TestTrue(TEXT("level.structure.create_level found"), ProbeWorld.WasHandlerFound());
-#endif
     if (!ProbeWorld.IsStaged())
     {
         PinWrightTestSkip::SkipAssertions(*this, TEXT("no-partitioned-world"),
             TEXT("create_level {bCreateWorldPartition:true} did not stage a live "
-                "World-Partition world in this environment (or UE 5.3 gate). Skipping the "
+                "World-Partition world in this environment. Skipping the "
                 "data-layer enumeration assertion."));
         return true;
     }

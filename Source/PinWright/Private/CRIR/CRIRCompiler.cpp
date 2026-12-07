@@ -313,7 +313,7 @@ FControlRigTransactionalSnapshot PrepareControlRigTransactionalSnapshot(UControl
     };
 
     AddObject(Blueprint);
-    AddObject(GetControlRigHierarchy(Blueprint));
+    AddObject(Blueprint ? Blueprint->GetHierarchy() : nullptr);
 
     FRigVMClient* Client = GetControlRigRigVMClient(Blueprint);
     if (Client)
@@ -663,10 +663,6 @@ FCRIRCompileResult CompileRigFunctionBlock(
             TEXT("rig_function block requires a name"));
     }
     FRigVMClient* Client = GetControlRigRigVMClient(Blueprint);
-    // On UE 5.3 a freshly created/loaded Control Rig Blueprint has no local function library
-    // (and thus no controller) until first use; 5.4+ pre-creates it. GetOrCreate* returns the
-    // existing objects on 5.4+ and lazily creates them on 5.3, so a CRIR text carrying a
-    // rig_function block can compile into a brand-new target on every supported engine.
     URigVMFunctionLibrary* Library = Client ? Client->GetOrCreateFunctionLibrary(/*bSetupUndoRedo*/ false) : nullptr;
     if (!Library)
     {
@@ -1497,9 +1493,7 @@ bool FindExistingHierarchyElement(URigHierarchy* Hierarchy, const FName& InName,
         ERigElementType::Null,
         ERigElementType::Control,
         ERigElementType::Curve,
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         ERigElementType::Socket,
-#endif
     };
     for (ERigElementType Type : Candidates)
     {
@@ -1531,7 +1525,7 @@ FCRIRCompileResult CompileRigHierarchyBlock(
             TEXT("CRIR_HIERARCHY_CONTROLLER_UNAVAILABLE"),
             TEXT("URigHierarchyController not available on the target Control Rig Blueprint."));
     }
-    URigHierarchy* Hierarchy = GetControlRigHierarchy(Blueprint);
+    URigHierarchy* Hierarchy = Blueprint->GetHierarchy();
     const bool bReplaceMode = (Options.Mode == ECRIRCompileMode::Replace);
 
     // Track elements we add this pass so a child's `parent="<name>"` resolves
@@ -1683,8 +1677,6 @@ FCRIRCompileResult CompileRigHierarchyBlock(
                 /*bPrintPythonCommand*/ false);
             break;
         case ECRIRElementKind::Socket:
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-            // URigHierarchyController::AddSocket (and the Socket element type) arrived in UE 5.4.
             AddedKey = Controller->AddSocket(
                 ElemFName, ParentKey, Xf,
                 /*bTransformInGlobal*/ false,
@@ -1692,12 +1684,6 @@ FCRIRCompileResult CompileRigHierarchyBlock(
                 FString(),
                 /*bSetupUndo*/ false,
                 /*bPrintPythonCommand*/ false);
-#else
-            return FCRIRCompileResult::MakeError(
-                TEXT("CRIR_SOCKET_UNSUPPORTED"),
-                FString::Printf(TEXT("socket element '%s' (line %d) requires UE 5.4+ (ControlRig sockets)"),
-                    *Elem.Name, Elem.SourceLine));
-#endif
             break;
         case ECRIRElementKind::Control:
         {
@@ -1761,7 +1747,7 @@ FCRIRCompileResult CompileRigHierarchyBlock(
                 /*bSetupUndo*/ false,
                 /*bPrintPythonCommand*/ false);
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-            // 5.3-5.5: for a Rotator control, AddControl stores the value into PreferredEulerAngles
+            // 5.5: for a Rotator control, AddControl stores the value into PreferredEulerAngles
             // but then immediately recomputes PreferredEulerAngles from the (identity) pose transform,
             // discarding the authored rotation. (Fixed in 5.6, where SetControlValue also writes the
             // pose transform so the recompute round-trips.) Re-apply the value after AddControl so the

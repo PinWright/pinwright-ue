@@ -12,7 +12,7 @@
 #include "NiagaraNode.h"
 #include "NiagaraNodeFunctionCall.h"
 #include "NiagaraNodeInput.h"
-// NiagaraNodeEmitter.h has lived in NiagaraEditor/Private on every supported engine (5.3-5.8);
+// NiagaraNodeEmitter.h has lived in NiagaraEditor/Private on every supported engine (5.5-5.9);
 // PinWright.Build.cs puts that directory on the private include path for exactly this reason
 // (NiagaraNodeStaticSwitch.h is reached the same way).
 #include "NiagaraNodeEmitter.h"

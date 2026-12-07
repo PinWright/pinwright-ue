@@ -1269,7 +1269,7 @@ namespace
 
                 // SetLinkedParameterValueForFunctionInput (FNiagaraVariableBase, TSet<FNiagaraVariableBase>)
                 // arrived in UE 5.6, replacing SetLinkedValueHandleForFunctionInput
-                // (FNiagaraParameterHandle, TSet<FNiagaraVariable>) on 5.4/5.5. The KnownParameters set
+                // (FNiagaraParameterHandle, TSet<FNiagaraVariable>) on 5.5. The KnownParameters set
                 // is consulted only to pick an equivalent loose/static type when one exists; an empty
                 // set selects the requested type verbatim (the link reads LinkedVariable as authored).
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)

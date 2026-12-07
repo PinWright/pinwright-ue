@@ -92,14 +92,7 @@ namespace
             FMaterialParameterInfo(TEXT("UseBrokenHlsl")), true);
         OutInstance->PostEditChange();
         FAssetRegistryModule::AssetCreated(OutInstance);
-        // UMaterialInstance::ForceRecompileForRendering gained its EMaterialShaderPrecompileMode
-        // parameter in UE 5.4; on 5.3 it takes none and always compiles the way the engine's
-        // default does.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         OutInstance->ForceRecompileForRendering(EMaterialShaderPrecompileMode::Synchronous);
-#else
-        OutInstance->ForceRecompileForRendering();
-#endif
 
         const FMaterialResource* MasterResource =
             PinWright::MaterialShaderState::ResolveMaterialResource(OutMaster);

@@ -155,7 +155,7 @@ namespace
                         continue;
                     }
 
-                    // UE 5.4/5.5: UPanelWidget::AddChild has no SlotTemplate overload;
+                    // UE 5.5: UPanelWidget::AddChild has no SlotTemplate overload;
                     // bCopySlot degrades to a default slot on those versions. The
                     // template-driven slot copy is available on UE 5.6+.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
@@ -316,7 +316,7 @@ REGISTER_RPC_HANDLER("widget.duplicate", "widget", "Duplicate a widget-tree chil
         return true;
     }
 
-    // UE 5.4/5.5: UPanelWidget::InsertChildAt has no SlotTemplate overload; the slot
+    // UE 5.5: UPanelWidget::InsertChildAt has no SlotTemplate overload; the slot
     // template is reused only on UE 5.6+. The slot-property copy below (gated on
     // bCopySlot) still runs on every version as a back-stop.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)

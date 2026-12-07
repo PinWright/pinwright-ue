@@ -101,7 +101,7 @@ static FString FormatIntegrityFailureReason(const TArray<BlueprintHandlerUtils::
 }
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-// On UE 5.4 and 5.5, UNiagaraSystem::PostLoad() does
+// On UE 5.5, UNiagaraSystem::PostLoad() does
 //   ensure(SystemSpawnScript->GetLatestSource() != nullptr);
 //   SystemSpawnScript->GetLatestSource()->OnChanged()...   // <- null deref crash
 // (NiagaraSystem.cpp:~654). The ensure() does not gate the following deref, so a null
@@ -109,7 +109,7 @@ static FString FormatIntegrityFailureReason(const TArray<BlueprintHandlerUtils::
 // and runs PostLoad. If the spawn script's source is missing — or is RF_Transient and so
 // won't survive serialization — the post-save reload drops it and PostLoad dereferences
 // null, hard-crashing the editor (EXCEPTION_ACCESS_VIOLATION reading 0x50). The deref site
-// is unchanged on 5.6/5.7, but the suite does not exercise it there; gate 5.4/5.5 only.
+// is unchanged on 5.6/5.7, but the suite does not exercise it there; gate 5.5 only.
 // In-memory Niagara fixtures (e.g. the dump-builder tests) attach a transient source, so
 // they would crash on save. A genuine asset has a serializable (non-transient) source and
 // is unaffected. Returns true (= the package would crash on save) and fills OutReason.
@@ -142,7 +142,7 @@ static bool NiagaraSystemWouldCrashOnSave(UPackage* Package, FString& OutReason)
 
     if (bWouldCrash)
     {
-        OutReason = TEXT("IntegrityFailure: NiagaraSystem spawn-script source is missing or transient (would crash on save on UE 5.4/5.5)");
+        OutReason = TEXT("IntegrityFailure: NiagaraSystem spawn-script source is missing or transient (would crash on save on UE 5.5)");
     }
     return bWouldCrash;
 }

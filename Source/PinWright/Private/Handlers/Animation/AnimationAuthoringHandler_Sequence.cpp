@@ -74,17 +74,8 @@
 #define MCP_HAS_CONTROLRIG_BLUEPRINT 0
 #endif
 
-// RigVM Blueprint Generated Class (needed for ControlRig creation fallback in UE 5.1-5.4)
-#if __has_include("RigVMBlueprintGeneratedClass.h")
-#include "RigVMBlueprintGeneratedClass.h"
-#endif
-
 // Control Rig Factory (for creating Control Rig assets)
-// Note: ControlRigBlueprintFactory header is Public only in UE 5.5+
-// For UE 5.4 we use a fallback implementation
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-  #include "ControlRigBlueprintFactory.h"
-#endif
+#include "ControlRigBlueprintFactory.h"
 
 // IK Rig support (UE 5.0+). Cross-module consumers must include the public header as
 // "Rig/IKRigDefinition.h" (the bare path only resolves intra-module). Keep this guard
@@ -1363,7 +1354,7 @@ REGISTER_RPC_HANDLER("animation.authoring.set_curve_keys", "animation.authoring"
     Result->SetBoolField(TEXT("created"), !bExisted);
     Result->SetNumberField(TEXT("keyCount"), Stored->FloatCurve.GetNumKeys());
     Result->SetArrayField(TEXT("keys"), PwAnimCurveEdit::KeysToJson(Stored->FloatCurve, Sequence->GetSamplingFrameRate()));
-    // The AnimationData plugin's sequencer data model (UE 5.3-5.8) stores a cubic key that follows a
+    // The AnimationData plugin's sequencer data model (UE 5.5-5.9) stores a cubic key that follows a
     // linear key as tangentMode break with a linear arrive tangent
     // (AnimSequencerHelpers::ConvertRichCurveKeysToFloatChannel), so a sent mode can differ from the
     // stored one. Name each such key rather than leave the caller to diff keys[].
@@ -1427,8 +1418,8 @@ REGISTER_RPC_HANDLER("animation.authoring.remove_curve_key", "animation.authorin
     }
 
     const FFrameRate Rate = Sequence->GetSamplingFrameRate();
-    // The stored time, not the requested one, goes to RemoveCurveKey: UE 5.3 matches it with zero
-    // tolerance (FindKey(Time, 0.f)), later engines with KINDA_SMALL_NUMBER.
+    // The stored time, not the requested one, goes to RemoveCurveKey, which matches it within
+    // KINDA_SMALL_NUMBER.
     TArray<float> StoredTimes;
     TArray<TSharedPtr<FJsonValue>> Missing;
     for (const FRichCurveKey& Selector : Selectors)

@@ -19,7 +19,6 @@
 // (V2-V0) x (V1-V0), the NEGATION of the right-hand rule, because Unreal is left-handed - and
 // it is not re-derived here: these tests build a mesh, reverse it, and assert the two disagree.
 #include "Misc/AutomationTest.h"
-#include "Compat/EngineVersionCompat.h"
 
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/Geometry/GeometryOps_Primitives.h"
@@ -199,13 +198,7 @@ FMeshAuditAnimationFixture MeshAuditTest_NewTwoBoneAnimationFixture(
 
     // The engine's raw data-model evaluator uses the skeleton bone tree to resolve track indices;
     // a transient skeleton does not populate it just by editing its reference skeleton.
-    // The bShowProgress parameter arrived in UE 5.4. 5.3's one-argument overload shows no
-    // progress at all, so dropping the argument there is exactly the false being asked for.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     Skeleton->MergeAllBonesToBoneTree(Fixture.Mesh, false);
-#else
-    Skeleton->MergeAllBonesToBoneTree(Fixture.Mesh);
-#endif
 
     const FName RetargetSourceName(TEXT("SyntheticRetargetSource"));
     if (bUseRetargetSource)

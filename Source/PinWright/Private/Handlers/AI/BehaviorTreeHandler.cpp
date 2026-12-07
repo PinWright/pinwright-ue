@@ -40,7 +40,6 @@
 #include "BehaviorTreeGraphNode_Root.h"
 #include "BehaviorTreeGraphNode_Service.h"
 #include "BehaviorTreeGraphNode_Task.h"
-#include "Handlers/AI/BehaviorTreeGraphNodeCompat.h"
 #include "EdGraphSchema_BehaviorTree.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphSchema.h"
@@ -93,7 +92,7 @@ static UEdGraphNode* FindBTGraphNode(UEdGraph* BTGraph, const FString& IdOrName)
     // UBehaviorTree, so accepting it here is unambiguous once the pass above has found nothing.
     for (UEdGraphNode* Node : BTGraph->Nodes)
     {
-        UBehaviorTreeGraphNode* BTNode = PinWright::BehaviorTree::CastGraphNode(Node);
+        UBehaviorTreeGraphNode* BTNode = Cast<UBehaviorTreeGraphNode>(Node);
         const UObject* Instance = BTNode ? BTNode->NodeInstance.Get() : nullptr;
         if (Instance && Instance->GetName().Equals(Needle, ESearchCase::IgnoreCase)) return Node;
     }
@@ -657,7 +656,7 @@ static bool HandleAttachBTSubNode(FHandlerContext& Ctx, bool bDecorator)
         return true;
     }
 
-    UBehaviorTreeGraphNode* ParentNode = PinWright::BehaviorTree::CastGraphNode(FindBTGraphNode(BTGraph, ParentNodeId));
+    UBehaviorTreeGraphNode* ParentNode = Cast<UBehaviorTreeGraphNode>(FindBTGraphNode(BTGraph, ParentNodeId));
     if (!ParentNode)
     {
         Ctx.SendError(TEXT("NODE_NOT_FOUND"), FString::Printf(TEXT("Parent node '%s' was not found."), *ParentNodeId));
@@ -666,7 +665,7 @@ static bool HandleAttachBTSubNode(FHandlerContext& Ctx, bool bDecorator)
 
     const bool bParentCanOwnSubNode =
         ParentNode->IsA(UBehaviorTreeGraphNode_Composite::StaticClass()) ||
-        PinWright::BehaviorTree::IsTask(ParentNode);
+        ParentNode->IsA(UBehaviorTreeGraphNode_Task::StaticClass());
     if (!bParentCanOwnSubNode)
     {
         Ctx.SendError(TEXT("INVALID_PARENT"), TEXT("parentNodeId must identify a Behavior Tree composite or task graph node."));
@@ -719,11 +718,11 @@ static bool HandleAttachBTSubNode(FHandlerContext& Ctx, bool bDecorator)
     UBehaviorTreeGraphNode* SubNode = nullptr;
     if (bDecorator)
     {
-        SubNode = PinWright::BehaviorTree::NewDecorator(BTGraph);
+        SubNode = NewObject<UBehaviorTreeGraphNode_Decorator>(BTGraph, NAME_None, RF_Transactional);
     }
     else
     {
-        SubNode = PinWright::BehaviorTree::NewService(BTGraph);
+        SubNode = NewObject<UBehaviorTreeGraphNode_Service>(BTGraph, NAME_None, RF_Transactional);
     }
     if (!SubNode)
     {
@@ -1387,7 +1386,7 @@ static TArray<UBehaviorTreeGraphNode*> CollectBTLinkedChildren(UEdGraphNode* Par
         for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
         {
             UBehaviorTreeGraphNode* Child = LinkedPin
-                ? PinWright::BehaviorTree::CastGraphNode(LinkedPin->GetOwningNode())
+                ? Cast<UBehaviorTreeGraphNode>(LinkedPin->GetOwningNode())
                 : nullptr;
             if (Child && !Child->IsSubNode())
             {
@@ -1419,7 +1418,7 @@ static TArray<TSharedPtr<FJsonValue>> EmitBTChildOrder(
 {
     TArray<UBehaviorTreeGraphNode*> Ordered;
 
-    UBehaviorTreeGraphNode* ParentBTNode = PinWright::BehaviorTree::CastGraphNode(ParentNode);
+    UBehaviorTreeGraphNode* ParentBTNode = Cast<UBehaviorTreeGraphNode>(ParentNode);
     UBTCompositeNode* ParentComposite = ParentBTNode
         ? Cast<UBTCompositeNode>(ParentBTNode->NodeInstance.Get())
         : nullptr;
@@ -1525,7 +1524,7 @@ REGISTER_RPC_HANDLER("behavior_tree.set_child_order", "behavior_tree",
             return true;
         }
 
-        UBehaviorTreeGraphNode* Child = PinWright::BehaviorTree::CastGraphNode(FindBTGraphNode(BTGraph, ChildId));
+        UBehaviorTreeGraphNode* Child = Cast<UBehaviorTreeGraphNode>(FindBTGraphNode(BTGraph, ChildId));
         if (!Child || !CurrentChildren.Contains(Child))
         {
             TSharedPtr<FJsonObject> ErrData = MakeShared<FJsonObject>();

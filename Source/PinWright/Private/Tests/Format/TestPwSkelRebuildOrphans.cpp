@@ -4,7 +4,6 @@
 // assertions below observed a successful, diagnostic-free rebuild that erased the mutation.
 #include "Misc/AutomationTest.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "Tests/TestUtils.h"
 
 #include "PwSkel/PwSkelAssetCreate.h"
@@ -74,7 +73,7 @@ namespace PwSkelRecompileStateTests
     bool AddCurve(USkeleton* Skeleton)
     {
         const FName CurveName(TEXT("MotionAmount"));
-        if (!MCP_ADD_CURVE_META_DATA(Skeleton, CurveName))
+        if (!Skeleton->AddCurveMetaData(CurveName, /*bTransact=*/false))
         {
             return false;
         }

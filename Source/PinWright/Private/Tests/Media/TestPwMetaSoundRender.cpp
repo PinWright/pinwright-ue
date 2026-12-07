@@ -33,11 +33,7 @@
 #include "HAL/ThreadSafeCounter.h"
 #include "Misc/Guid.h"
 
-// UMetaSoundBuilderBase was split out of MetasoundBuilderSubsystem.h into its own header in
-// UE 5.5; through 5.4 the subsystem header declares it and MetasoundBuilderBase.h does not exist.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 #include "MetasoundBuilderBase.h"
-#endif
 #include "MetasoundBuilderSubsystem.h"
 #include "MetasoundDocumentInterface.h"
 #include "MetasoundFrontendDocument.h"
@@ -121,15 +117,7 @@ namespace PwMetaSoundRenderTestFixture
     {
         OutSkipReason.Reset();
 
-        // UMetaSoundBuilderSubsystem::Get() arrived in UE 5.4. On 5.3 the only static accessor is
-        // GetChecked(), which asserts when the subsystem is absent - the very host condition this
-        // fixture reports as a skip - so reach the engine subsystem directly there instead.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         UMetaSoundBuilderSubsystem* Subsystem = UMetaSoundBuilderSubsystem::Get();
-#else
-        UMetaSoundBuilderSubsystem* Subsystem =
-            GEngine ? GEngine->GetEngineSubsystem<UMetaSoundBuilderSubsystem>() : nullptr;
-#endif
         if (!Subsystem)
         {
             OutSkipReason = TEXT("UMetaSoundBuilderSubsystem is not available on this host");
@@ -156,15 +144,8 @@ namespace PwMetaSoundRenderTestFixture
             return nullptr;
         }
 
-        // UE 5.4 reordered AddNodeByClassName to (ClassName, OutResult, MajorVersion=1) and
-        // deprecated the 5.3 (ClassName, MajorVersion, OutResult) spelling.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         const FMetaSoundNodeHandle SineNode =
             Builder->AddNodeByClassName(SineClassName(), Result, /*MajorVersion=*/1);
-#else
-        const FMetaSoundNodeHandle SineNode =
-            Builder->AddNodeByClassName(SineClassName(), /*MajorVersion=*/1, Result);
-#endif
         if (Result != EMetaSoundBuilderResult::Succeeded)
         {
             OutSkipReason = TEXT("the UE.Sine standard node is not registered on this host");
@@ -220,15 +201,7 @@ namespace PwMetaSoundRenderTestFixture
         Options.Name = SourceName;
         // bAddToRegistry stays true: the generator resolves the graph through the frontend
         // registry, so a source that is not registered builds to a no-op and renders silence.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         const TScriptInterface<IMetaSoundDocumentInterface> Built = Builder->Build(Options);
-#else
-        // The one-argument Build arrived in UE 5.5 and forwards to BuildNewMetaSound, i.e. the
-        // null-Parent path of BuildInternal described above. On 5.4 only the two-argument
-        // overload exists; passing nullptr for Parent reaches exactly that path.
-        const TScriptInterface<IMetaSoundDocumentInterface> Built =
-            Builder->Build(/*Parent=*/nullptr, Options);
-#endif
         UMetaSoundSource* Source = Cast<UMetaSoundSource>(Built.GetObject());
         if (!Source)
         {

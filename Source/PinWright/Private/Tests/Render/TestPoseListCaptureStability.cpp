@@ -475,13 +475,7 @@ bool FEightIdenticalPosesAdjacentMaxDeltaTest::RunTest(const FString& Parameters
         *ConsoleVariableValue(TEXT("r.EyeAdaptation.MethodOverride")),
         *ConsoleVariableValue(TEXT("r.EyeAdaptation.LensAttenuation")),
         *ConsoleVariableValue(TEXT("r.EyeAdaptation.CachedLightingPreExposure")));
-    // FEditorViewportClient::GetShowWidget() arrived in UE 5.4; on 5.3 the bShowWidget it reads is
-    // protected with no accessor, so this one diagnostic field is unreadable there.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     const TCHAR* const ShowWidgetText = BoolText(Client.GetShowWidget());
-#else
-    const TCHAR* const ShowWidgetText = TEXT("unavailable");
-#endif
     UE_LOG(LogTemp, Display,
         TEXT("PoseListStability viewportHud drawAxes=%s drawAxesGame=%s showWidget=%s showStats=%s"),
         BoolText(Client.bDrawAxes), BoolText(Client.bDrawAxesGame),

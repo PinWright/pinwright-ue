@@ -67,13 +67,8 @@ namespace MeshAuditSITest
         Options.bEmitTransaction = false;
         FGeometryScriptMeshWriteLOD Target;
         EGeometryScriptOutcomePins Outcome = EGeometryScriptOutcomePins::Failure;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
             Source, Mesh, Options, Target, Outcome, /*bUseSectionMaterials=*/true, nullptr);
-#else
-        UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
-            Source, Mesh, Options, Target, Outcome, nullptr);
-#endif
         return Outcome == EGeometryScriptOutcomePins::Success ? Mesh : nullptr;
     }
 

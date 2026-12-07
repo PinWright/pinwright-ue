@@ -61,7 +61,7 @@ public class PinWright : ModuleRules
             // SequencerScriptingEditor: USequencerToolsFunctionLibrary FBX round-trip
             // (ExportLevelSequenceFBX / ImportLevelSequenceFBX) backing sequencer.export_fbx /
             // sequencer.import_fbx. MinimalAPI class with UE_API-exported statics -> links directly;
-            // the FBX API signatures are stable across UE 5.3-5.7 so no version gate is needed.
+            // the FBX API signatures are stable across the supported engines so no version gate is needed.
             "SequencerScriptingEditor",
             "GameplayAbilities",  // UAttributeSet, UGameplayEffect, UGameplayAbility
             "GameplayTagsEditor",  // IGameplayTagsEditorModule for project gameplay tag registry mutation
@@ -117,49 +117,17 @@ public class PinWright : ModuleRules
         // FUniversalObjectLocator / FUniversalObjectLocatorFragment back a possessable's binding
         // locators. MovieScene exposes them through its headers, so a per-file compile succeeds
         // without this and only the link reports the missing symbols.
-        //
-        // The UniversalObjectLocator module (and the whole locator-based binding model) arrived in
-        // UE 5.4. On 5.3 the module does not exist at all and UBT hard-fails at the rules stage with
-        // "Could not find definition for module 'UniversalObjectLocator'", so the dep must be gated
-        // here -- a header shim cannot paper over a missing .Build.cs. 5.3 resolves bindings through
-        // the pre-locator LevelSequence path instead (see SequencerBindingUtils.h).
-        if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion >= 4)
-        {
-            PublicDependencyModuleNames.Add("UniversalObjectLocator");
-        }
+        PublicDependencyModuleNames.Add("UniversalObjectLocator");
 
         // OpenSSL RAND_bytes backs the gateway auth token; FGenericPlatformMisc::CreateGuid is not a CSPRNG on all platforms.
         AddEngineThirdPartyPrivateStaticDependencies(Target, "OpenSSL");
 
         // FreeType2: texture.create_text_texture rasterises real font glyphs (UFont / UFontFace bytes)
         // on the CPU (Handlers/Material/TextureAuthorHandler.cpp). The same static dependency
-        // SlateCore and the engine's Text3D plugin take; present on every editor target 5.3-5.8.
+        // SlateCore and the engine's Text3D plugin take; present on every editor target.
         // zlib + UElibPNG are freetype.lib's own deps: on an installed engine FreeType2 is precompiled,
         // so its Build.cs skips adding them and this DLL fails to link (png_*, inflate*) without them.
         AddEngineThirdPartyPrivateStaticDependencies(Target, "FreeType2", "zlib", "UElibPNG");
-
-        // FInstancedStruct / FStructView live in the standalone StructUtils plugin module
-        // in UE 5.4 (STRUCTUTILS_API). From UE 5.5 on they were folded into CoreUObject, so
-        // the separate module must NOT be linked there. Link it only on 5.4 and earlier.
-        if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion <= 4)
-        {
-            PrivateDependencyModuleNames.Add("StructUtils");
-        }
-
-        // TOptional<T> UPROPERTY reflection (FOptionalProperty) only exists on UE 5.5+, and
-        // UE 5.3's UHT rejects a version #if wrapped around a reflected type. So the reflected
-        // optional test fixture lives in a sibling Source/V55Fixtures/ directory (outside this
-        // module's auto-scanned tree) and is added to the module only on 5.5+. On 5.3/5.4 the
-        // directory is never scanned by UHT; the 5.5+-gated tests that use it compile it out.
-        if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion >= 5)
-        {
-            string V55FixturesDir = Path.Combine(ModuleDirectory, "..", "V55Fixtures");
-            if (Directory.Exists(V55FixturesDir))
-            {
-                ConditionalAddModuleDirectory(new DirectoryReference(V55FixturesDir));
-                PrivateIncludePaths.Add(V55FixturesDir);
-            }
-        }
 
         // Optional modules that vary by UE version / plugin configuration.
         TryAddConditionalModule(Target, EngineDir, "MetasoundEngine", "MetasoundEngine");

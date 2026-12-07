@@ -63,7 +63,7 @@ namespace
         }
 
         // 5.6+: DisplacementFadeRange / bOverride_DisplacementFadeRange were added to
-        // FMaterialInstanceBasePropertyOverrides. On 5.4/5.5 these members do not exist,
+        // FMaterialInstanceBasePropertyOverrides. On 5.5 these members do not exist,
         // so we skip the section entirely there to preserve the per-version contract.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         Out->SetBoolField(TEXT("bOverride_DisplacementFadeRange"), BPO.bOverride_DisplacementFadeRange != 0);

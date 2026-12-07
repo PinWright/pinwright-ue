@@ -46,9 +46,9 @@ class FJsonObject;
 //       measures as digital silence and is reported as a valid, quiet render.
 //
 // ENGINE VERSION: Audio::FBiquadFilter / Audio::EBiquadFilter (DSP/Filter.h) are present with the
-// same signature on UE 5.3 through 5.8, and only the single-channel
+// same signature on UE 5.5 through 5.9, and only the single-channel
 // ProcessAudio(const float*, int32, float*) overload is used - the planar
-// ProcessAudio(const float* const*, ...) overload is 5.4+ and is deliberately avoided, exactly as
+// ProcessAudio(const float* const*, ...) overload is deliberately avoided, exactly as
 // PwFxChainA.cpp documents. PwAnalyzePlaybackConditions re-measures through PwAnalyzeBuffer,
 // which already owes the Audio::FLKFSAnalyzer row in docs/engine-version-support.md; this file
 // adds no new 5.8-only symbol and therefore owes no new row.

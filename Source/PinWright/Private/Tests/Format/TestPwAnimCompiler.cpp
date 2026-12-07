@@ -47,15 +47,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerDenseBakeTest,
 
 bool FPwAnimCompilerDenseBakeTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // Closing the controller bracket inside the .pwanim asset path can trigger the engine's
-    // synchronous anim-compression DDC assert on UE 5.3/5.4.  This gate covers the whole
-    // compiler call, not only the direct AnimSequenceCreate seam.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping BakesDenseReferencePoseTracks on UE 5.3/5.4: engine anim "
-            "compression asserts while closing the generated AnimSequence authoring bracket."));
-    return true;
-#else
     using namespace AnimAuthoringTestFixtures;
 
     const FName PelvisBone(TEXT("pelvis"));
@@ -160,7 +151,6 @@ bool FPwAnimCompilerDenseBakeTest::RunTest(const FString& Parameters)
             MidYaw < 5.0f);
     }
     return true;
-#endif
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerHeldPoseTest,
@@ -174,11 +164,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerHeldPoseTest,
 // perfectly correct write.  It did, for every held pose, and it rejected it AFTER saving.
 bool FPwAnimCompilerHeldPoseTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    AddWarning(TEXT("PINWRIGHT_ASSERTIONS_SKIPPED: HeldPoseTrackCompilesAsOneKey needs the "
-        "UE 5.5+ authoring bracket; the engine asserts in anim compression on 5.3/5.4."));
-    return true;
-#else
     using namespace AnimAuthoringTestFixtures;
 
     const FName MovingBone(TEXT("pelvis"));
@@ -263,7 +248,6 @@ bool FPwAnimCompilerHeldPoseTest::RunTest(const FString& Parameters)
             HeldTransforms[Frame].GetTranslation().Equals(FVector(3.0f, 4.0f, 5.0f), 0.01f));
     }
     return true;
-#endif
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerValidationDiagnosticsTest,
@@ -276,12 +260,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerLoopFlagTest,
 
 bool FPwAnimCompilerLoopFlagTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping PropagatesLoopFlag on UE 5.3/5.4: generated AnimSequence authoring "
-            "can trigger the engine's anim-compression assert while closing the controller bracket."));
-    return true;
-#else
     using namespace AnimAuthoringTestFixtures;
 
     const FName PelvisBone(TEXT("pelvis"));
@@ -354,7 +332,6 @@ bool FPwAnimCompilerLoopFlagTest::RunTest(const FString& Parameters)
         }
     }
     return true;
-#endif
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerSyncMarkerAuthoringTest,
@@ -363,12 +340,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerSyncMarkerAuthoringTest,
 
 bool FPwAnimCompilerSyncMarkerAuthoringTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping SyncMarkersAreIdempotentAndRefreshDerivedState on UE 5.3/5.4: "
-            "generated AnimSequence authoring can trigger the engine's anim-compression assert."));
-    return true;
-#else
     using namespace AnimAuthoringTestFixtures;
 
     USkeleton* Skeleton = NewTransientSkeletonWithBones({ FName(TEXT("root")) });
@@ -457,7 +428,6 @@ bool FPwAnimCompilerSyncMarkerAuthoringTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("source readback reports the empty marker set"),
         WithoutMarkers.AssetSyncMarkers.Num(), 0);
     return true;
-#endif
 }
 
 bool FPwAnimCompilerValidationDiagnosticsTest::RunTest(const FString& Parameters)
@@ -534,11 +504,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwAnimCompilerProvenanceDiagnosticSplitTest,
 
 bool FPwAnimCompilerProvenanceDiagnosticSplitTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    AddWarning(TEXT("PINWRIGHT_ASSERTIONS_SKIPPED: ProvenanceRefusalIsNotABadValue needs the "
-        "UE 5.5+ animation authoring bracket."));
-    return true;
-#else
     using namespace AnimAuthoringTestFixtures;
 
     USkeleton* Skeleton = NewTransientSkeletonWithBones({ FName(TEXT("root")) });
@@ -619,5 +584,4 @@ bool FPwAnimCompilerProvenanceDiagnosticSplitTest::RunTest(const FString& Parame
         PwAnimCompilerTest_FindCode(BadValue.Diagnostics,
             PwAnimDiagnosticCodes::PWANIM_ASSET_PROVENANCE_CONFLICT));
     return true;
-#endif
 }

@@ -63,8 +63,8 @@ namespace
         Obj->SetStringField(TEXT("name"), Input.Name.ToString());
         Obj->SetStringField(TEXT("typeName"), Input.TypeName.ToString());
         Obj->SetStringField(TEXT("vertexID"), Input.VertexID.ToString());
-        // 5.6 paged input defaults; helper reads DefaultLiteral (5.4/5.5) or default page (5.6+).
-        if (const FMetasoundFrontendLiteral* Default = PinWright::MetaSound::FindClassInputDefault(Input))
+        // 5.6 paged input defaults; helper reads DefaultLiteral (5.5) or default page (5.6+).
+        if (const FMetasoundFrontendLiteral* Default = Input.FindConstDefault(Metasound::Frontend::DefaultPageID))
         {
             Obj->SetStringField(TEXT("defaultLiteral"), Default->ToString());
         }
@@ -239,7 +239,7 @@ namespace MetaSoundDumpBuilder
         // otherwise the paged graph below is genuinely absent. See WaitForDocumentVersioning.
         PinWright::MetaSound::WaitForDocumentVersioning(Asset);
 
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
         const FMetasoundFrontendGraphClass& RootGraph = Doc.RootGraph;
 
         TSharedPtr<FJsonObject> Root = MakeShared<FJsonObject>();
@@ -292,14 +292,13 @@ namespace MetaSoundDumpBuilder
         RootGraphJson->SetObjectField(TEXT("interface"), InterfaceJson);
         Root->SetObjectField(TEXT("rootGraph"), RootGraphJson);
 
-        // Paged graphs (5.5+); helper reads RootGraph.Graph (5.3/5.4) or the default page (5.5+).
+        // Paged graphs: the helper reads the default page.
         // Deliberately the pointer form: the `Checked` sibling calls FindConstGraphChecked, which
         // aborts the process instead of failing, and one such asset takes an entire
         // asset.dump_folder sweep down mid-run. A document can still reach here with no default
         // page (versioning ran and failed, or an asset the engine never migrated), so that case is
-        // reported in-band. On 5.3/5.4 the single `.Graph` member always exists and this is never
-        // null. See B-asset-dump-metasound-unmigrated-assert.
-        const FMetasoundFrontendGraph* GraphPtr = PinWright::MetaSound::FindGraphClassConstGraph(RootGraph);
+        // reported in-band. See B-asset-dump-metasound-unmigrated-assert.
+        const FMetasoundFrontendGraph* GraphPtr = RootGraph.FindConstGraph(Metasound::Frontend::DefaultPageID);
         if (!GraphPtr)
         {
             UE_LOG(LogPinWrightSubsystem, Warning,

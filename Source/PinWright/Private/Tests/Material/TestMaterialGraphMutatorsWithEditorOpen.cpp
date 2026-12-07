@@ -116,16 +116,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialGraphMutatorsRejectEditorOpenTest,
 
 bool FMaterialGraphMutatorsRejectEditorOpenTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // On UE 5.4, opening the Material Editor via editor.open_asset in a headless
-    // (-RenderOffscreen) run crashes a background compile worker
-    // (ensure SkeletonCompiledBlueprints.Num() == 1, BlueprintCompilationManager.cpp:361 →
-    // EXCEPTION_ACCESS_VIOLATION). The test requires the editor to open; skip on 5.4.
-    // 5.5+ is stable. See TestMaterialGraphEditWithEditorOpen.cpp for the same guard.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipped on UE 5.4: opening the Material Editor headlessly crashes a background compile worker."));
-    return true;
-#else
     const FString AssetName = FString::Printf(
         TEXT("GraphMutatorsWhileOpen_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
     const FString PackagePath = FString::Printf(TEXT("/Game/PinWrightTests/__PW_GatewayTests/%s"), *AssetName);
@@ -278,5 +268,4 @@ bool FMaterialGraphMutatorsRejectEditorOpenTest::RunTest(const FString& Paramete
 
     CleanupTestAsset(PackagePath);
     return true;
-#endif
 }

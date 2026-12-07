@@ -51,13 +51,10 @@ bool FSequencerRemoveTrackCameraCutTest::RunTest(const FString& Parameters)
     // handler on a transient sequence hits it. Tolerate it (negative Occurrences =
     // ignore 0-or-more) so it does not mask this test's real assertions.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-    // 5.3, 5.4 and 5.5 do NOT fire it: DoesAssetExist reports false for the in-memory transient
+    // 5.5 does NOT fire it: DoesAssetExist reports false for the in-memory transient
     // sequence, so ResolveSequencePath skips LoadAsset entirely and goes straight to the
-    // raw-path fallback. Measured over a full suite run on each - zero occurrences inside
-    // this test's window. (Two successive claims that an older engine "fires it
-    // deterministically" were extrapolations and both were wrong: first for 5.4, then for 5.3.
-    // On 5.3 the message does occur elsewhere in the suite, but never between this test's
-    // Test Started and Test Completed.) None of the three has a "0-or-more" spelling - pre-5.6
+    // raw-path fallback. Measured over a full suite run - zero occurrences inside
+    // this test's window. 5.5 has no "0-or-more" spelling - pre-5.6
     // AutomationTest.cpp understands only >0 = exact and 0 = one-or-more - and registering the
     // expectation anyway fails the test on a message that is not there, so nothing is
     // registered here. If the error ever does fire it surfaces as an unexpected error, which

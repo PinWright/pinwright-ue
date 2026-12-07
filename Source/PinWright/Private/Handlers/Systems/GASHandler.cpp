@@ -57,19 +57,13 @@ DEFINE_LOG_CATEGORY_STATIC(LogMcpGASHandlers, Log, All);
 #include "GameplayCueNotify_Static.h"
 #include "GameplayCueNotify_Actor.h"
 #include "GameplayEffectExecutionCalculation.h"
-// UE 5.3+ component-based granted-tags model. A GE grants tags through a
+// Component-based granted-tags model. A GE grants tags through a
 // UTargetTagsGameplayEffectComponent in GEComponents; the engine's cooldown-GE
 // validator reads GetGrantedTags() (CachedGrantedTags, rebuilt from components),
 // NOT the deprecated InheritableOwnedTagsContainer.
-#if __has_include("GameplayEffectComponents/TargetTagsGameplayEffectComponent.h")
-#define MCP_HAS_GE_TARGET_TAGS_COMPONENT 1
 #include "GameplayEffectComponents/TargetTagsGameplayEffectComponent.h"
 #else
-#define MCP_HAS_GE_TARGET_TAGS_COMPONENT 0
-#endif
-#else
 #define MCP_HAS_GAS 0
-#define MCP_HAS_GE_TARGET_TAGS_COMPONENT 0
 #endif
 
 // ============================================================================
@@ -128,9 +122,9 @@ static void ResolveTagsInto(const TArray<TSharedPtr<FJsonValue>>& In,
     }
 }
 
-// Grant tags on a GameplayEffect through the UE 5.3+ component model.
+// Grant tags on a GameplayEffect through the component model.
 //
-// In UE 5.3+ the tags a GE grants live in a UTargetTagsGameplayEffectComponent
+// The tags a GE grants live in a UTargetTagsGameplayEffectComponent
 // inside GEComponents; the engine's cooldown-GE validator reads them back via
 // GetGrantedTags() (CachedGrantedTags, aggregated from GEComponents) and NOT from
 // the deprecated InheritableOwnedTagsContainer. Writing only the deprecated field
@@ -143,16 +137,13 @@ static void ResolveTagsInto(const TArray<TSharedPtr<FJsonValue>>& In,
 // find-or-add the component, seed an FInheritedTagContainer with the requested tags
 // (plus any already configured on the component, so repeated calls are additive),
 // and SetAndApplyTargetTagChanges — which applies straight to CachedGrantedTags so
-// GetGrantedTags() is correct immediately, even on the CDO with no recompile. On the
-// component path we deliberately do NOT touch InheritableOwnedTagsContainer: the engine
+// GetGrantedTags() is correct immediately, even on the CDO with no recompile. We
+// deliberately do NOT touch InheritableOwnedTagsContainer: the engine
 // owns that field and reverse-syncs it FROM the component (ConvertTargetTagsComponent
 // assigns InheritableOwnedTagsContainer = component->GetConfiguredTargetTagChanges() on
 // the next recompile), so any additive write here is write-only dead state that the
 // engine clobbers — and the component is the single source of truth GetGrantedTags()
 // (and our CollectGrantedTags readback) reads.
-//
-// On engines that predate the component header (≤5.2), MCP_HAS_GE_TARGET_TAGS_COMPONENT
-// is 0 and the deprecated container IS the storage, so we write it directly there.
 static void GrantTagsOnEffect(UGameplayEffect* EffectCDO, const TArray<FGameplayTag>& Tags)
 {
     if (!EffectCDO || Tags.Num() == 0)
@@ -160,7 +151,6 @@ static void GrantTagsOnEffect(UGameplayEffect* EffectCDO, const TArray<FGameplay
         return;
     }
 
-#if MCP_HAS_GE_TARGET_TAGS_COMPONENT
     UTargetTagsGameplayEffectComponent& TargetTagsComponent =
         EffectCDO->FindOrAddComponent<UTargetTagsGameplayEffectComponent>();
 
@@ -169,35 +159,14 @@ static void GrantTagsOnEffect(UGameplayEffect* EffectCDO, const TArray<FGameplay
     FInheritedTagContainer Configured = TargetTagsComponent.GetConfiguredTargetTagChanges();
     for (const FGameplayTag& Tag : Tags)
     {
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        // UE 5.3's FInheritedTagContainer::AddTag only writes CombinedTags, NOT Added.
-        // SetAndApplyTargetTagChanges then calls UpdateInheritedTagProperties, which
-        // resets CombinedTags and rebuilds it solely from Added — wiping the tag and
-        // leaving GetGrantedTags() empty. Mirror the engine's own 5.4+ AddTag (which
-        // populates Added/Removed/CombinedTags) so the tag survives the recompute.
-        Configured.Removed.RemoveTag(Tag);
-        Configured.Added.AddTag(Tag);
-        Configured.CombinedTags.AddTag(Tag);
-#else
         Configured.AddTag(Tag);
-#endif
     }
     TargetTagsComponent.SetAndApplyTargetTagChanges(Configured);
-#else
-    // No component model on this engine: the deprecated container is the storage.
-    PRAGMA_DISABLE_DEPRECATION_WARNINGS
-    for (const FGameplayTag& Tag : Tags)
-    {
-        EffectCDO->InheritableOwnedTagsContainer.AddTag(Tag);
-    }
-    PRAGMA_ENABLE_DEPRECATION_WARNINGS
-#endif
 }
 
 // Read back the tags a GameplayEffect grants, matching what the engine's
-// cooldown-GE validator sees. Prefers GetGrantedTags() (CachedGrantedTags, rebuilt
-// from GEComponents) so the readback agrees with the live CDO and the validator;
-// falls back to the deprecated container only on engines without the component model.
+// cooldown-GE validator sees: GetGrantedTags() (CachedGrantedTags, rebuilt from
+// GEComponents), so the readback agrees with the live CDO and the validator.
 static TArray<FString> CollectGrantedTags(const UGameplayEffect* EffectCDO)
 {
     TArray<FString> Names;
@@ -206,19 +175,10 @@ static TArray<FString> CollectGrantedTags(const UGameplayEffect* EffectCDO)
         return Names;
     }
 
-#if MCP_HAS_GE_TARGET_TAGS_COMPONENT
     for (const FGameplayTag& Tag : EffectCDO->GetGrantedTags())
     {
         Names.Add(Tag.ToString());
     }
-#else
-    PRAGMA_DISABLE_DEPRECATION_WARNINGS
-    for (const FGameplayTag& Tag : EffectCDO->InheritableOwnedTagsContainer.CombinedTags)
-    {
-        Names.Add(Tag.ToString());
-    }
-    PRAGMA_ENABLE_DEPRECATION_WARNINGS
-#endif
     return Names;
 }
 
@@ -901,7 +861,7 @@ REGISTER_RPC_HANDLER("gas.add_attribute", "gas", "Add a gameplay attribute to an
     FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
     // Drain any in-flight async package loads before compiling. A prior failed
     // LoadObject of a missing asset can leave the async loader / linker with a
-    // pending placeholder; UE 5.4's parallel skeleton compile then collides with
+    // pending placeholder; the parallel skeleton compile (measured on UE 5.4) then collides with
     // that half-loaded state and dereferences null on a background worker
     // (BlueprintCompilationManager SkeletonCompiledBlueprints ensure + AV).
     // Flushing first guarantees the compilation manager starts from a clean state.
@@ -1996,7 +1956,7 @@ REGISTER_RPC_HANDLER("gas.set_effect_tags", "gas", "Set granted tags on a Gamepl
         return true;
     }
 
-    // All tags resolved: apply them through the UE 5.3+ component model so the GE
+    // All tags resolved: apply them through the component model so the GE
     // actually grants the tags (GetGrantedTags() / the cooldown validator read the
     // component, not the deprecated container). GrantTagsOnEffect also keeps the
     // deprecated container in sync for back-compat.
@@ -2152,7 +2112,7 @@ REGISTER_RPC_HANDLER("gas.add_tag_to_asset", "gas", "Add a gameplay tag to a GAS
         }
         else if (UGameplayEffect* EffectCDO = Cast<UGameplayEffect>(CDO))
         {
-            // Grant through the 5.3+ component model (same root cause as
+            // Grant through the component model (same root cause as
             // set_effect_tags) so the GE actually grants the tag.
             GrantTagsOnEffect(EffectCDO, { Tag });
             AssetType = TEXT("GameplayEffect");

@@ -36,7 +36,7 @@
 #define MCP_HAS_METASOUND 0
 #endif
 
-// MetaSound Frontend Document Builder (UE 5.3+)
+// MetaSound Frontend Document Builder
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "MetasoundFrontendDocument.h"
@@ -45,7 +45,7 @@
 #define MCP_HAS_METASOUND_FRONTEND 0
 #endif
 
-// MetaSound asset base — exposes RebuildReferencedAssetClasses (UE 5.3+)
+// MetaSound asset base — exposes RebuildReferencedAssetClasses
 #if __has_include("MetasoundAssetBase.h")
 #include "MetasoundAssetBase.h"
 #define MCP_HAS_METASOUND_ASSET_BASE 1
@@ -125,7 +125,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_variable", "audio.authoring"
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     // Graph-variable authoring (AddGraphVariable et al.) is a UE 5.6 builder feature
-    // and has no equivalent on 5.4/5.5 — return a clean, informative error rather
+    // and has no equivalent on 5.5 — return a clean, informative error rather
     // than silently doing nothing.
     (void)Literal;
     Ctx.SendUnsupportedEngineVersion(TEXT("5.6"), TEXT("Adding MetaSound graph variables"));
@@ -181,7 +181,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_variable", "audio.authoring"
     Result->SetStringField(TEXT("message"),
         FString::Printf(TEXT("Variable '%s' noted"), *VariableName));
     Result->SetStringField(TEXT("note"),
-        TEXT("MetaSound Frontend Builder not available — upgrade to UE 5.3+ for full support"));
+        TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else
@@ -224,7 +224,7 @@ REGISTER_RPC_HANDLER("audio.authoring.remove_metasound_variable", "audio.authori
     }
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-    // RemoveGraphVariable is a UE 5.6 builder method with no 5.4/5.5 equivalent.
+    // RemoveGraphVariable is a UE 5.6 builder method with no 5.5 equivalent.
     Ctx.SendUnsupportedEngineVersion(TEXT("5.6"), TEXT("Removing MetaSound graph variables"));
     return true;
 #else
@@ -263,7 +263,7 @@ REGISTER_RPC_HANDLER("audio.authoring.remove_metasound_variable", "audio.authori
     Result->SetStringField(TEXT("message"),
         FString::Printf(TEXT("Variable '%s' removal noted"), *VariableName));
     Result->SetStringField(TEXT("note"),
-        TEXT("MetaSound Frontend Builder not available — upgrade to UE 5.3+ for full support"));
+        TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else
@@ -312,7 +312,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_variable_default", "audio.au
     }
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-    // SetGraphVariableDefault is a UE 5.6 builder method with no 5.4/5.5 equivalent.
+    // SetGraphVariableDefault is a UE 5.6 builder method with no 5.5 equivalent.
     Ctx.SendUnsupportedEngineVersion(TEXT("5.6"), TEXT("Setting MetaSound graph-variable defaults"));
     return true;
 #else
@@ -364,8 +364,8 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_variable_default", "audio.au
     bool bReadBack = false;
     if (const IMetaSoundDocumentInterface* DocInterface = Cast<IMetaSoundDocumentInterface>(MetaSound))
     {
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
-        const FMetasoundFrontendGraph& Graph = PinWright::MetaSound::GetGraphClassConstGraph(Doc.RootGraph);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
+        const FMetasoundFrontendGraph& Graph = Doc.RootGraph.FindConstGraphChecked(Metasound::Frontend::DefaultPageID);
         const FName VariableFName(*VariableName);
         for (const FMetasoundFrontendVariable& DocVariable : Graph.Variables)
         {
@@ -417,7 +417,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_variable_default", "audio.au
     Result->SetStringField(TEXT("message"),
         FString::Printf(TEXT("Variable default for '%s' noted"), *VariableName));
     Result->SetStringField(TEXT("note"),
-        TEXT("MetaSound Frontend Builder not available — upgrade to UE 5.3+ for full support"));
+        TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else
@@ -455,7 +455,7 @@ REGISTER_RPC_HANDLER("audio.authoring.validate_metasound", "audio.authoring",
     TScriptInterface<IMetaSoundDocumentInterface> ScriptInterface(MetaSound);
     PW_METASOUND_MAKE_BUILDER(Builder, ScriptInterface);
 
-    // FMetaSoundFrontendDocumentBuilder::IsValid() is a UE 5.6 addition. On 5.4/5.5
+    // FMetaSoundFrontendDocumentBuilder::IsValid() is a UE 5.6 addition. On 5.5
     // there is no builder-level structural check, so treat as valid here — the
     // in-editor compiler (noted below) remains the authoritative validity source.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
@@ -521,7 +521,7 @@ REGISTER_RPC_HANDLER("audio.authoring.compile_metasound", "audio.authoring",
         return true;
     }
 
-    // Rebuild referenced asset classes when the API is available (UE 5.3+, MetasoundAssetBase.h).
+    // Rebuild referenced asset classes when the API is available (MetasoundAssetBase.h).
     // Resolve the FMetasoundAssetBase through the UObject registry rather than a typed
     // UMetaSoundSource pointer — both UMetaSoundSource and UMetaSoundPatch derive from
     // FMetasoundAssetBase, so this works for a Patch too. Updates the node class registry
@@ -540,7 +540,7 @@ REGISTER_RPC_HANDLER("audio.authoring.compile_metasound", "audio.authoring",
     TScriptInterface<IMetaSoundDocumentInterface> ScriptInterface(MetaSound);
     PW_METASOUND_MAKE_BUILDER(Builder, ScriptInterface);
 
-    // Builder::IsValid() is UE 5.6+; on 5.4/5.5 fall back to valid (in-editor compile authoritative).
+    // Builder::IsValid() is UE 5.6+; on 5.5 fall back to valid (in-editor compile authoritative).
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     bool bValid = true;
 #else
@@ -575,7 +575,7 @@ REGISTER_RPC_HANDLER("audio.authoring.compile_metasound", "audio.authoring",
     Result->SetBoolField(TEXT("valid"), true);
     Result->SetArrayField(TEXT("diagnostics"), TArray<TSharedPtr<FJsonValue>>());
     Result->SetStringField(TEXT("note"),
-        TEXT("MetaSound Frontend Builder not available — upgrade to UE 5.3+ for full support"));
+        TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else

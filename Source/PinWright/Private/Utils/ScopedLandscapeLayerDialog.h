@@ -26,24 +26,19 @@ struct FScopedLandscapeLayerDialog
 
     FScopedLandscapeLayerDialog()
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        // ULandscapeSettings::bShowDialogForAutomaticLayerCreation was added in UE 5.5.
         Settings = GetMutableDefault<ULandscapeSettings>();
         if (Settings)
         {
             bPrev = Settings->bShowDialogForAutomaticLayerCreation;
             Settings->bShowDialogForAutomaticLayerCreation = false;
         }
-#endif
     }
 
     ~FScopedLandscapeLayerDialog()
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         if (Settings)
         {
             Settings->bShowDialogForAutomaticLayerCreation = bPrev;
         }
-#endif
     }
 };

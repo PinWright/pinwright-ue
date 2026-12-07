@@ -37,7 +37,7 @@
 REGISTER_RPC_HANDLER("landscape.flush_grass", "landscape",
     "Invalidate and rebuild the grass instances every landscape in the editor world built from one "
     "ULandscapeGrassType, so an edit to that asset reaches the renderer. Editing GrassVarieties does "
-    "NOT do this on its own: from UE 5.4 the engine's own PostEditChangeProperty stopped flushing the "
+    "NOT do this on its own: the engine's own PostEditChangeProperty does not flush the "
     "per-proxy grass cache, so the components keep drawing the instances built from the previous "
     "values while every verb reports success. Verbs in this plugin that edit a grass type already "
     "call this internally; use it after an edit made elsewhere (asset editor, Python, undo). "

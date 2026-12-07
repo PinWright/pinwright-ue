@@ -11,8 +11,8 @@
 // Engine DSP used, and where this file composes instead
 // ---------------------------------------------------------------------------
 // Everything below is a plain exported class from Runtime/SignalProcessing, present
-// unchanged on UE 5.3-5.8, with no device and no optional plugin behind it. Nothing
-// here uses a symbol newer than 5.3, so this file owes no row in
+// unchanged on UE 5.5-5.9, with no device and no optional plugin behind it. Nothing
+// here uses a symbol newer than 5.5, so this file owes no row in
 // docs/engine-version-support.md. The Synthesis plugin's FSourceEffect* wrappers are
 // deliberately NOT used - they drag in AudioModulation through
 // Audio::FModulationDestination and add nothing this path needs.

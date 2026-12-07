@@ -135,7 +135,7 @@
 #include "MetasoundBuilderSubsystem.h"
 #endif
 
-// MetaSound Frontend Document Builder (UE 5.3+)
+// MetaSound Frontend Document Builder
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "MetasoundFrontendDocument.h"
@@ -1230,30 +1230,10 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_node", "audio.authoring", "A
     // Parse() splits on '.' (Tokens[0]=Namespace, [1]=Name, [2]=Variant) so search output
     // round-trips directly into add. Bare names with no '.' fall back to the legacy form.
     FMetasoundFrontendClassName ClassName;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     if (!FMetasoundFrontendClassName::Parse(ActualClassName, ClassName))
     {
         ClassName = FMetasoundFrontendClassName(FName(), FName(*ActualClassName), FName());
     }
-#else
-    // FMetasoundFrontendClassName::Parse was added in UE 5.4; replicate its dotted-key
-    // split (Namespace.Name[.Variant]) inline for UE 5.3. Bare names with no '.' fall
-    // back to the legacy Name-only form below.
-    {
-        TArray<FString> Tokens;
-        ActualClassName.ParseIntoArray(Tokens, TEXT("."));
-        if (Tokens.Num() >= 2)
-        {
-            ClassName = FMetasoundFrontendClassName(
-                FName(*Tokens[0]), FName(*Tokens[1]),
-                Tokens.Num() > 2 ? FName(*Tokens[2]) : FName());
-        }
-        else
-        {
-            ClassName = FMetasoundFrontendClassName(FName(), FName(*ActualClassName), FName());
-        }
-    }
-#endif
 
     // versionMajor selects the major; the public AddNodeByClassName overload resolves the
     // highest registered minor for that major (versionMinor is accepted for parity with
@@ -1290,7 +1270,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_node", "audio.authoring", "A
     return true;
 #elif MCP_HAS_METASOUND
     FString NodeType = Ctx.GetString(TEXT("nodeType"));
-    Ctx.SendError(ErrorCodes::ERR_METASOUND_FRONTEND_NOT_SUPPORTED, FString::Printf(TEXT("Cannot add MetaSound node '%s' - Frontend Builder not available. Requires UE 5.3+"), *NodeType));
+    Ctx.SendError(ErrorCodes::ERR_METASOUND_FRONTEND_NOT_SUPPORTED, FString::Printf(TEXT("Cannot add MetaSound node '%s' - Frontend Builder not available."), *NodeType));
     return true;
 #else
     Ctx.SendError(ErrorCodes::ERR_METASOUND_NOT_AVAILABLE, TEXT("MetaSound support not available"));
@@ -1375,7 +1355,7 @@ REGISTER_RPC_HANDLER("audio.authoring.connect_metasound_nodes", "audio.authoring
 
     return true;
 #elif MCP_HAS_METASOUND
-    Ctx.SendError(ErrorCodes::ERR_METASOUND_FRONTEND_NOT_SUPPORTED, TEXT("Cannot connect MetaSound nodes - Frontend Builder not available. Requires UE 5.3+"));
+    Ctx.SendError(ErrorCodes::ERR_METASOUND_FRONTEND_NOT_SUPPORTED, TEXT("Cannot connect MetaSound nodes - Frontend Builder not available."));
     return true;
 #else
     Ctx.SendError(ErrorCodes::ERR_METASOUND_NOT_AVAILABLE, TEXT("MetaSound support not available"));
@@ -1436,8 +1416,8 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_input", "audio.authoring", "
         PW_METASOUND_FINISH_BUILDING(Builder);
         return true;
     }
-    // Paged input defaults: InitDefault() on 5.5+, DefaultLiteral on 5.4.
-    PinWright::MetaSound::SetClassInputDefault(ClassInput, Literal);
+    // Paged input defaults: InitDefault() writes the default page.
+    ClassInput.InitDefault(Literal);
 #endif // MCP_HAS_METASOUND_LITERAL_HELPER
 
     const FMetasoundFrontendNode* InputNode = Builder.AddGraphInput(ClassInput);
@@ -1471,7 +1451,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_input", "audio.authoring", "
     Result->SetStringField(TEXT("inputName"), InputName);
     Result->SetStringField(TEXT("inputType"), InputType);
     Result->SetStringField(TEXT("message"), FString::Printf(TEXT("MetaSound input '%s' noted"), *InputName));
-    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available - upgrade to UE 5.3+ for full support"));
+    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else
@@ -1555,7 +1535,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_output", "audio.authoring", 
     Result->SetStringField(TEXT("outputName"), OutputName);
     Result->SetStringField(TEXT("outputType"), OutputType);
     Result->SetStringField(TEXT("message"), FString::Printf(TEXT("MetaSound output '%s' noted"), *OutputName));
-    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available - upgrade to UE 5.3+ for full support"));
+    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else
@@ -1649,7 +1629,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_default", "audio.authoring",
     bool bReadBack = false;
     if (const IMetaSoundDocumentInterface* DocInterface = Cast<IMetaSoundDocumentInterface>(MetaSound))
     {
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
         const FMetasoundFrontendClassInterface& ClassInterface =
             PinWright::MetaSound::GetClassDefaultInterface(Doc.RootGraph);
         const FName InputFName(*InputName);
@@ -1659,7 +1639,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_default", "audio.authoring",
             {
                 continue;
             }
-            if (const FMetasoundFrontendLiteral* Found = PinWright::MetaSound::FindClassInputDefault(DocInput))
+            if (const FMetasoundFrontendLiteral* Found = DocInput.FindConstDefault(Metasound::Frontend::DefaultPageID))
             {
                 StoredLiteral = *Found;
                 bReadBack = true;
@@ -1703,7 +1683,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_default", "audio.authoring",
 
     TSharedPtr<FJsonObject> Result = MakeShareable(new FJsonObject());
     Result->SetStringField(TEXT("message"), FString::Printf(TEXT("MetaSound default for '%s' noted"), *InputName));
-    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available - upgrade to UE 5.3+ for full support"));
+    Result->SetStringField(TEXT("note"), TEXT("MetaSound Frontend Builder not available"));
     Ctx.SendSuccess(Result);
     return true;
 #else

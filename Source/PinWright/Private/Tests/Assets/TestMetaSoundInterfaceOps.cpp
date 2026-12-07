@@ -200,7 +200,7 @@ namespace
         {
             return false;
         }
-        const FMetasoundFrontendDocument& Document = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        const FMetasoundFrontendDocument& Document = DocInterface->GetConstDocument();
         for (const FMetasoundFrontendVersion& Version : Document.Interfaces)
         {
             if (Version.Name.ToString() == InterfaceName)

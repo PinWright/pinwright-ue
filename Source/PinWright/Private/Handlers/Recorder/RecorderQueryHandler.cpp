@@ -752,7 +752,7 @@ REGISTER_RPC_HANDLER("recorder.query", "recorder",
         }
     }
 #else
-    // UE 5.4/5.5: no runtime-enable hook; the plugin is initialized eagerly when available.
+    // UE 5.5: no runtime-enable hook; the plugin is initialized eagerly when available.
     if (!Python->IsPythonAvailable())
     {
         Ctx.SendError(ErrorCodes::ERR_PYTHON_INIT_FAILED,

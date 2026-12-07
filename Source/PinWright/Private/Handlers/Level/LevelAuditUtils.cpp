@@ -93,11 +93,7 @@
 #include "Materials/MaterialInterface.h"
 #include "Misc/DataValidation.h"
 #include "WorldPartition/WorldPartition.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "WorldPartition/WorldPartitionActorDescInstance.h"
-#else
-#include "WorldPartition/WorldPartitionActorDesc.h"
-#endif
 #include "WorldPartition/WorldPartitionHelpers.h"
 
 // The file-local helpers live in an unnamed namespace NESTED INSIDE LevelAudit, not at global
@@ -1585,15 +1581,11 @@ namespace LevelAudit
                     {
                         const bool bIsError = (Issue.Severity == EMessageSeverity::Error);
                         FString Text = Issue.Message.ToString();
-                        // FIssue gained a TokenizedMessage (and the ability to carry its text
-                        // there instead of in Message) in UE 5.4. On 5.3 FIssue is Message +
-                        // Severity only, so Message is always the whole payload.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+                        // FIssue can carry its text in TokenizedMessage instead of Message.
                         if (Text.IsEmpty() && Issue.TokenizedMessage.IsValid())
                         {
                             Text = Issue.TokenizedMessage->ToText().ToString();
                         }
-#endif
                         FFinding Finding = AuditMakeFinding(Record, ECheck::DataValidation,
                             EFindingStatus::Flagged,
                             bIsError ? ESeverity::Error : ESeverity::Warning,
@@ -1954,9 +1946,7 @@ namespace LevelAudit
             OutReport.bWorldPartition = true;
             int32 Total = 0;
             int32 Unloaded = 0;
-            // Generic lambda: the descriptor type is FWorldPartitionActorDescInstance on 5.4+ and
-            // FWorldPartitionActorDesc on 5.3. Both expose IsLoaded().
-            FWorldPartitionHelpers::MCP_FOR_EACH_ACTOR_DESC(Partition, AActor::StaticClass(),
+            FWorldPartitionHelpers::ForEachActorDescInstance(Partition, AActor::StaticClass(),
                 [&Total, &Unloaded](const auto* Desc)
                 {
                     ++Total;

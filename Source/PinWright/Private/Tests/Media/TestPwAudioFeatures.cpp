@@ -143,7 +143,7 @@ namespace PwAudioFeaturesTestHelpers
 
 // LOUDNESS MEASUREMENT AND THE ENGINE. Sections A and B measure LUFS, which PwComputeLoudness
 // obtains from Audio::FLKFSAnalyzer - the engine's ITU-R BS.1770 meter, which ships from UE 5.8
-// only. On 5.3-5.7 the function refuses the request outright rather than publishing a peak or a
+// only. On 5.5-5.7 the function refuses the request outright rather than publishing a peak or a
 // perceptual-loudness figure under the LUFS name, so there is no measurement for these two
 // sections to check. The refusal itself is asserted in section C, unguarded, which is what keeps
 // the absence measured rather than merely skipped.

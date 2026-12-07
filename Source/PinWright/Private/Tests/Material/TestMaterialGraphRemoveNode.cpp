@@ -144,8 +144,6 @@ bool FMaterialGraphRemoveNodeCleansMaterialExpressionTest::RunTest(const FString
         Material->GetEditorOnlyData()->BaseColor.Expression);
     TestFalse(TEXT("native delete removes the victim from parameter bookkeeping"),
         HasParameterPointer(Material, Victim));
-    // ::IsValid rather than the Garbage flag directly: MarkAsGarbage sets PendingKill instead of
-    // Garbage on UE 5.3, where pending-kill support still exists. Same assertion on every engine.
     TestFalse(TEXT("native delete invalidates the victim"), IsValid(Victim));
 
     FTestResponseCapture ReadbackCapture;

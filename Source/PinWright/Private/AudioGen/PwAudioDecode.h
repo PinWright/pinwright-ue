@@ -8,8 +8,8 @@
 // SoundWave asset first, and then goes through this function like anything else.
 //
 // USoundWave::GetImportedSoundWaveData is the most version-stable way in: it is
-// ENGINE_API, present unchanged on UE 5.3-5.8, and hands back interleaved int16
-// plus the parsed header. Nothing here uses a symbol newer than 5.3, so this file
+// ENGINE_API, present unchanged on UE 5.5-5.9, and hands back interleaved int16
+// plus the parsed header. Nothing here uses a symbol newer than 5.5, so this file
 // owes no row in docs/engine-version-support.md.
 
 #pragma once

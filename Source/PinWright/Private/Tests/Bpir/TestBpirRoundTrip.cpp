@@ -273,7 +273,7 @@ bool FAsyncActionFactoryIdentityRoundTripTest::RunTest(const FString& Parameters
     TestEqual(TEXT("Async node runtime UClass is the generic UK2Node_AsyncAction"),
         AsyncNode->GetClass(), UK2Node_AsyncAction::StaticClass());
 
-    // GetFactoryFunction() became public in UE 5.6; skip on 5.4.
+    // GetFactoryFunction() became public in UE 5.6; skip on 5.5.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     UFunction* Factory = AsyncNode->GetFactoryFunction();
     TestNotNull(TEXT("Async node factory function is configured"), Factory);
@@ -395,8 +395,8 @@ bool FAsyncActionDedicatedSubclassRoundTripTest::RunTest(const FString& Paramete
     TestEqual(TEXT("Async node runtime UClass is the dedicated subclass"),
         AsyncNode->GetClass(), DedicatedSubclass);
 
-    // GetFactoryFunction() was protected (inaccessible from test code) in UE 5.4.
-    // It became public in UE 5.6. Skip the factory-identity assertions on 5.4;
+    // GetFactoryFunction() was protected (inaccessible from test code) in UE 5.5.
+    // It became public in UE 5.6. Skip the factory-identity assertions on 5.5;
     // the UClass identity check above is still a meaningful regression guard.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     UFunction* Factory = AsyncNode->GetFactoryFunction();

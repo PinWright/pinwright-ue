@@ -40,9 +40,8 @@
 // the write took; when it cannot, the render is REFUSED rather than returned with an
 // unknown amount of leading silence.
 //
-// ENGINE VERSIONS. Every symbol used here exists on UE 5.3-5.8 except
-// UMetaSoundSource::GetOperatorSettings, which is private before 5.4 - see the row in
-// docs/engine-version-support.md. ISoundGenerator::GetNumChannels() is 5.8-only and is
+// ENGINE VERSIONS. Every symbol used here exists on UE 5.5-5.9.
+// ISoundGenerator::GetNumChannels() is 5.8-only and is
 // deliberately NOT used; the channel count is read from UMetaSoundSource::NumChannels,
 // which CreateSoundGenerator writes on every version.
 

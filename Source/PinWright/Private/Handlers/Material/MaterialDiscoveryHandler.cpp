@@ -69,7 +69,7 @@ static bool BuildScoreFields(UClass* Class, FExpressionScoreFields& Out)
     }
 
     TArray<FString> Caps;
-#if (UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 6, 0))
+#if UE_VERSION_OLDER_THAN(5, 6, 0)
     // UE 5.5 only: UMaterialExpressionObjectPositionWS::GetCaption() dereferences its
     // owning UMaterial* (Material->MaterialDomain) without a null guard. On a CDO,
     // Material is null, so calling GetCaption() here hard-crashes (EXCEPTION_ACCESS_VIOLATION

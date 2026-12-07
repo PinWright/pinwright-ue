@@ -39,16 +39,11 @@
 
 // FAudioDevice::VirtualLoops is private with no accessor on any engine in the range, and it is the
 // only place a virtualized sound exists. The engine's own private-member macro reads it in place,
-// which beats keeping a second copy of the set (an IActiveSoundUpdateInterface subsystem, 5.5+
-// only) that could drift from the authority. The macro must sit at global scope.
-#if __has_include("Misc/DefinePrivateMemberPtr.h")
+// which beats keeping a second copy of the set (an IActiveSoundUpdateInterface subsystem) that
+// could drift from the authority. The macro must sit at global scope.
 #include "Misc/DefinePrivateMemberPtr.h"
-#define PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS 1
 UE_DEFINE_PRIVATE_MEMBER_PTR((TMap<FActiveSound*, FAudioVirtualLoop>), GPinWrightAudioDeviceVirtualLoops,
     FAudioDevice, VirtualLoops);
-#else
-#define PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS 0
-#endif
 
 namespace PwActiveSoundSnapshot
 {
@@ -153,9 +148,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     FAudioDeviceManager* Manager = GEngine ? GEngine->GetAudioDeviceManager() : nullptr;
 
     int32 DevicesInspected = 0;
-#if PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS
     int32 VirtualizedCount = 0;
-#endif
     TArray<TPair<uint32, TSharedRef<FJsonObject>>> Rows;
     const bool bPlaybackAdvancing = IsPlaybackAdvancing();
     if (Manager)
@@ -179,7 +172,6 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
                         PwActiveSoundSnapshot::DescribeActiveSound(*ActiveSound, DeviceId, false, bPlaybackAdvancing));
                 }
             }
-#if PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS
             for (const auto& Pair : Device->*GPinWrightAudioDeviceVirtualLoops)
             {
                 if (Pair.Key)
@@ -189,7 +181,6 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
                         PwActiveSoundSnapshot::DescribeActiveSound(*Pair.Key, DeviceId, true, bPlaybackAdvancing));
                 }
             }
-#endif
         });
     }
 
@@ -225,16 +216,8 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     Resp->SetNumberField(TEXT("devicesInspected"), DevicesInspected);
     Resp->SetNumberField(TEXT("count"), Sounds.Num());
     Resp->SetBoolField(TEXT("playbackTimeAdvancing"), bPlaybackAdvancing);
-    Resp->SetBoolField(TEXT("virtualizedEnumerated"), PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS != 0);
-#if PINWRIGHT_CAN_READ_AUDIO_VIRTUAL_LOOPS
+    Resp->SetBoolField(TEXT("virtualizedEnumerated"), true);
     Resp->SetNumberField(TEXT("virtualizedCount"), VirtualizedCount);
-#else
-    TArray<TSharedPtr<FJsonValue>> Warnings;
-    Warnings.Add(MakeShared<FJsonValueString>(TEXT(
-        "This engine lacks Misc/DefinePrivateMemberPtr.h, so the device's virtual-loop map was not read: ")
-        TEXT("virtualized sounds are absent from `sounds`, and every row present is non-virtualized.")));
-    Resp->SetArrayField(TEXT("warnings"), Warnings);
-#endif
     Resp->SetArrayField(TEXT("sounds"), Sounds);
     Ctx.SendSuccess(Resp);
     return true;

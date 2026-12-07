@@ -80,7 +80,7 @@ public:
     {
         bOutInitialized = UPinWrightSubsystem::HasObservedEditorInitialized();
         const bool bEditorAvailable = GEditor != nullptr;
-        bOutLoadingPackage = !bEditorAvailable || MCP_IS_EDITOR_LOADING_PACKAGE;
+        bOutLoadingPackage = !bEditorAvailable || UE::GetIsEditorLoadingPackage();
         USelection* SelectedActors = bEditorAvailable ? GEditor->GetSelectedActors() : nullptr;
         bOutSelectionSet = SelectedActors != nullptr && SelectedActors->GetElementSelectionSet() != nullptr;
     }

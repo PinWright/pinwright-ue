@@ -43,7 +43,7 @@
 #include "MetasoundBuilderSubsystem.h"
 #endif
 
-// MetaSound Frontend Document Builder (UE 5.3+)
+// MetaSound Frontend Document Builder
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "MetasoundFrontendDocument.h"
@@ -249,19 +249,7 @@ REGISTER_RPC_HANDLER("audio.authoring.rename_metasound_input", "audio.authoring"
     // (added alongside the paged-graph builder rework). On 5.5 the equivalent
     // is SwapGraphInput, which replaces the existing graph-input vertex with a copy
     // carrying the new name while preserving TypeName, AccessType, default, and edges.
-    //
-    // On UE 5.4, SwapGraphInput is broken: step 3 of its implementation removes the
-    // vertex via RemoveGraphOutput(name) instead of RemoveGraphInput(name) — so the
-    // removal returns false and the engine hard-asserts (checkf bRemovedVertex,
-    // "Failed to swap MetaSound input expected to exist"). Epic fixed this in 5.5
-    // (RemoveGraphInput). The edge-preserving swap can't be replicated from the public
-    // builder API (it needs the engine-internal node/edge caches), so reject the rename
-    // on 5.4 rather than crash the editor.
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    PW_METASOUND_FINISH_BUILDING(Builder);
-    Ctx.SendUnsupportedEngineVersion(TEXT("5.5"), TEXT("Renaming a MetaSound graph input"));
-    return true;
-#elif UE_VERSION_OLDER_THAN(5, 6, 0)
+#if UE_VERSION_OLDER_THAN(5, 6, 0)
     FMetasoundFrontendClassVertex NewVertex = *Existing;
     NewVertex.Name = FName(*NewName);
     const bool bRenamed = Builder.SwapGraphInput(*Existing, NewVertex);
@@ -269,8 +257,6 @@ REGISTER_RPC_HANDLER("audio.authoring.rename_metasound_input", "audio.authoring"
     const bool bRenamed = Builder.SetGraphInputName(FName(*OldName), FName(*NewName));
 #endif
 
-    // bRenamed is only declared on 5.5+ (5.4 returns early above via the unsupported path).
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     if (!bRenamed)
     {
         Ctx.SendError(TEXT("RENAME_FAILED"),
@@ -278,7 +264,6 @@ REGISTER_RPC_HANDLER("audio.authoring.rename_metasound_input", "audio.authoring"
         PW_METASOUND_FINISH_BUILDING(Builder);
         return true;
     }
-#endif
 
     TSharedPtr<FJsonObject> Result = MakeShareable(new FJsonObject());
     Result->SetStringField(TEXT("oldName"), OldName);
@@ -355,7 +340,7 @@ REGISTER_RPC_HANDLER("audio.authoring.rename_metasound_output", "audio.authoring
     }
 
     // SetGraphOutputName is the atomic rename API, but it only exists on UE 5.6+.
-    // On 5.4/5.5 the equivalent is SwapGraphOutput, which replaces the existing
+    // On 5.5 the equivalent is SwapGraphOutput, which replaces the existing
     // graph-output vertex with a renamed copy, preserving TypeName, AccessType, and edges.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     FMetasoundFrontendClassVertex NewVertex = *Existing;

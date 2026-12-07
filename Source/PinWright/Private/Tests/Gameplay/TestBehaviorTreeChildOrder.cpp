@@ -18,7 +18,6 @@
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
-#include "Handlers/AI/BehaviorTreeGraphNodeCompat.h"
 
 namespace
 {
@@ -38,7 +37,7 @@ UBehaviorTreeGraphNode* FindBTOrderGraphNode(UBehaviorTreeGraph* Graph, const FS
     const bool bHasGuid = FGuid::Parse(NodeId, ParsedGuid);
     for (UEdGraphNode* Node : Graph->Nodes)
     {
-        UBehaviorTreeGraphNode* BTNode = PinWright::BehaviorTree::CastGraphNode(Node);
+        UBehaviorTreeGraphNode* BTNode = Cast<UBehaviorTreeGraphNode>(Node);
         if (BTNode && bHasGuid && BTNode->NodeGuid == ParsedGuid)
         {
             return BTNode;
@@ -360,7 +359,7 @@ bool FBTSetChildOrderRefusesMultiOutputPinParentTest::RunTest(const FString& Par
         TEXT("/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_SimpleParallel"));
     TestNotNull(TEXT("BehaviorTreeGraphNode_SimpleParallel class resolved"), ParallelClass);
     UBehaviorTreeGraphNode* ParallelNode = ParallelClass
-        ? PinWright::BehaviorTree::CastGraphNode(
+        ? Cast<UBehaviorTreeGraphNode>(
             NewObject<UAIGraphNode>(BTGraph, ParallelClass, NAME_None, RF_Transactional))
         : nullptr;
     TestNotNull(TEXT("Simple Parallel graph node created"), ParallelNode);

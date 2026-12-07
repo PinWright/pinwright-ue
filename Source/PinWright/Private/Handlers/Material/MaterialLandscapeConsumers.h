@@ -59,7 +59,7 @@ namespace PinWright::MaterialConsumers
     // Every material a landscape proxy renders with: the proxy's own surface and hole
     // materials plus each component's, since a component may override either.
     //
-    // On 5.8 this is one engine call. On 5.3-5.7 ALandscapeProxy::RetrieveAllLandscapeMaterials
+    // On 5.8 this is one engine call. On 5.5-5.7 ALandscapeProxy::RetrieveAllLandscapeMaterials
     // does not exist, so the pre-5.8 branch is a line-for-line transcription of the 5.8 body
     // (Landscape.cpp:5385 for the proxy, :1202 for the component), built out of
     // GetLandscapeMaterial / GetLandscapeHoleMaterial, which both engines carry as LANDSCAPE_API
@@ -226,7 +226,7 @@ namespace PinWright::MaterialConsumers
             // LandscapeMaterial, LandscapeHoleMaterial and every per-component override
             // in one call, so a hand-rolled property sweep cannot drift from it.
             // It is 5.8-only (LandscapeProxy.h:1319); RetrieveLandscapeMaterials below
-            // transcribes it for 5.3-5.7 out of the accessors those engines do carry.
+            // transcribes it for 5.5-5.7 out of the accessors those engines do carry.
             TSet<UMaterialInterface*> UsedMaterials;
             RetrieveLandscapeMaterials(Proxy, UsedMaterials);
 

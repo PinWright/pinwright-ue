@@ -399,7 +399,7 @@ namespace
         for (const FPwSkelCurveMetaData& Curve : Document.Curves)
         {
             const FName CurveName(*Curve.Name);
-            if (!MCP_ADD_CURVE_META_DATA(Skeleton, CurveName))
+            if (!Skeleton->AddCurveMetaData(CurveName, /*bTransact=*/false))
             {
                 OutError = FString::Printf(TEXT("Could not add curve metadata '%s'"), *Curve.Name);
                 return false;

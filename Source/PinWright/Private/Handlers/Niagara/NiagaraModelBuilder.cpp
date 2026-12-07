@@ -155,10 +155,7 @@ namespace
             Obj->SetStringField(TEXT("idName"), Handle.GetIdName().ToString());
             Obj->SetBoolField(TEXT("enabled"), Handle.GetIsEnabled());
             Obj->SetBoolField(TEXT("valid"), Handle.IsValid());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-            // FNiagaraEmitterHandle::GetEmitterMode()/ENiagaraEmitterMode are UE 5.4+; omit on 5.3.
             Obj->SetStringField(TEXT("mode"), EnumToString(Handle.GetEmitterMode()));
-#endif
             Obj->SetStringField(TEXT("uniqueInstanceName"), Handle.GetUniqueInstanceName());
             Obj->SetBoolField(TEXT("needsRecompile"), Handle.NeedsRecompile());
             Obj->SetStringField(TEXT("emitterPath"), GetObjectPathSafe(Instance.Emitter));

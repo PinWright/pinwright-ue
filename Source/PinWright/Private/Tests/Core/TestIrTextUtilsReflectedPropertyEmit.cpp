@@ -83,7 +83,7 @@ bool FIrTextUtilsReflectedPropertyEmitTest::RunTest(const FString& Parameters)
     // UE 5.8 stopped emitting a StaticEnum<>() specialization for namespace-scoped
     // (non-enum-class) UENUMs, so resolve the UEnum through the reflected property
     // instead. The TEnumAsByte<> UPROPERTY reflects as an FByteProperty carrying the
-    // UEnum; this path is correct on every supported engine (5.3-5.8).
+    // UEnum; this path is correct on every supported engine (5.5-5.9).
     const FByteProperty* ByteEnumProp =
         CastField<FByteProperty>(ResolveFixtureProperty(*this, TEXT("ByteEnumValue")));
     TestNotNull(TEXT("ByteEnumValue is a byte enum property"), ByteEnumProp);

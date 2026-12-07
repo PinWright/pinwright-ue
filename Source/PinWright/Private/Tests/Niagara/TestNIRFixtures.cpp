@@ -217,7 +217,7 @@ namespace NIRTestFixtures
         //
         // SetLinkedParameterValueForFunctionInput (FNiagaraVariableBase, TSet<FNiagaraVariableBase>)
         // was introduced in UE 5.6, replacing SetLinkedValueHandleForFunctionInput
-        // (FNiagaraParameterHandle, TSet<FNiagaraVariable>) that exists on UE 5.4 and 5.5.
+        // (FNiagaraParameterHandle, TSet<FNiagaraVariable>) that exists on UE 5.5.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         const FNiagaraVariableBase LinkedParameter(LinkType, ParameterHandle);
         const TSet<FNiagaraVariableBase> KnownParameters;

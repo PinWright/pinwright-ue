@@ -22,7 +22,7 @@
 #define MCP_HAS_METASOUND 0
 #endif
 
-// MetaSound Frontend Document Builder (UE 5.3+)
+// MetaSound Frontend Document Builder
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "MetasoundFrontendDocument.h"
@@ -31,7 +31,7 @@
 #define MCP_HAS_METASOUND_FRONTEND 0
 #endif
 
-// MetaSound Frontend Search Engine (UE 5.3+)
+// MetaSound Frontend Search Engine
 #if __has_include("MetasoundFrontendSearchEngine.h")
 #include "MetasoundFrontendSearchEngine.h"
 #define MCP_HAS_METASOUND_SEARCH_ENGINE 1
@@ -200,7 +200,7 @@ REGISTER_RPC_HANDLER("audio.authoring.add_metasound_interface", "audio.authoring
     return true;
 #elif MCP_HAS_METASOUND
     Ctx.SendError(TEXT("METASOUND_FRONTEND_NOT_SUPPORTED"),
-        TEXT("add_metasound_interface requires MetaSound Frontend Builder (UE 5.3+)"));
+        TEXT("add_metasound_interface requires MetaSound Frontend Builder"));
     return true;
 #else
     Ctx.SendError(TEXT("METASOUND_NOT_AVAILABLE"), TEXT("MetaSound support not available"));
@@ -330,7 +330,7 @@ REGISTER_RPC_HANDLER("audio.authoring.remove_metasound_interface", "audio.author
     return true;
 #elif MCP_HAS_METASOUND
     Ctx.SendError(TEXT("METASOUND_FRONTEND_NOT_SUPPORTED"),
-        TEXT("remove_metasound_interface requires MetaSound Frontend Builder (UE 5.3+)"));
+        TEXT("remove_metasound_interface requires MetaSound Frontend Builder"));
     return true;
 #else
     Ctx.SendError(TEXT("METASOUND_NOT_AVAILABLE"), TEXT("MetaSound support not available"));

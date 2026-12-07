@@ -28,12 +28,10 @@ const TCHAR* const BindPrefix = TEXT("bind ");
 const TCHAR* const FunctionMarker = TEXT("fn ");
 
 // Reads the `PropertyBindings` map that holds this node's property-access
-// bindings, resolving it reflectively rather than through engine headers:
-// UE 5.4 moved the map off the node onto an instanced `UAnimGraphNodeBinding`
-// (declared in AnimGraph's `Internal/` folder, its members private) and left a
-// `PropertyBindings_DEPRECATED` behind, while UE 5.3 keeps the live map on the
-// node itself. Looking both up by name covers every supported engine version
-// with one code path and writes only to whichever map is actually live.
+// bindings, resolving it reflectively rather than through engine headers: the
+// map lives on the node's instanced `UAnimGraphNodeBinding` (declared in
+// AnimGraph's `Internal/` folder, its members private). The node's own
+// `PropertyBindings_DEPRECATED` is ignored by the compiler and never touched.
 FMapProperty* FindBindingMap(UAnimGraphNode_Base* Node, UObject*& OutOwner)
 {
     OutOwner = nullptr;
@@ -54,16 +52,6 @@ FMapProperty* FindBindingMap(UAnimGraphNode_Base* Node, UObject*& OutOwner)
                 return MapProp;
             }
         }
-        // UE 5.4+ with no binding object: the node's own map is the
-        // `_DEPRECATED` copy, which the compiler ignores. Fall through and let
-        // the exact-name lookup below miss rather than write to a dead map.
-    }
-
-    if (FMapProperty* MapProp =
-            FindFProperty<FMapProperty>(Node->GetClass(), TEXT("PropertyBindings")))
-    {
-        OutOwner = Node;
-        return MapProp;
     }
     return nullptr;
 }

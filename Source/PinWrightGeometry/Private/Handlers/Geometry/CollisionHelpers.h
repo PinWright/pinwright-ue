@@ -16,41 +16,17 @@ namespace GeometryUtils
 
 // Generate simple collision shapes from Mesh using Options, apply them to Component, and
 // return the resulting shape count.
-//
-// On UE 5.4 GenerateCollisionFromMesh does not exist; SetDynamicMeshCollisionFromMesh
-// generates and applies collision in one call, then GetSimpleCollisionFromComponent reads
-// the result back so ShapeCount can be reported.  On UE 5.5+ GenerateCollisionFromMesh
-// returns the collision object directly before it is applied.
 inline int32 GenerateAndApplyCollision(
     UDynamicMesh* Mesh,
     UDynamicMeshComponent* Component,
     const FGeometryScriptCollisionFromMeshOptions& Options)
 {
-#if UE_VERSION_OLDER_THAN(5,4,0)
-    // UE 5.3: FGeometryScriptSimpleCollision and the GetSimpleCollision* helpers do not exist
-    // yet. Apply the collision, then read the resulting shape count off the component's body
-    // setup aggregate geometry.
-    UGeometryScriptLibrary_CollisionFunctions::SetDynamicMeshCollisionFromMesh(
-        Mesh, Component, Options, nullptr);
-    if (UBodySetup* BodySetup = Component ? Component->GetBodySetup() : nullptr)
-    {
-        return BodySetup->AggGeom.GetElementCount();
-    }
-    return 0;
-#elif UE_VERSION_OLDER_THAN(5,5,0)
-    UGeometryScriptLibrary_CollisionFunctions::SetDynamicMeshCollisionFromMesh(
-        Mesh, Component, Options, nullptr);
-    FGeometryScriptSimpleCollision Collision =
-        UGeometryScriptLibrary_CollisionFunctions::GetSimpleCollisionFromComponent(Component, nullptr);
-    return UGeometryScriptLibrary_CollisionFunctions::GetSimpleCollisionShapeCount(Collision);
-#else
     FGeometryScriptSimpleCollision Collision =
         UGeometryScriptLibrary_CollisionFunctions::GenerateCollisionFromMesh(Mesh, Options, nullptr);
     FGeometryScriptSetSimpleCollisionOptions SetOptions;
     UGeometryScriptLibrary_CollisionFunctions::SetSimpleCollisionOfDynamicMeshComponent(
         Collision, Component, SetOptions, nullptr);
     return UGeometryScriptLibrary_CollisionFunctions::GetSimpleCollisionShapeCount(Collision);
-#endif
 }
 
 // Carry a DynamicMeshComponent's simple collision (AggGeom primitives + trace flag) onto a

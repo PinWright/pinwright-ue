@@ -29,7 +29,7 @@
 #include "UObject/Package.h"
 #include "UObject/StrongObjectPtr.h"
 
-#if WITH_DEV_AUTOMATION_TESTS && UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#if WITH_DEV_AUTOMATION_TESTS
 
 namespace NiagaraCreateModuleScriptTest
 {
@@ -394,4 +394,4 @@ bool FNiagaraGraphVerbsOnStandaloneScriptTest::RunTest(const FString& Parameters
     return true;
 }
 
-#endif // WITH_DEV_AUTOMATION_TESTS && UE 5.5+
+#endif // WITH_DEV_AUTOMATION_TESTS

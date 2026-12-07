@@ -11,14 +11,6 @@
 #include "Engine/TextureRenderTarget.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Interfaces/Interface_AsyncCompilation.h"
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-// On 5.3 the base UTextureRenderTarget has no GetFormat()/CanConvertToTexture(); the
-// concrete render-target subclasses each expose their own GetFormat(), so the 5.3-only
-// fallbacks below need the concrete types.
-#include "Engine/TextureRenderTargetCube.h"
-#include "Engine/TextureRenderTarget2DArray.h"
-#include "Engine/TextureRenderTargetVolume.h"
-#endif
 #include "Engine/VolumeTexture.h"
 #include "PixelFormat.h"
 #include "Handlers/Asset/TextureTextEmitter.h"
@@ -43,47 +35,6 @@ namespace
             Root->SetStringField(TEXT("pixelFormat"), GetPixelFormatString(PixelFormat));
         }
     }
-
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // 5.3 only: the base UTextureRenderTarget has no virtual GetFormat(). Each concrete
-    // render-target subclass exposes its own non-virtual GetFormat(), so resolve the
-    // pixel format by dynamic-casting to the concrete kinds. (On 5.4+ the base GetFormat()
-    // is virtual and the generic UTextureRenderTarget branch already covers every kind.)
-    EPixelFormat GetRenderTargetPixelFormat_53(const UTextureRenderTarget* RenderTarget)
-    {
-        if (const UTextureRenderTarget2D* RT2D = Cast<UTextureRenderTarget2D>(RenderTarget))
-        {
-            return RT2D->GetFormat();
-        }
-        if (const UTextureRenderTargetCube* RTCube = Cast<UTextureRenderTargetCube>(RenderTarget))
-        {
-            return RTCube->GetFormat();
-        }
-        if (const UTextureRenderTarget2DArray* RT2DArray = Cast<UTextureRenderTarget2DArray>(RenderTarget))
-        {
-            return RT2DArray->GetFormat();
-        }
-        if (const UTextureRenderTargetVolume* RTVolume = Cast<UTextureRenderTargetVolume>(RenderTarget))
-        {
-            return RTVolume->GetFormat();
-        }
-        return PF_Unknown;
-    }
-
-    // 5.3 only: mirrors UTextureRenderTarget2D::GetTextureFormatForConversionToTexture2D's
-    // pixel-format → source-format mapping (which is 2D-only on 5.3) so non-2D render targets
-    // still report a TSF_* source format. On 5.4+ the base CanConvertToTexture() supplies this.
-    ETextureSourceFormat SourceFormatFromPixelFormat_53(EPixelFormat PixelFormat)
-    {
-        switch (PixelFormat)
-        {
-        case PF_B8G8R8A8: return TSF_BGRA8;
-        case PF_FloatRGBA: return TSF_RGBA16F;
-        case PF_G8:        return TSF_G8;
-        default:           return TSF_Invalid;
-        }
-    }
-#endif
 
     bool TryAddConcretePixelFormat(TSharedPtr<FJsonObject>& Root, const UTexture* Texture)
     {
@@ -114,22 +65,9 @@ namespace
         }
         if (const UTextureRenderTarget* RenderTarget = Cast<UTextureRenderTarget>(Texture))
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-            // UTextureRenderTarget::GetFormat() was promoted to the base class in UE 5.4. On 5.4+
-            // this resolves pixelFormat for every render-target kind, so the 5.3-only fallback
-            // (and the RenderTarget2D `format` enum it emits) is skipped — newer-engine output
-            // is byte-identical to before this change.
+            // The base-class GetFormat() resolves pixelFormat for every render-target kind.
             AddPixelFormatField(Root, RenderTarget->GetFormat());
-#else
-            // On 5.3 the base has no GetFormat(); resolve via the concrete render-target kind
-            // (2D, cube, 2D-array, volume) so non-2D render targets still report pixelFormat.
-            AddPixelFormatField(Root, GetRenderTargetPixelFormat_53(RenderTarget));
-            if (const UTextureRenderTarget2D* RenderTarget2D = Cast<UTextureRenderTarget2D>(RenderTarget))
-            {
-                AddEnumField(Root, TEXT("format"), RenderTarget2D->RenderTargetFormat.GetValue());
-            }
-#endif
-            return Root->HasField(TEXT("pixelFormat")) || Root->HasField(TEXT("format"));
+            return Root->HasField(TEXT("pixelFormat"));
         }
         return false;
     }
@@ -138,29 +76,10 @@ namespace
     {
         ETextureSourceFormat SourceFormat = TSF_Invalid;
         EPixelFormat PixelFormat = PF_Unknown;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // UTextureRenderTarget::CanConvertToTexture() was promoted to the base class in UE 5.4.
         if (!RenderTarget->CanConvertToTexture(SourceFormat, PixelFormat, nullptr) || SourceFormat == TSF_Invalid)
         {
             return false;
         }
-#else
-        // On 5.3 the base has no CanConvertToTexture(); resolve the pixel format from the
-        // concrete render-target kind and map it to a source format the same way 2D does.
-        PixelFormat = GetRenderTargetPixelFormat_53(RenderTarget);
-        if (const UTextureRenderTarget2D* RenderTarget2D = Cast<UTextureRenderTarget2D>(RenderTarget))
-        {
-            SourceFormat = RenderTarget2D->GetTextureFormatForConversionToTexture2D();
-        }
-        else
-        {
-            SourceFormat = SourceFormatFromPixelFormat_53(PixelFormat);
-        }
-        if (SourceFormat == TSF_Invalid)
-        {
-            return false;
-        }
-#endif
 
         TSharedPtr<FJsonObject> Source = MakeShared<FJsonObject>();
         Source->SetStringField(TEXT("sourceKind"), TEXT("renderTarget"));

@@ -331,8 +331,8 @@ namespace
 
         if (Type.IsUObject())
         {
-            // GetUObjects() returns TArray<UObject*> in UE 5.4 and TArray<TObjectPtr<UObject>> in UE 5.6+.
-            // Using auto avoids a hard-typed declaration that fails on 5.4; both element types
+            // GetUObjects() returns TArray<UObject*> before UE 5.6 and TArray<TObjectPtr<UObject>> from 5.6.
+            // Using auto avoids a hard-typed declaration that fails on one of them; both element types
             // implicitly convert to UObject* so the inner cast compiles on all versions.
             const auto& Objects = Store.GetUObjects();
             if (Objects.IsValidIndex(Variable.Offset))
@@ -717,10 +717,7 @@ namespace
         Obj->SetStringField(TEXT("idName"), Handle.GetIdName().ToString());
         Obj->SetBoolField(TEXT("enabled"), Handle.GetIsEnabled());
         Obj->SetBoolField(TEXT("valid"), Handle.IsValid());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // FNiagaraEmitterHandle::GetEmitterMode()/ENiagaraEmitterMode are UE 5.4+; omit on 5.3.
         Obj->SetStringField(TEXT("mode"), EnumToString(Handle.GetEmitterMode()));
-#endif
         Obj->SetStringField(TEXT("uniqueInstanceName"), Handle.GetUniqueInstanceName());
         Obj->SetBoolField(TEXT("needsRecompile"), Handle.NeedsRecompile());
         const FVersionedNiagaraEmitter Instance = Handle.GetInstance();
@@ -1852,10 +1849,7 @@ namespace NiagaraDumpBuilder
 
         Obj->SetBoolField(TEXT("present"), true);
         Obj->SetBoolField(TEXT("bAllowScalabilityForLocalPlayerFX"), System->AllowScalabilityForLocalPlayerFX());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // UNiagaraSystem::GetScalabilityPlatformSet() is UE 5.4+; omit the platforms object on 5.3.
         Obj->SetObjectField(TEXT("platforms"), BuildPlatformSetJson(System->GetScalabilityPlatformSet()));
-#endif
 
         TArray<TSharedPtr<FJsonValue>> Entries;
         // GetScalabilityOverrides has no const overload in UE 5.6.
@@ -2195,10 +2189,10 @@ namespace NiagaraDumpBuilder
         Obj->SetStringField(TEXT("systemPath"), GetObjectPathSafe(System));
         Obj->SetBoolField(TEXT("valid"), System ? System->IsValid() : false);
         Obj->SetBoolField(TEXT("hasOutstandingCompilationRequests"), System ? System->HasOutstandingCompilationRequests(true) : false);
-        // HasActiveCompilations() was introduced in UE 5.6; UE 5.4 and 5.5 only have HasOutstandingCompilationRequests().
+        // HasActiveCompilations() was introduced in UE 5.6; UE 5.5 only has HasOutstandingCompilationRequests().
         // In 5.6 HasActiveCompilations() checks only ActiveCompilations.IsEmpty(), while
         // HasOutstandingCompilationRequests() additionally covers NeedsRequestCompile() and
-        // optional GPU-shader stages. The 5.4 fallback uses HasOutstandingCompilationRequests()
+        // optional GPU-shader stages. The 5.5 fallback uses HasOutstandingCompilationRequests()
         // (no GPU arg), which is a slight superset but the closest available equivalent.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         Obj->SetBoolField(TEXT("hasActiveCompilations"), System ? System->HasActiveCompilations() : false);
@@ -2339,7 +2333,7 @@ namespace NiagaraDecompileHelpers
 {
     bool IsNiagaraOnDemandCompileEnabled()
     {
-        // The engine cvar is fx.Niagara.OnDemandCompileEnabled on every supported engine (5.3-5.8;
+        // The engine cvar is fx.Niagara.OnDemandCompileEnabled on every supported engine (5.5-5.9;
         // default 1 before 5.6, 2 from 5.6). The predicate mirrors UNiagaraSystem::PostLoad:
         // 1 defers in editor only, 2 defers in editor and game.
         const IConsoleVariable* CV = IConsoleManager::Get().FindConsoleVariable(TEXT("fx.Niagara.OnDemandCompileEnabled"));

@@ -88,7 +88,7 @@
 // ENGINE VERSION
 // -------------------------------------------------------------------------------------------
 // Nothing in this file reaches past FAssetRegistryModule / FARFilter / USoundWave / FJsonObject,
-// all present unchanged on UE 5.3-5.8, so it owes no row in docs/engine-version-support.md. The
+// all present unchanged on UE 5.5-5.9, so it owes no row in docs/engine-version-support.md. The
 // LUFS figures it forwards are measured by PwAnalyzeBuffer, which owns whatever version note that
 // back-end needs.
 

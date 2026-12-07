@@ -60,18 +60,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialGraphEditWithEditorOpenTest,
 
 bool FMaterialGraphEditWithEditorOpenTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // On UE 5.4, opening the full Material Editor via editor.open_asset in a headless
-    // (-RenderOffscreen) run spawns async shader/blueprint compilation on a background
-    // worker thread that crashes the editor: "Runnable thread Background Worker crashed"
-    // → ensure(SkeletonCompiledBlueprints.Num() == 1) (BlueprintCompilationManager.cpp:361)
-    // → EXCEPTION_ACCESS_VIOLATION. The crash is entirely engine-side async work with no
-    // plugin frame, and the test's premise requires the editor to actually open. 5.5+ is
-    // stable. Skip the editor-open scenario on 5.4.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipped on UE 5.4: opening the Material Editor headlessly crashes a background compile worker."));
-    return true;
-#else
     const FString AssetName = FString::Printf(
         TEXT("EditWhileOpen_%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
     const FString PackagePath = FString::Printf(TEXT("/Game/PinWrightTests/__PW_GatewayTests/%s"), *AssetName);
@@ -161,5 +149,4 @@ bool FMaterialGraphEditWithEditorOpenTest::RunTest(const FString& Parameters)
 
     CleanupTestAsset(PackagePath);
     return true;
-#endif
 }

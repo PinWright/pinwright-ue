@@ -2489,7 +2489,7 @@ void RefreshBpirDelegateNodes(UBlueprint* Blueprint, const TArray<FGuid>& /*Crea
 // ExpandNode() turns it into real bindings, and it is why UK2Node_EnhancedInputAction is
 // covered — a plain UK2Node living in the EnhancedInput plugin's uncooked-only
 // InputBlueprintNodes module, which this file must not name or link (the plugin ships for
-// UE 5.3-5.8 and the module is optional). Every future node class of that shape is covered
+// UE 5.5-5.9 and the module is optional). Every future node class of that shape is covered
 // for free; a class-name seed list has to be extended again each time, which is the defect
 // this replaces (B-orphan-sweep-treats-enhanced-input-graph-as-dead).
 //

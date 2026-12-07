@@ -598,7 +598,6 @@ namespace GeometryOps
     //     surface damage rather than as a chamfer and costs roughly 3x the triangles. This is
     //     what torus / arch / revolve hand you - the revolve generators ignore PolygroupMode and
     //     group per quad - so `torus` + `bevel` is the shape that produces it.
-    // Fails UNSUPPORTED_ENGINE_VERSION on UE < 5.4 when Subdivisions > 0.
     FOpResult Bevel(UDynamicMesh* Mesh, const FBevelParams& Params);
 
     struct FShellParams

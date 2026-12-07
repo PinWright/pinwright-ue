@@ -206,9 +206,7 @@ bool FPortAdvertisementRetractsDeadTest::RunTest(const FString& Parameters)
     // it at Error severity so the event remains visible outside tests. Consume only this exact
     // expected diagnostic; the assertions below still verify the actual verdict and file state.
     // AddExpectedErrorPlain is exactly this call: the engine implements it as
-    // AddExpectedError(..., IsRegex=false). Spelling it as the Plain variant keeps 5.4+ behaviour
-    // byte-identical while picking up the 5.3 shim in Compat/EngineVersionCompat.h, since the
-    // IsRegex parameter itself does not exist before 5.4.
+    // AddExpectedError(..., IsRegex=false).
     AddExpectedErrorPlain(TEXT("Retracting a false MCP advertisement"),
                           EAutomationExpectedErrorFlags::Contains, 1);
     TestTrue(TEXT("a claim nothing serves is judged retractable"),

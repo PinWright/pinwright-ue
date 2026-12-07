@@ -40,12 +40,7 @@
 #include "K2Node_InputTouchEvent.h"
 #include "K2Node_InputVectorAxisEvent.h"
 #include "K2Node_ActorBoundEvent.h"
-#if __has_include("K2Node_GeneratedBoundEvent.h")
 #include "K2Node_GeneratedBoundEvent.h"
-#define MCP_HAS_K2NODE_GENERATEDBOUNDEVENT 1
-#else
-#define MCP_HAS_K2NODE_GENERATEDBOUNDEVENT 0
-#endif
 #include "GameFramework/Actor.h"
 #if __has_include("K2Node_WidgetAnimationEvent.h")
 #include "K2Node_WidgetAnimationEvent.h"
@@ -1720,14 +1715,12 @@ FString FBpirTextEmitter::EmitEntrySignature(
         return AppendEntryPosition(FString::Printf(TEXT("entry actor_bound_event %s.%s(%s)"), *OwnerName, *DelegateName, *Params));
     }
 
-#if MCP_HAS_K2NODE_GENERATEDBOUNDEVENT
     if (UK2Node_GeneratedBoundEvent* GenBoundNode = Cast<UK2Node_GeneratedBoundEvent>(EntryNode))
     {
         FString DelegateName = GenBoundNode->DelegatePropertyName.ToString();
         FString Params = CollectParams(EntryNode);
         return AppendEntryPosition(FString::Printf(TEXT("entry generated_bound_event %s(%s)"), *DelegateName, *Params));
     }
-#endif // MCP_HAS_K2NODE_GENERATEDBOUNDEVENT
 
 #if MCP_HAS_WIDGET_ANIMATION_EVENT
     if (UK2Node_WidgetAnimationEvent* AnimEventNode = Cast<UK2Node_WidgetAnimationEvent>(EntryNode))
@@ -3384,7 +3377,7 @@ FString FBpirTextEmitter::EmitAsyncActionNode(
     // GetFactoryFunction() was made public in UE 5.6.
     UFunction* FactoryFunction = AsyncNode ? AsyncNode->GetFactoryFunction() : nullptr;
 #else
-    // On UE 5.4/5.5 GetFactoryFunction() is protected; use UObject reflection to
+    // On UE 5.5 GetFactoryFunction() is protected; use UObject reflection to
     // resolve the function via the ProxyFactoryFunctionName UPROPERTY and the
     // ProxyFactoryClass, both of which are accessible at runtime.
     UFunction* FactoryFunction = nullptr;

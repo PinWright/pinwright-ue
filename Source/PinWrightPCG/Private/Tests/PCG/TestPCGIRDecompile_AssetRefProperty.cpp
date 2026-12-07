@@ -12,9 +12,7 @@
 // branch is removed and the walker falls through to raw
 // ExportTextItem_InContainer, soft refs emit as the wrapped
 // `Class'/Path.Name'` form and the bare-path assertion fails.
-// Elements/IO/PCGLoadAssetElement.h (UPCGLoadDataAssetSettings) is a UE 5.4+ PCG header; it
-// does not exist on 5.3, so this test compiles only where the load-asset element is available.
-#if WITH_DEV_AUTOMATION_TESTS && __has_include("PCGGraph.h") && __has_include("Elements/IO/PCGLoadAssetElement.h")
+#if WITH_DEV_AUTOMATION_TESTS && __has_include("PCGGraph.h")
 
 #include "Misc/AutomationTest.h"
 

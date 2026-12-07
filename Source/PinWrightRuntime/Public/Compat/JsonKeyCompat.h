@@ -7,7 +7,7 @@
 // Pair.Key to a const FString& parameter, and map lookups keyed by an FString
 // (Find/Contains/operator[]/GetKeys/GenerateKeyArray).
 //
-// These two helpers bridge both directions on every supported engine (5.3-5.8):
+// These two helpers bridge both directions on every supported engine (5.5-5.9):
 //   JsonKeyToString(Key) -> FString   : normalize an iterated key for string use.
 //   JsonFieldKey(Str)    -> map key   : adapt an FString for a Values lookup.
 // On <5.8 the key type is already FString, so both are pass-through references.

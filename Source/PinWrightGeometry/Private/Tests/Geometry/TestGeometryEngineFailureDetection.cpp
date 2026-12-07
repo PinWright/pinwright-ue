@@ -48,7 +48,6 @@
 //     which this codebase has a documented history of shipping; the wiring stands so that an
 //     engine which starts reporting is heard.
 #include "Misc/AutomationTest.h"
-#include "Compat/EngineVersionCompat.h"
 
 #include "Dispatch/RpcDispatcher.h"
 #include "Dom/JsonObject.h"

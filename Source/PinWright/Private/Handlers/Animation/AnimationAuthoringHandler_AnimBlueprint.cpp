@@ -70,17 +70,8 @@
 #define MCP_HAS_CONTROLRIG_BLUEPRINT 0
 #endif
 
-// RigVM Blueprint Generated Class (needed for ControlRig creation fallback in UE 5.1-5.4)
-#if __has_include("RigVMBlueprintGeneratedClass.h")
-#include "RigVMBlueprintGeneratedClass.h"
-#endif
-
 // Control Rig Factory (for creating Control Rig assets)
-// Note: ControlRigBlueprintFactory header is Public only in UE 5.5+
-// For UE 5.4 we use a fallback implementation
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-  #include "ControlRigBlueprintFactory.h"
-#endif
+#include "ControlRigBlueprintFactory.h"
 
 // IK Rig support (UE 5.0+). The public header ships at IKRig/Public/Rig/IKRigDefinition.h
 // and the module exposes no extra PublicIncludePaths, so cross-module consumers (us) must
@@ -161,7 +152,6 @@
 #endif
 #if __has_include("AnimGraphNode_Base.h")
 #include "AnimGraphNode_Base.h"
-#include "Handlers/Animation/AnimGraphNodeAccessor.h"
 #endif
 #if __has_include("AnimGraphNode_StateMachine.h")
 #include "AnimGraphNode_StateMachine.h"
@@ -519,7 +509,7 @@ static bool ApplyAssetPlayerSyncGroup(
         return false;
     }
 
-    FStructProperty* NodeProperty = PinWright::Anim::GetFNodeProperty(AssetPlayerNode);
+    FStructProperty* NodeProperty = AssetPlayerNode->GetFNodeProperty();
     if (!NodeProperty || !NodeProperty->Struct ||
         !NodeProperty->Struct->IsChildOf(FAnimNode_AssetPlayerBase::StaticStruct()))
     {
@@ -1231,7 +1221,7 @@ REGISTER_RPC_HANDLER("animation.authoring.set_transition_settings", "animation.a
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         TransNode->bDisabled = bDisabled;
 #else
-        // bDisabled is 5.6+; on 5.4 mirror the disable via the node enabled-state
+        // bDisabled is 5.6+; on 5.5 mirror the disable via the node enabled-state
         // (matches the read-side equivalence used in AGIRTextEmitter.cpp).
         TransNode->SetEnabledState(bDisabled
             ? ENodeEnabledState::Disabled : ENodeEnabledState::Enabled);
@@ -3177,7 +3167,7 @@ REGISTER_RPC_HANDLER("animation.authoring.add_graph_node", "animation.authoring"
             else
 #endif
             {
-                FStructProperty* NodeProp = PinWright::Anim::GetFNodeProperty(Node);
+                FStructProperty* NodeProp = Node->GetFNodeProperty();
                 bool bSlotFound = false;
                 if (NodeProp && NodeProp->Struct)
                 {
@@ -3235,18 +3225,16 @@ REGISTER_RPC_HANDLER("animation.authoring.add_graph_node", "animation.authoring"
 // ===========================================================================
 
 REGISTER_RPC_HANDLER("animation.authoring.create_control_rig", "animation.authoring",
-    "Create a UControlRigBlueprint asset (procedural rig graph). UE 5.5+ only. When skeletalMeshPath is given the rig is initialized from that mesh's skeleton; otherwise the rig starts empty. Add controls and rig units afterwards via animation.authoring.add_control / add_rig_unit.",
+    "Create a UControlRigBlueprint asset (procedural rig graph). When skeletalMeshPath is given the rig is initialized from that mesh's skeleton; otherwise the rig starts empty. Add controls and rig units afterwards via animation.authoring.add_control / add_rig_unit.",
     RPC_PARAMS(
         RPC_PARAM_REQ("name", "string", "Asset filename (no extension)."),
         RPC_PARAM_OPT("path", "path", "Content-browser folder; defaults to /Game/ControlRigs."),
         RPC_PARAM_OPT("skeletalMeshPath", "path", "Optional SkeletalMesh asset path used to seed the rig hierarchy from the mesh's skeleton."),
-        RPC_PARAM_OPT("modularRig", "boolean", "When true creates a Modular Control Rig (UE 5.5+ feature for composable rigs); defaults to false."),
+        RPC_PARAM_OPT("modularRig", "boolean", "When true creates a Modular Control Rig (composable rigs); defaults to false."),
         RPC_PARAM_OPT("save", "boolean", "When true (default) marks the new asset dirty.")
     ))
 {
-// ControlRig factory static methods (CreateNewControlRigAsset, CreateControlRigFromSkeletalMeshOrSkeleton)
-// are only available in UE 5.5+ where ControlRigBlueprintFactory.h is in Public folder
-#if MCP_HAS_CONTROLRIG_BLUEPRINT && UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#if MCP_HAS_CONTROLRIG_BLUEPRINT
     FString Name = Ctx.GetString(TEXT("name"));
     FString Path = NormalizeContentAssetPath(Ctx.GetString(TEXT("path"), TEXT("/Game/ControlRigs")));
     FString SkeletalMeshPath = Ctx.GetString(TEXT("skeletalMeshPath"));
@@ -3272,12 +3260,12 @@ REGISTER_RPC_HANDLER("animation.authoring.create_control_rig", "animation.author
             return true;
         }
 
-        // Use static factory method to create from skeletal mesh (UE 5.5+ only)
+        // Use static factory method to create from skeletal mesh
         ControlRigBP = UControlRigBlueprintFactory::CreateControlRigFromSkeletalMeshOrSkeleton(SkeletalMesh, bModularRig);
     }
     else
     {
-        // Create empty control rig at specified path (UE 5.5+ only)
+        // Create empty control rig at specified path
         ControlRigBP = UControlRigBlueprintFactory::CreateNewControlRigAsset(FullPath, bModularRig);
     }
 
@@ -3302,87 +3290,6 @@ REGISTER_RPC_HANDLER("animation.authoring.create_control_rig", "animation.author
     Result->SetBoolField(TEXT("modularRig"), bModularRig);
     Result->SetBoolField(TEXT("success"), true);
     Result->SetStringField(TEXT("message"), FString::Printf(TEXT("Control Rig '%s' created successfully"), *Name));
-    Ctx.SendSuccess(Result);
-#elif MCP_HAS_CONTROLRIG_BLUEPRINT
-    // Factory static methods not available in UE 5.1-5.4 (header is in Private folder)
-    // Use McpCreateControlRigBlueprint() from AssetUtils as fallback
-    FString Name = Ctx.GetString(TEXT("name"));
-    FString Path = NormalizeContentAssetPath(Ctx.GetString(TEXT("path"), TEXT("/Game/ControlRigs")));
-    FString SkeletalMeshPath = Ctx.GetString(TEXT("skeletalMeshPath"));
-
-    if (Name.IsEmpty())
-    {
-        Ctx.SendError(TEXT("MISSING_NAME"), TEXT("Name is required"));
-        return true;
-    }
-
-    FString FullPath = Path / Name;
-
-    // Create Control Rig Blueprint using FKismetEditorUtilities (works in all UE 5.x versions).
-    // The destination is composed through the checked helper rather than by bare concatenation:
-    // CreatePackage logs at Fatal (UObjectGlobals.cpp:1094-1096) for a name containing "//" - a
-    // verbosity compiled out in no configuration - so an unvalidated `name` did not fail the call,
-    // it ended the editor PROCESS and every unsaved package in it (measured on board
-    // B-foliage-add-type-name-with-slash-kills-the-editor). Unlike create_pose_library below,
-    // this branch resolves nothing before the composition, so a bad `name` here reached the Fatal
-    // with no earlier refusal to intercept it - which is also why the regression test drives
-    // create_pose_library and not this verb.
-    FString FullPackageName;
-    FString PathError;
-    if (!PinWrightComposeAssetPackagePath(Path, Name, FullPackageName, PathError))
-    {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"),
-            FString::Printf(TEXT("%s Pass a bare asset name and choose the folder with path "
-                                 "(default /Game/ControlRigs)."), *PathError));
-        return true;
-    }
-
-    // Create the package
-    UPackage* Package = CreatePackage(*FullPackageName);
-    if (!Package)
-    {
-        Ctx.SendError(TEXT("PACKAGE_CREATE_FAILED"), FString::Printf(TEXT("Failed to create package: %s"), *FullPackageName));
-        return true;
-    }
-
-    Package->FullyLoad();
-
-    // Create the Control Rig Blueprint using FKismetEditorUtilities
-    UControlRigBlueprint* ControlRigBP = Cast<UControlRigBlueprint>(
-        FKismetEditorUtilities::CreateBlueprint(
-            UControlRig::StaticClass(),
-            Package,
-            *Name,
-            BPTYPE_Normal,
-            UControlRigBlueprint::StaticClass(),
-            URigVMBlueprintGeneratedClass::StaticClass(),
-            NAME_None));
-
-    if (!ControlRigBP)
-    {
-        Ctx.SendError(TEXT("CREATION_FAILED"), TEXT("Failed to create Control Rig Blueprint"));
-        return true;
-    }
-
-    // Set the target skeleton if provided (via skeletal mesh)
-    if (!SkeletalMeshPath.IsEmpty())
-    {
-        USkeletalMesh* SkeletalMesh = AnimationAuthoringHelpers::LoadSkeletalMeshFromPathAnim(SkeletalMeshPath);
-        if (SkeletalMesh && SkeletalMesh->GetSkeleton())
-        {
-            USkeletalMesh* PreviewMesh = SkeletalMesh->GetSkeleton()->GetPreviewMesh();
-            if (PreviewMesh)
-            {
-                ControlRigBP->SetPreviewMesh(PreviewMesh);
-            }
-        }
-    }
-
-    TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
-    Result->SetStringField(TEXT("assetPath"), ControlRigBP->GetPathName());
-    Result->SetBoolField(TEXT("modularRig"), false);  // Not supported in fallback
-    Result->SetBoolField(TEXT("success"), true);
-    Result->SetStringField(TEXT("message"), FString::Printf(TEXT("Control Rig '%s' created successfully (UE 5.1-5.4 compatible mode)"), *Name));
     Ctx.SendSuccess(Result);
 #else
     Ctx.SendError(TEXT("NOT_SUPPORTED"), TEXT("Control Rig module not available"));

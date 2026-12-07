@@ -63,7 +63,7 @@ bool FWidgetWrapPreservesGrandparentSlotTest::RunTest(const FString& Parameters)
     // handler's ForEachSourceWidget loop calls EnsureWidgetVariableGuid which
     // ensureAlways-fails on any source widget missing a GUID entry. Register
     // these two here; the handler registers the new wrapper itself.
-    // UE 5.4/5.5 has no OnVariableAdded / GUID map (and no such ensure), so the
+    // UE 5.5 has no OnVariableAdded / GUID map (and no such ensure), so the
     // pre-registration is a clean no-op there.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     WidgetBP->OnVariableAdded(Root->GetFName());

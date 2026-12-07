@@ -9,9 +9,7 @@
 #include "Dom/JsonValue.h"
 
 #include "TestAssetDumpNumericFixture.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 #include "TestAssetDumpOptionalFixture.h"
-#endif
 #include "Engine/Texture2D.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
@@ -232,10 +230,9 @@ bool FAssetDumpLazyObjectRefTest::RunTest(const FString& Parameters)
 }
 
 // ============================================================================
-// Optional set / unset (UE 5.5+)
+// Optional set / unset
 // ============================================================================
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetDumpOptionalSetTest,
     "PinWright.utils.asset_dump_numeric_and_smartptr.OptionalSet",
@@ -281,7 +278,6 @@ bool FAssetDumpOptionalUnsetTest::RunTest(const FString& Parameters)
     return true;
 }
 
-#endif // UE >= 5.5
 
 // ============================================================================
 // Transient walk-skip: BuildClassPropertyJson must omit Transient UPROPERTYs

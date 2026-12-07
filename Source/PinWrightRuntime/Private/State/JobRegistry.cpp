@@ -2,7 +2,6 @@
 
 #include "State/JobRegistry.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "Handlers/ErrorCodes.h"
 #include "Utils/JobMonitorLog.h"
 #include "Misc/Guid.h"

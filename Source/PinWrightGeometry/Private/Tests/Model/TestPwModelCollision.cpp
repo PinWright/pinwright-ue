@@ -36,7 +36,6 @@
 //      reverse: its points are stored verbatim, which only a point set larger than its own hull
 //      can distinguish from a re-hull.
 #include "Misc/AutomationTest.h"
-#include "Compat/EngineVersionCompat.h"
 
 #include "Model/PwModelAst.h"
 #include "Model/PwModelCollision.h"
@@ -793,14 +792,9 @@ bool FPwModelCollisionAutoTest::RunTest(const FString& Parameters)
 
     // The derived method vocabulary matches the spec's list.
     const TArray<FString>& Methods = PwModelCollisionNames::AutoMethodNames();
-    // AutoMethodNames() is derived from EGeometryScriptCollisionGenerationMethod at runtime, so
-    // the vocabulary size follows the engine: UE 5.4 added LevelSets as an eighth method, 5.3 has
-    // seven. Pinned per engine so a silently dropped method is still caught on both.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+    // AutoMethodNames() is derived from EGeometryScriptCollisionGenerationMethod at runtime;
+    // pinned so a silently dropped method is caught.
     TestEqual(TEXT("eight generation methods"), Methods.Num(), 8);
-#else
-    TestEqual(TEXT("seven generation methods"), Methods.Num(), 7);
-#endif
     TestTrue(*FString::Printf(TEXT("convex_hulls is in [%s]"), *FString::Join(Methods, TEXT(", "))),
         Methods.Contains(FString(TEXT("convex_hulls"))));
     TestTrue(TEXT("min_volume_shapes snake_cases correctly"),

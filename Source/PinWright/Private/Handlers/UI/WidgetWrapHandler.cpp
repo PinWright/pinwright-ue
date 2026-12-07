@@ -296,14 +296,7 @@ REGISTER_RPC_HANDLER("widget.wrap", "widget",
         Ctx.SendError(ErrorCodes::ERR_INVALID_PROPERTY, PreflightError);
         return true;
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     UClass* const OldParentSlotClass = OldParent->GetSlotClass();
-#else
-    // UPanelWidget::GetSlotClass() is protected through UE 5.4. OriginalSlot was created by this
-    // same parent's AddChild, so its class IS what GetSlotClass() returns, and it is checked
-    // non-null above.
-    UClass* const OldParentSlotClass = OriginalSlot->GetClass();
-#endif
     if (!ValidateJsonObjectFields(OldParentSlotClass, WrapperSlotObj, PreflightError))
     {
         Ctx.SendError(ErrorCodes::ERR_INVALID_PROPERTY, PreflightError);
@@ -342,8 +335,7 @@ REGISTER_RPC_HANDLER("widget.wrap", "widget",
             // before undo restores that slot's original content, otherwise
             // discard cleanup could recurse into the caller's original child.
             // The null entries go first: that same reflected array accepts a
-            // JSON null, and ClearChildren removes through RemoveChildAt, which
-            // dereferences the entry before null-checking it on UE 5.3.
+            // JSON null, and ClearChildren removes through RemoveChildAt.
             RemoveNullPanelSlots(WrapperToDiscard);
             WrapperToDiscard->ClearChildren();
             WrapperToDiscard->RemoveFromParent();

@@ -15,10 +15,6 @@
 
 namespace PinWrightPackageDiskState
 {
-// Everything in this block is reachable only on the engine versions that carry the saved-hash
-// ledger. Guarding the whole block, rather than each helper, keeps a 5.3 host from compiling
-// helpers nothing can call.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 namespace
 {
     // Resolve the package's file the way the rest of AssetUtils does: both content extensions,
@@ -101,7 +97,6 @@ namespace
         return true;
     }
 }
-#endif
 
 bool ProbePackageDiskDivergence(UPackage* Package, FPackageDiskDivergence& OutState)
 {
@@ -114,13 +109,6 @@ bool ProbePackageDiskDivergence(UPackage* Package, FPackageDiskDivergence& OutSt
     }
     OutState.PackageName = Package->GetName();
 
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // UPackage::GetSavedHash / FPackageFileSummary::GetSavedHash arrived in UE 5.4. On 5.3 there
-    // is no ledger to read and no honest substitute, so the probe is not made at all — never a
-    // fabricated "not diverged", and never a refusal the host cannot justify.
-    OutState.UnprobedReason = TEXT("the package saved-hash ledger requires UE 5.4 or newer");
-    return false;
-#else
     if (Package == GetTransientPackage() || Package->HasAnyFlags(RF_Transient))
     {
         OutState.UnprobedReason = TEXT("the package is transient and has no file");
@@ -184,7 +172,6 @@ bool ProbePackageDiskDivergence(UPackage* Package, FPackageDiskDivergence& OutSt
     }
 
     return OutState.bDiverged;
-#endif
 }
 
 void AddPackageDiskStateJson(const TSharedPtr<FJsonObject>& Result,

@@ -21,10 +21,7 @@
 #include "AnimationRuntime.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/BodySetup.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
-// USkeletalBodySetup is declared in PhysicsEngine/PhysicsAsset.h on UE versions that lack the above header
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"

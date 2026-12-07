@@ -32,8 +32,8 @@
 #include "Dom/JsonValue.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/RendererSettings.h"
-// FSkeletalMeshLODInfo is only forward-declared through Engine/SkeletalMesh.h on UE 5.4;
-// SkinAuditResolveInfluenceLimit dereferences it to read BuildSettings.
+// FSkeletalMeshLODInfo's full definition: SkinAuditResolveInfluenceLimit dereferences it to
+// read BuildSettings.
 #include "Engine/SkinnedAssetCommon.h"
 #include "ReferenceSkeleton.h"
 #include "Rendering/SkeletalMeshLODModel.h"

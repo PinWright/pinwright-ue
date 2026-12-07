@@ -31,58 +31,17 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Engine.h"
-// Compat header, not the raw engine one: UE 5.3 does not define
-// UE_VERSION_NEWER_THAN_OR_EQUAL (used by the gate below); Compat back-fills it.
-#include "Compat/EngineVersionCompat.h"
 
 // GameFeatures support — conditional on the subsystem's public header being reachable,
 // which is true exactly when Build.cs soft-linked the GameFeatures module via
-// TryAddConditionalModule (it ships under Plugins/Runtime on 5.4+ and Plugins/Experimental
-// on 5.3; the probe finds both). Drives the namespace body.
+// TryAddConditionalModule. Drives the namespace body.
 #if __has_include("GameFeaturesSubsystem.h")
 #include "GameFeaturesSubsystem.h"
 #include "GameFeatureTypes.h"
 #define MCP_HAS_GAMEFEATURES 1
 
-// The FGameFeatureInfo struct and its ForEachGameFeature(TFunctionRef<void(FGameFeatureInfo&&)>)
-// enumerator were introduced in UE 5.4. On 5.3 the subsystem is equally live (it mounts,
-// initializes and scans built-ins) but exposes no enumerator at all — its own listing path
-// walks the PRIVATE GameFeaturePluginStateMachines map. Enumerating from exported public
-// API instead keeps game_features.list working identically on 5.3 rather than stubbing out
-// a capability the host actually has.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-#define MCP_GF_HAS_FOREACH 1
-#else
-#define MCP_GF_HAS_FOREACH 0
-#include "Interfaces/IPluginManager.h"
-#endif
-
 #else
 #define MCP_HAS_GAMEFEATURES 0
-#endif
-
-#if MCP_HAS_GAMEFEATURES && !MCP_GF_HAS_FOREACH
-namespace
-{
-    // GameFeaturePluginStatePrivate::LexToString() is declared in GameFeatureTypes.h but
-    // defined in the GameFeatures module's .cpp WITHOUT GAMEFEATURES_API, so calling it
-    // from this DLL is an LNK2019. GAME_FEATURE_PLUGIN_STATE_LIST is the public X-macro
-    // that LexToString itself is generated from, so expanding it here yields byte-identical
-    // state names (Installed/Registered/Loaded/Active/...) with no engine symbol to link.
-#define PW_GF_STATE_NAME(InEnum, InText) TEXT(#InEnum),
-    const TCHAR* const GGameFeatureStateNames[] = {
-        GAME_FEATURE_PLUGIN_STATE_LIST(PW_GF_STATE_NAME)
-    };
-#undef PW_GF_STATE_NAME
-
-    FString GameFeatureStateToString(EGameFeaturePluginState State)
-    {
-        const int32 Index = static_cast<int32>(State);
-        return (Index >= 0 && Index < UE_ARRAY_COUNT(GGameFeatureStateNames))
-            ? FString(GGameFeatureStateNames[Index])
-            : FString(TEXT("Unknown"));
-    }
-}
 #endif
 
 // ---- game_features.list ----
@@ -108,7 +67,6 @@ REGISTER_RPC_HANDLER("game_features.list", "game_features",
     }
 
     TArray<TSharedPtr<FJsonValue>> Plugins;
-#if MCP_GF_HAS_FOREACH
     GameFeatures->ForEachGameFeature([&Plugins](FGameFeatureInfo&& Info)
     {
         TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
@@ -118,33 +76,6 @@ REGISTER_RPC_HANDLER("game_features.list", "game_features",
         Entry->SetBoolField(TEXT("loadedAsBuiltIn"), Info.bLoadedAsBuiltIn);
         Plugins.Add(MakeShared<FJsonValueObject>(Entry));
     });
-#else
-    // UE 5.3 rebuild of the same list from exported public API. GetPluginURLByName consults
-    // the subsystem's authoritative GF name->URL map (GameFeaturePluginNameToPathMap), so a
-    // discovered plugin that resolves is exactly a Game Feature plugin the subsystem tracks
-    // and every ordinary plugin is rejected — the same membership ForEachGameFeature walks.
-    // GetPluginState(URL) then reports that plugin's live lifecycle state.
-    for (const TSharedRef<IPlugin>& Plugin : IPluginManager::Get().GetDiscoveredPlugins())
-    {
-        FString PluginURL;
-        if (!GameFeatures->GetPluginURLByName(Plugin->GetName(), PluginURL))
-        {
-            continue;
-        }
-
-        TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
-        Entry->SetStringField(TEXT("name"), Plugin->GetName());
-        Entry->SetStringField(TEXT("url"), PluginURL);
-        Entry->SetStringField(TEXT("state"),
-            GameFeatureStateToString(GameFeatures->GetPluginState(PluginURL)));
-        // FGameFeatureInfo::bLoadedAsBuiltIn has no 5.3 counterpart. The URL protocol carries
-        // the same distinction without inventing state: the built-in scan registers plugins
-        // under the file: protocol, while remotely-installed ones use installbundle:.
-        Entry->SetBoolField(TEXT("loadedAsBuiltIn"),
-            UGameFeaturesSubsystem::GetPluginURLProtocol(PluginURL) == EGameFeaturePluginProtocol::File);
-        Plugins.Add(MakeShared<FJsonValueObject>(Entry));
-    }
-#endif
 
     TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
     Resp->SetArrayField(TEXT("plugins"), Plugins);

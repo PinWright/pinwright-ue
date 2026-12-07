@@ -99,11 +99,7 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 
 #include "AssetCompilingManager.h"
-// UE 5.4 split IAssetCompilingManager out of AssetCompilingManager.h into its own header. On
-// 5.3 the interface is declared inside AssetCompilingManager.h (included above).
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "IAssetCompilingManager.h"
-#endif
 
 
 
@@ -285,19 +281,7 @@ namespace PinWrightSequencerBake
         {
             return nullptr;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         return Cast<UMovieSceneControlRigParameterSection>(Track->GetSectionToKey(ControlName));
-#else
-        // The control-specific overload arrived in 5.5. Older Control Rig tracks expose
-        // one section-to-key for the track, which is the section BakeControlRigSpace uses.
-        UMovieSceneControlRigParameterSection* Section =
-            Cast<UMovieSceneControlRigParameterSection>(Track->GetSectionToKey());
-        if (!Section && Track->GetAllSections().Num() > 0)
-        {
-            Section = Cast<UMovieSceneControlRigParameterSection>(Track->GetAllSections()[0]);
-        }
-        return Section;
-#endif
     }
 
     static bool BakeParseRigElementType(const FString& TypeName, ERigElementType& OutType)
@@ -319,12 +303,10 @@ namespace PinWrightSequencerBake
         {
             OutType = ERigElementType::Reference;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         else if (TypeName.Equals(TEXT("Socket"), ESearchCase::IgnoreCase))
         {
             OutType = ERigElementType::Socket;
         }
-#endif
         else
         {
             return false;
@@ -382,9 +364,7 @@ namespace PinWrightSequencerBake
         switch (Type)
         {
         case ERigControlType::Float:            return 1;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         case ERigControlType::ScaleFloat:       return 1;
-#endif
         case ERigControlType::Vector2D:         return 2;
         case ERigControlType::Position:
         case ERigControlType::Scale:
@@ -872,9 +852,7 @@ REGISTER_RPC_HANDLER("sequencer.bake_to_controlrig", "sequencer",
     UAnimSeqExportOption* ExportOptions = NewObject<UAnimSeqExportOption>(GetTransientPackage());
     const FMovieSceneBindingProxy BindingProxy(BindingGuid, Sequence);
 
-    // The 7-argument overload is the one every supported engine version has: bResetControls
-    // arrived on 5.4 with a default of true, which is also 5.3's fixed behaviour, so omitting
-    // it keeps one call site and one behaviour across 5.3-5.8.
+    // The 7-argument overload: bResetControls keeps its default of true.
     const bool bEngineReportedSuccess = UControlRigSequencerEditorLibrary::BakeToControlRig(
         World, Sequence, RigClass, ExportOptions, bReduceKeys, static_cast<float>(Tolerance), BindingProxy);
 
@@ -955,13 +933,8 @@ REGISTER_RPC_HANDLER("sequencer.bake_to_controlrig", "sequencer",
 // ============================================================================
 // sequencer.bake_control_space
 // ============================================================================
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-#define PINWRIGHT_BAKE_CONTROL_SPACE_TYPE_PARAM \
-    RPC_PARAM_REQ("targetSpaceType", "string", "Rig element type: Bone, Null, Control, or Reference")
-#else
 #define PINWRIGHT_BAKE_CONTROL_SPACE_TYPE_PARAM \
     RPC_PARAM_REQ("targetSpaceType", "string", "Rig element type: Bone, Null, Control, Reference, or Socket")
-#endif
 REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
     "Bake one Control Rig control into a target parent space over a display-frame range while "
     "preserving evaluated world motion. Requires the requested Level Sequence to "
@@ -1043,11 +1016,7 @@ REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
     ERigElementType TargetType = ERigElementType::None;
     if (!BakeParseRigElementType(TargetSpaceType, TargetType))
     {
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        const TCHAR* ExpectedTypes = TEXT("Bone, Null, Control, or Reference");
-#else
         const TCHAR* ExpectedTypes = TEXT("Bone, Null, Control, Reference, or Socket");
-#endif
         Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
             FString::Printf(TEXT("Unknown targetSpaceType '%s'; expected %s."),
                 *TargetSpaceType, ExpectedTypes));
@@ -1142,16 +1111,16 @@ REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
             const FRigTransformElement* Element =
                 Hierarchy->Find<FRigTransformElement>(TransformKey);
             if (Element &&
-                MCP_RIG_TRANSFORM_IS_DIRTY(Element, ERigTransformType::CurrentLocal) &&
-                MCP_RIG_TRANSFORM_IS_DIRTY(Element, ERigTransformType::CurrentGlobal))
+                Element->GetDirtyState().IsDirty(ERigTransformType::CurrentLocal) &&
+                Element->GetDirtyState().IsDirty(ERigTransformType::CurrentGlobal))
             {
                 InvalidElement = Element;
                 break;
             }
         }
         const bool bOffsetInvalid =
-            MCP_RIG_CONTROL_OFFSET_IS_DIRTY(ControlElement, ERigTransformType::CurrentLocal) &&
-            MCP_RIG_CONTROL_OFFSET_IS_DIRTY(ControlElement, ERigTransformType::CurrentGlobal);
+            ControlElement->GetOffsetDirtyState().IsDirty(ERigTransformType::CurrentLocal) &&
+            ControlElement->GetOffsetDirtyState().IsDirty(ERigTransformType::CurrentGlobal);
         if (!InvalidElement && !bOffsetInvalid)
         {
             return true;
@@ -1248,11 +1217,7 @@ REGISTER_RPC_HANDLER("sequencer.bake_control_space", "sequencer",
     TArray<FName> ControlsToBake;
     ControlsToBake.Add(ControlName);
     const bool bEngineReportedSuccess = UControlRigSequencerEditorLibrary::BakeControlRigSpace(
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        Sequence, Rig, ControlsToBake, Settings, ESequenceTimeUnit::DisplayRate);
-#else
         Sequence, Rig, ControlsToBake, Settings, EMovieSceneTimeUnit::DisplayRate);
-#endif
     const FBakeControlSpaceKeyStats Attempted = BakeMeasureControlSpaceKeys(
         Section, ControlName, StartTick, EndTick);
 
@@ -1364,8 +1329,8 @@ REGISTER_RPC_HANDLER("sequencer.export_anim_sequence", "sequencer",
         RPC_PARAM_OPT("bindingId", "string", "Alias for binding"),
         RPC_PARAM_REQ("outAssetPath", "path", "Destination AnimSequence asset path, e.g. /Game/Anims/A_Baked"),
         RPC_PARAM_OPT("overwrite", "bool", "Rewrite an existing asset at outAssetPath (default false)"),
-        RPC_PARAM_OPT("startFrame", "integer", "First display-rate frame to export; requires endFrame. UE 5.5+ only"),
-        RPC_PARAM_OPT("endFrame", "integer", "Last display-rate frame to export; requires startFrame. UE 5.5+ only"),
+        RPC_PARAM_OPT("startFrame", "integer", "First display-rate frame to export; requires endFrame"),
+        RPC_PARAM_OPT("endFrame", "integer", "Last display-rate frame to export; requires startFrame"),
         RPC_PARAM_OPT("save", "bool", "Write the asset to disk (default true)")
     ))
 {
@@ -1473,17 +1438,6 @@ REGISTER_RPC_HANDLER("sequencer.export_anim_sequence", "sequencer",
             FString::Printf(TEXT("endFrame (%g) must be greater than startFrame (%g)."), EndFrame, StartFrame));
         return true;
     }
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    if (bHasStart)
-    {
-        // UAnimSeqExportOption gained bUseCustomTimeRange / CustomStartFrame / CustomEndFrame /
-        // CustomDisplayRate in 5.5. On 5.3 and 5.4 the exporter always covers the sequence's
-        // playback range, and there is no way to narrow it - so a requested range is refused
-        // rather than silently widened to the whole sequence.
-        Ctx.SendUnsupportedEngineVersion(TEXT("5.5"), TEXT("a custom export frame range (startFrame/endFrame)"));
-        return true;
-    }
-#endif
 
     const bool bOverwrite = Ctx.GetBool(TEXT("overwrite"), false);
     const bool bSave = Ctx.GetBool(TEXT("save"), true);
@@ -1534,7 +1488,6 @@ REGISTER_RPC_HANDLER("sequencer.export_anim_sequence", "sequencer",
     }
 
     UAnimSeqExportOption* ExportOptions = NewObject<UAnimSeqExportOption>(GetTransientPackage());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     if (bHasStart)
     {
         ExportOptions->bUseCustomTimeRange = true;
@@ -1544,7 +1497,6 @@ REGISTER_RPC_HANDLER("sequencer.export_anim_sequence", "sequencer",
         // rate or the exported span silently shifts.
         ExportOptions->CustomDisplayRate = MovieScene->GetDisplayRate();
     }
-#endif
 
     // SetSkeleton (inside ExportAnimSequence) calls TryCancelAsyncTasks, which on 5.6/5.7 holds the
     // compressed-data READ scope across FRequestOwner::Cancel while the compression task itself needs

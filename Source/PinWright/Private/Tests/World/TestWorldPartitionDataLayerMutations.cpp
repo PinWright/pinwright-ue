@@ -17,22 +17,13 @@
 #include "Tests/TestSkipReporting.h"
 #include "Tests/TestUtils.h"
 #include "Tests/TestWorldUtils.h"
-#if __has_include("DataLayer/DataLayerEditorSubsystem.h")
-#  include "DataLayer/DataLayerEditorSubsystem.h"
-#elif __has_include("WorldPartition/DataLayer/DataLayerEditorSubsystem.h")
-#  include "WorldPartition/DataLayer/DataLayerEditorSubsystem.h"
-#endif
+#include "DataLayer/DataLayerEditorSubsystem.h"
 #include "WorldPartition/DataLayer/DataLayerManager.h"
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 #include "WorldPartition/DataLayer/DataLayerInstancePrivate.h"
 #include "WorldPartition/DataLayer/WorldDataLayers.h"
-// IDataLayerInstanceProvider and the external-data-layer instance type both arrive in UE 5.4;
-// only the cleanup test's mixed removable/unremovable half uses them, and that half is compiled
-// out below on 5.3.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "WorldPartition/DataLayer/DataLayerInstanceProviderInterface.h"
 #include "WorldPartition/DataLayer/ExternalDataLayerInstance.h"
-#endif
 
 namespace WorldPartitionDataLayerMutationTests
 {
@@ -69,13 +60,7 @@ namespace WorldPartitionDataLayerMutationTests
                 .CreateNavigation(false)
                 .CreateAISystem(false)
                 .CreateWorldPartition(true);
-            // FWorldInitializationValues::EnableWorldPartitionStreaming arrived in UE 5.4, with the
-            // WorldInitializationValues.h split; on 5.3 there is no init-time lever and a World
-            // Partition world is always created with streaming on. Nothing here plays the world,
-            // so the difference is inert for a data-layer fixture.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
             InitializationValues.EnableWorldPartitionStreaming(false);
-#endif
             World = UWorld::CreateWorld(EWorldType::Editor, /*bInformEngineOfWorld=*/false,
                 FName(*FixtureName), Package, /*bAddToRoot=*/true, ERHIFeatureLevel::Num, &InitializationValues);
             if (!Test.TestNotNull(TEXT("transient World Partition world was created"), World))
@@ -220,7 +205,7 @@ bool FWorldPartitionTransientDataLayerMutationTest::RunTest(const FString& Param
         Fixture.World->GetDataLayerManager()->GetDataLayerInstance(DataLayerInstanceName));
 
     bool bFoundRemovedLayerByPath = false;
-    Fixture.WorldDataLayers->MCP_FOR_EACH_DATA_LAYER_INSTANCE(
+    Fixture.WorldDataLayers->ForEachDataLayerInstance(
         [&DataLayerPath, &bFoundRemovedLayerByPath](UDataLayerInstance* LayerInstance)
         {
             if (LayerInstance && LayerInstance->GetPathName() == DataLayerPath)
@@ -417,18 +402,6 @@ bool FWorldPartitionCleanupDataLayerReadbackContractTest::RunTest(const FString&
         TestEqual(TEXT("cleanup failed array is empty"), Failed->Num(), 0);
     }
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // The mixed removable/unremovable half needs an instance the engine refuses to remove, and on
-    // 5.3 no such instance exists: UDataLayerInstance::CanBeRemoved, UExternalDataLayerInstance and
-    // IDataLayerInstanceProvider all arrive in UE 5.4. The handler's partial-failure branch is
-    // compiled out on 5.3 for the same reason (Handlers/World/WorldPartitionHandler.cpp), so there
-    // is nothing here to assert. Marked rather than silently green.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("unremovable-data-layer-requires-5.4"),
-        TEXT("UDataLayerInstance::CanBeRemoved and UExternalDataLayerInstance arrived in UE 5.4; "
-             "on 5.3 no data layer instance can be engine-refused, so ERR_DELETE_PARTIAL is "
-             "unreachable."));
-    return true;
-#else
     const FName RemovableName(*FString::Printf(TEXT("RemovableInvalidDataLayer_%s"), *Fixture.FixtureGuid));
     UDataLayerInstance* RemovableInvalid = NewObject<UDataLayerInstance>(
         Fixture.WorldDataLayers, UDataLayerInstance::StaticClass(), RemovableName, RF_Transactional);
@@ -518,5 +491,4 @@ bool FWorldPartitionCleanupDataLayerReadbackContractTest::RunTest(const FString&
         bUnremovableStillPresent);
 
     return true;
-#endif // UE_VERSION_OLDER_THAN(5, 4, 0)
 }

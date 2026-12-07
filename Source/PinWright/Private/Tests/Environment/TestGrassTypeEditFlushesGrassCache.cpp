@@ -7,9 +7,9 @@
 // cache, ALandscapeProxy::FoliageCache.CachedGrassComps, keyed on a struct that carries
 // the grass type POINTER and the variety COUNT but none of the values inside an
 // FGrassVariety. Editing GrassDensity or GrassMesh therefore leaves every cached key equal
-// to itself. From UE 5.4 the engine stopped compensating for that:
-// ULandscapeGrassType::PostEditChangeProperty flushed the consumers' grass on 5.3 and only
-// invalidates a summary + recomputes StateHash from 5.4 on. So the asset on disk was
+// to itself, and the engine does not compensate for that:
+// ULandscapeGrassType::PostEditChangeProperty only invalidates a summary and recomputes
+// StateHash. So the asset on disk was
 // correct, every verb reported success, and the renderer kept the old grass — measured at
 // a fixed pose as meanLuminance 0.4444 -> 0.4439 for the edit (i.e. not at all) and
 // 0.4439 -> 0.4287 once `grass.FlushCache` was issued by hand.
@@ -115,15 +115,7 @@ static ULandscapeGrassType* CreateGrassTypeAssetForGrassFlushTest(const FString&
     {
         return nullptr;
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     GrassType->GrassVarieties.AddDefaulted();
-#else
-    // FGrassVariety is declared without LANDSCAPE_API before UE 5.4, so its out-of-line
-    // default constructor is not exported; the generated StaticStruct IS, and
-    // InitializeStruct runs the same constructor through the Landscape module.
-    FGrassVariety& Variety = GrassType->GrassVarieties[GrassType->GrassVarieties.AddZeroed()];
-    FGrassVariety::StaticStruct()->InitializeStruct(&Variety);
-#endif
     FAssetRegistryModule::AssetCreated(GrassType);
     return GrassType;
 }
@@ -337,7 +329,7 @@ static void AssertGrassMapsSurvivedForGrassFlushTest(FAutomationTestBase& Test,
 // the test does not additionally depend on the resolver's array-subscript support.
 //
 // DIFFERENTIAL PROOF: against the pre-fix handler the seeded entry survives the write (the
-// engine's 5.4+ PostEditChangeProperty touches only the grass-type summary and StateHash)
+// engine's PostEditChangeProperty touches only the grass-type summary and StateHash)
 // and no consumerRefresh block is emitted at all, so every assertion below fails while
 // property.set still answers applied: true.
 // ============================================================================

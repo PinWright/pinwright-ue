@@ -28,8 +28,7 @@ public class PinWrightChooser : ModuleRules
         // Chooser enabled.
         string ChooserDir = FindEnginePluginDir(EngineDir, "Chooser", new string[]
         {
-            "Plugins",                               // UE 5.5-5.8
-            Path.Combine("Plugins", "Experimental")  // UE 5.3-5.4
+            "Plugins"
         });
 
         if (string.IsNullOrEmpty(ChooserDir))
@@ -65,21 +64,13 @@ public class PinWrightChooser : ModuleRules
             "AssetRegistry",            // FAssetRegistryModule::AssetCreated in ChooserAuthoringHandler.cpp
             "EditorScriptingUtilities"  // UEditorAssetLibrary via Tests/TestUtils.h
         });
-
-        // FInstancedStruct (chooser column/result storage) lives in the standalone
-        // StructUtils plugin module on UE 5.4 and earlier; from UE 5.5 it merged into
-        // CoreUObject, so the separate module must NOT be linked there.
-        if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion <= 4)
-        {
-            PrivateDependencyModuleNames.Add("StructUtils");
-        }
     }
 
     /// <summary>
     /// Resolves an optional engine plugin's root directory, or returns an empty string when the
     /// engine does not ship it. Reuses the main PinWright module's TryAddConditionalModule probe
     /// idiom (Path.GetFullPath(Target.RelativeEnginePath) plus Directory/File.Exists over explicit
-    /// layouts, then a bounded recursive fallback): the verified UE 5.3-5.8 layouts are checked
+    /// layouts, then a bounded recursive fallback): the verified layouts are checked
     /// first, and the fallback keeps a custom engine that relocated the plugin from tripping the
     /// guard, since a false negative here would break a build that works today.
     /// </summary>

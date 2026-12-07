@@ -10,7 +10,6 @@
 #include "CoreMinimal.h"
 #include "CoreGlobals.h"
 #include "Application/ThrottleManager.h"
-#include "Compat/EngineVersionCompat.h"
 #include "BlueprintModes/WidgetBlueprintApplicationModes.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
@@ -191,7 +190,7 @@ namespace WidgetDesignerCaptureInternal
             SelectedActors && SelectedActors->GetElementSelectionSet();
 
         FDesignerCaptureReadinessState State;
-        State.bEditorLoadingPackage = MCP_IS_EDITOR_LOADING_PACKAGE;
+        State.bEditorLoadingPackage = UE::GetIsEditorLoadingPackage();
         State.bEditorSelectionSetAvailable = bEditorSelectionSetAvailable;
         return IsDesignerCaptureReady(State, OutError);
     }

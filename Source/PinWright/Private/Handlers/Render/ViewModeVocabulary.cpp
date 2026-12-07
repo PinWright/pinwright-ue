@@ -107,14 +107,7 @@ namespace
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
         { VMI_VisualizeMegaLights,        &FEditorViewportClient::CurrentMegaLightsVisualizationMode,       TEXT("a MegaLights visualization target (MegaLights Visualization menu)") },
 #endif
-        // UE 5.3 already spells the view mode VMI_VisualizeSubstrate but still carries the
-        // pre-rename viewport-client member CurrentStrataVisualizationMode; 5.4 renamed the member
-        // to match. Same companion, two spellings.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         { VMI_VisualizeSubstrate,         &FEditorViewportClient::CurrentSubstrateVisualizationMode,        TEXT("a Substrate visualization target (Substrate Visualization menu)") },
-#else
-        { VMI_VisualizeSubstrate,         &FEditorViewportClient::CurrentStrataVisualizationMode,           TEXT("a Substrate visualization target (Substrate Visualization menu)") },
-#endif
         { VMI_VisualizeGroom,             &FEditorViewportClient::CurrentGroomVisualizationMode,            TEXT("a Groom visualization target (Groom Visualization menu)") },
         { VMI_VisualizeVirtualShadowMap,  &FEditorViewportClient::CurrentVirtualShadowMapVisualizationMode, TEXT("a Virtual Shadow Map visualization target") },
         // The Virtual Texture view mode and its viewport-client member both arrived in UE 5.6;

@@ -29,13 +29,8 @@
 // FMeshMergingSettings concrete definition. NOTE: the Engine/MeshMerging.h umbrella only
 // pulls these settings headers in under UE_ENABLE_INCLUDE_ORDER_DEPRECATED_IN_5_5 (off in
 // 5.7's modern include order), so include the concrete header directly — IMeshMergeUtilities.h
-// only forward-declares FMeshMergingSettings. The header split out of Engine/MeshMerging.h
-// in UE 5.5; on 5.3/5.4 the concrete struct still lives in the Engine umbrella header.
-#if __has_include("MeshMerge/MeshMergingSettings.h")
+// only forward-declares FMeshMergingSettings.
 #include "MeshMerge/MeshMergingSettings.h"
-#else
-#include "Engine/MeshMerging.h"
-#endif
 #include "Components/StaticMeshComponent.h"
 #include "Components/PrimitiveComponent.h"
 #include "Engine/StaticMesh.h"

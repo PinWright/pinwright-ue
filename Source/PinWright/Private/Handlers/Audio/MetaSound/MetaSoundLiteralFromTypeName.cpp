@@ -567,23 +567,7 @@ namespace PinWright::MetaSound
             return;
         }
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        // FMetasoundFrontendLiteral::GetArrayNum() is a UE 5.4 addition; on 5.3 the count comes
-        // from whichever typed getter accepts this literal.
-        TArray<bool> AsBools;
-        TArray<int32> AsInts;
-        TArray<float> AsFloats;
-        TArray<FString> AsStrings;
-        const int32 ArrayNum =
-              Literal.TryGet(AsBools)   ? AsBools.Num()
-            : Literal.TryGet(AsInts)    ? AsInts.Num()
-            : Literal.TryGet(AsFloats)  ? AsFloats.Num()
-            : Literal.TryGet(AsStrings) ? AsStrings.Num()
-            : 0;
-        Out->SetNumberField(TEXT("arrayNum"), ArrayNum);
-#else
         Out->SetNumberField(TEXT("arrayNum"), Literal.GetArrayNum());
-#endif
     }
 }
 

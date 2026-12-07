@@ -186,7 +186,7 @@ static UObject *CreateBlendSpaceAsset(const FString &AssetName,
 // a protected array with a const-only GetBlendParameter accessor — so the values
 // are written through the shared AnimationAuthoringHelpers::GetBlendParametersForWrite
 // reflection helper (single-sourced with create_blend_space_1d/_2d). It works on
-// UE 5.3-5.7 because UBlendSpace::BlendParameters has existed throughout
+// UE 5.5-5.7 because UBlendSpace::BlendParameters has existed throughout
 // (UBlendSpace1D derives from UBlendSpace, so a single reflection write covers
 // both 1D and 2D).
 static bool ApplyBlendSpaceConfiguration(UObject *BlendSpaceAsset,

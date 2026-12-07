@@ -1178,7 +1178,11 @@ still open with `# `)
 - **Contract** None.
 
 ### D-96 Two dead `#else` branches diverged, and only one of them says it is dead
-**Owner** — · **Status** CONFIRMED
+**Owner** — · **Status** RESOLVED 2026-12-07 (UE 5.3/5.4 drop)
+- **Resolution** Dropping UE 5.3 and 5.4 removed both `#else` fallbacks: `Mirror` and `Stretch` now
+  call `ScaleMesh(..., bFixOrientationForNegativeScale=true)` unguarded, so no dead branch remains
+  and no backport can revive one. The line references below describe the tree before the drop.
+
 `Source/PinWrightGeometry/Private/Handlers/Geometry/GeometryOps_Boolean.cpp:374-387` (`Mirror`) vs
 `Source/PinWrightGeometry/Private/Handlers/Geometry/GeometryOps_Modeling.cpp:1649-1666` (`Stretch`)
 - **Wrong** Both guards now read `#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)` (`:370` and `:1646`),

@@ -12,12 +12,7 @@
 
 #include "AssetCompilingManager.h"
 #include "AssetRegistry/AssetRegistryModule.h"
-// UE 5.4 split IAssetCompilingManager out of AssetCompilingManager.h into its own header.
-// On 5.3 the interface is declared inside AssetCompilingManager.h (included above) and the
-// standalone header does not exist.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "IAssetCompilingManager.h"
-#endif
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/AnimSequence.h"

@@ -59,7 +59,6 @@
 // other direction - it proves the failure is specifically the empty-result refusal and not some
 // unrelated breakage, because turning that one option on turns the same call green.
 #include "Misc/AutomationTest.h"
-#include "Compat/EngineVersionCompat.h"
 
 #include "Dispatch/RpcDispatcher.h"
 #include "Dom/JsonObject.h"
@@ -87,21 +86,11 @@ namespace
 // Uniquely prefixed: this module builds with bUseUnity = true, so an anonymous-namespace helper
 // with a common name would collide with a sibling test TU once Unity merges them.
 
-// The engine's own wording for the boolean refusal these tests provoke, pinned per engine.
-// UE 5.4 added FGeometryScriptMeshBooleanOptions::bAllowEmptyResult and rewrote the message to
-// name the empty result and the new option; 5.3 has neither concept and emits only the generic
-// failure (GeometryScriptingCore MeshBooleanFunctions.cpp:85 in both trees). Each engine asserts
-// the text it actually emits rather than a lowest-common-denominator substring that would weaken
-// the 5.4+ check.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+// The engine's own wording for the boolean refusal these tests provoke: it names the empty
+// result and the bAllowEmptyResult option (GeometryScriptingCore MeshBooleanFunctions.cpp:85).
 const TCHAR* const GeomBoolFailTest_EngineRefusalText =
     TEXT("Boolean operation failed due to an empty result");
 const TCHAR* const GeomBoolFailTest_EngineRefusalFragment = TEXT("empty result");
-#else
-const TCHAR* const GeomBoolFailTest_EngineRefusalText =
-    TEXT("BooleanUnion: Boolean operation failed");
-const TCHAR* const GeomBoolFailTest_EngineRefusalFragment = TEXT("Boolean operation failed");
-#endif
 
 UDynamicMesh* GeomBoolFailTest_NewBox(const FVector& Center, double Dimension)
 {
@@ -164,12 +153,9 @@ bool FGeometryBooleanEnclosedSubtractFailsTest::RunTest(const FString& Parameter
     TestTrue(TEXT("the message names the operation"), Op.ErrorMessage.Contains(TEXT("Subtract")));
     TestTrue(TEXT("the message carries the engine's own diagnosis"),
         Op.ErrorMessage.Contains(GeomBoolFailTest_EngineRefusalFragment));
-    // The remedy half exists only from UE 5.4: it names the Allow Empty Result option, which 5.3
-    // does not have, and 5.3's message accordingly offers none.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+    // The remedy half names the Allow Empty Result option.
     TestTrue(TEXT("the message carries the engine's own remedy"),
         Op.ErrorMessage.Contains(TEXT("Allow Empty Result")));
-#endif
 
     // FailIn, not Fail: the before-counts recorded before the engine ran must survive the
     // failure, because they are what prove the target was left alone.
@@ -199,25 +185,11 @@ bool FGeometryBooleanAllowEmptyResultTest::RunTest(const FString& Parameters)
         Target, FTransform::Identity, Tool, FTransform::Identity,
         EGeometryScriptBooleanOperation::Subtract, Params);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("with allowEmptyResult the same boolean succeeds"), Op.bSuccess);
     TestEqual(TEXT("no error code is set"), Op.ErrorCode, FString());
     TestEqual(TEXT("the result really is empty"), Op.TrianglesAfter, 0);
     TestTrue(TEXT("emptying the mesh counts as a change"), Op.bChanged);
     TestEqual(TEXT("the target mesh really was emptied"), Target->GetTriangleCount(), 0);
-#else
-    // FGeometryScriptMeshBooleanOptions::bAllowEmptyResult arrived in UE 5.4; 5.3 always refuses
-    // an empty result. GeometryOps::Boolean therefore rejects the request by name instead of
-    // serving the opposite behaviour under a success, and the target must be untouched.
-    TestFalse(TEXT("allowEmptyResult is refused on an engine that cannot honour it"), Op.bSuccess);
-    TestEqual(TEXT("with UNSUPPORTED_ENGINE_VERSION"),
-        Op.ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-    TestTrue(TEXT("and the message names the option and the version that added it"),
-        Op.ErrorMessage.Contains(TEXT("bAllowEmptyResult"))
-        && Op.ErrorMessage.Contains(TEXT("5.4")));
-    TestTrue(TEXT("and the target mesh is left exactly as it was"),
-        Target->GetTriangleCount() > 0);
-#endif
 
     return true;
 }
@@ -316,19 +288,8 @@ bool FGeometryBooleanTrimEmptyResultFailsTest::RunTest(const FString& Parameters
         const GeometryOps::FOpResult AllowOp = GeometryOps::Trim(
             AllowTarget, FTransform::Identity, AllowTool, FTransform::Identity, AllowParams);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         TestTrue(TEXT("with allowEmptyResult the same trim succeeds"), AllowOp.bSuccess);
         TestEqual(TEXT("and empties the mesh"), AllowTarget->GetTriangleCount(), 0);
-#else
-        // See the boolean control above: 5.3 has no bAllowEmptyResult, so the request is refused
-        // by name and the mesh is left alone.
-        TestFalse(TEXT("allowEmptyResult is refused on an engine that cannot honour it"),
-            AllowOp.bSuccess);
-        TestEqual(TEXT("with UNSUPPORTED_ENGINE_VERSION"),
-            AllowOp.ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-        TestTrue(TEXT("and the mesh is left exactly as it was"),
-            AllowTarget->GetTriangleCount() > 0);
-#endif
     }
 
     return true;

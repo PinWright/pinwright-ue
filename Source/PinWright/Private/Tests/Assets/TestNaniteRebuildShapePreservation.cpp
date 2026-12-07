@@ -184,7 +184,7 @@ bool FNaniteRebuildShapePreservationTest::RunTest(const FString& Parameters)
             static_cast<int32>(ENaniteShapePreservation::PreserveArea));
     }
 #else
-    // 5.3-5.6 carry only FMeshNaniteSettings::bPreserveArea, so the two expressible states must
+    // 5.5-5.6 carry only FMeshNaniteSettings::bPreserveArea, so the two expressible states must
     // round-trip and voxelize must be refused rather than silently downgraded.
     {
         TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();

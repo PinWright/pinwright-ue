@@ -598,15 +598,9 @@ namespace
         Emitter.AppendLine(FString::Printf(
             TEXT("allowForLocalPlayerFX: %s"),
             BoolLiteral(System.AllowScalabilityForLocalPlayerFX())));
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // UNiagaraSystem::GetScalabilityPlatformSet() was added in UE 5.4; 5.3 has no
-        // single system-level platform set accessor, so the mask line is emitted as 0.
         Emitter.AppendLine(FString::Printf(
             TEXT("platformsQualityLevelMask: %d"),
             System.GetScalabilityPlatformSet().QualityLevelMask));
-#else
-        Emitter.AppendLine(FString::Printf(TEXT("platformsQualityLevelMask: %d"), 0));
-#endif
         Emitter.AppendLine(FString::Printf(
             TEXT("systemScalabilityOverrides: %d"),
             const_cast<UNiagaraSystem&>(System).GetScalabilityOverrides().Overrides.Num()));
@@ -642,13 +636,9 @@ namespace
         Emitter.EnterScope(TEXT("handle "));
         Emitter.AppendLine(FString::Printf(TEXT("id: %s"), *Handle.GetId().ToString()));
         Emitter.AppendLine(FString::Printf(TEXT("idName: %s"), *NIRTextEmitter::FormatNameToken(Handle.GetIdName().ToString())));
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // ENiagaraEmitterMode / FNiagaraEmitterHandle::GetEmitterMode() (emitter inheritance
-        // modes) were added in UE 5.4; 5.3 has no per-handle mode, so the line is omitted.
         Emitter.AppendLine(FString::Printf(
             TEXT("mode: %s"),
             *NIRTextEmitter::FormatNameToken(StaticEnum<ENiagaraEmitterMode>()->GetNameStringByValue((int64)Handle.GetEmitterMode()))));
-#endif
         Emitter.AppendLine(FString::Printf(TEXT("uniqueInstanceName: %s"), *NIRTextEmitter::FormatNameToken(Handle.GetUniqueInstanceName())));
         Emitter.ExitScope();
     }

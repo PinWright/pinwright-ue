@@ -72,8 +72,8 @@ bool FRemoveAndRenameMetaSoundIOTest::RunTest(const FString& Parameters)
     VolumeInput.VertexID = FGuid::NewGuid();
     VolumeInput.NodeID = FGuid::NewGuid();
     VolumeInput.AccessType = EMetasoundFrontendVertexAccessType::Reference;
-    // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.4/5.5.
-    PinWright::MetaSound::SetClassInputDefault(VolumeInput, FloatLiteral);
+    // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.5.
+    VolumeInput.InitDefault(FloatLiteral);
 
     const FMetasoundFrontendNode* VolumeNode = Builder.AddGraphInput(VolumeInput);
     TestNotNull(TEXT("AddGraphInput for 'Volume' returns non-null node"), VolumeNode);
@@ -81,17 +81,6 @@ bool FRemoveAndRenameMetaSoundIOTest::RunTest(const FString& Parameters)
     // --- 3. Rename "Volume" to "VolumeRenamed" ---
     // SetGraphInputName is UE 5.6+; on 5.5 SwapGraphInput is the equivalent (replace the
     // existing vertex with a renamed copy, preserving type/default/edges).
-    //
-    // On UE 5.4, SwapGraphInput is broken: it removes the vertex via RemoveGraphOutput()
-    // instead of RemoveGraphInput(), so the removal fails and the engine hard-asserts
-    // ("Failed to swap MetaSound input expected to exist"). Epic fixed this in 5.5. The
-    // graph-input rename is therefore unsupported on 5.4 (the handler rejects it with
-    // UNSUPPORTED_ENGINE_VERSION), so skip the rename leg here and remove "Volume"
-    // directly — the remove + canary-re-add path below still validates RemoveGraphInput.
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    const bool bVolumeRemoved = Builder.RemoveGraphInput(FName(TEXT("Volume")));
-    TestTrue(TEXT("RemoveGraphInput for 'Volume' returns true (rename unsupported on 5.4)"), bVolumeRemoved);
-#else
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     const FMetasoundFrontendClassInput* ExistingVolume = Builder.FindGraphInput(FName(TEXT("Volume")));
     bool bRenamed = false;
@@ -111,7 +100,6 @@ bool FRemoveAndRenameMetaSoundIOTest::RunTest(const FString& Parameters)
     // --- 4. Remove the renamed input ---
     const bool bVolumeRemoved = Builder.RemoveGraphInput(FName(TEXT("VolumeRenamed")));
     TestTrue(TEXT("RemoveGraphInput for 'VolumeRenamed' returns true"), bVolumeRemoved);
-#endif
 
     // --- 5. Add a second Float input named "MasterGain" (only possible if VolumeRenamed is truly gone) ---
     FMetasoundFrontendLiteral FloatLiteral2;
@@ -124,7 +112,7 @@ bool FRemoveAndRenameMetaSoundIOTest::RunTest(const FString& Parameters)
     MasterGainInput.VertexID = FGuid::NewGuid();
     MasterGainInput.NodeID = FGuid::NewGuid();
     MasterGainInput.AccessType = EMetasoundFrontendVertexAccessType::Reference;
-    PinWright::MetaSound::SetClassInputDefault(MasterGainInput, FloatLiteral2);
+    MasterGainInput.InitDefault(FloatLiteral2);
 
     const FMetasoundFrontendNode* MasterGainNode = Builder.AddGraphInput(MasterGainInput);
     TestNotNull(TEXT("AddGraphInput for 'MasterGain' returns non-null node"), MasterGainNode);

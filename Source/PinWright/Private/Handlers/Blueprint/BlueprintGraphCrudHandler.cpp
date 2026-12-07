@@ -48,12 +48,7 @@
 #include "K2Node_ActorBoundEvent.h"
 #include "K2Node_DeadClass.h"
 #include "K2Node_DelegateSet.h"
-#if __has_include("K2Node_GeneratedBoundEvent.h")
 #include "K2Node_GeneratedBoundEvent.h"
-#define MCP_HAS_K2NODE_GENERATEDBOUNDEVENT 1
-#else
-#define MCP_HAS_K2NODE_GENERATEDBOUNDEVENT 0
-#endif
 #include "K2Node_InputActionEvent.h"
 #include "K2Node_InputAxisEvent.h"
 #include "K2Node_InputAxisKeyEvent.h"
@@ -959,9 +954,7 @@ REGISTER_RPC_HANDLER("blueprint.graph.replace_node", "blueprint.graph",
     // Extra refusals: bound-event variants, input events, macro instances,
     // deprecated delegate-set, dead-class placeholder.
     if (OldNode->IsA<UK2Node_ActorBoundEvent>() ||
-#if MCP_HAS_K2NODE_GENERATEDBOUNDEVENT
         OldNode->IsA<UK2Node_GeneratedBoundEvent>() ||
-#endif
         OldNode->IsA<UK2Node_InputActionEvent>() ||
         OldNode->IsA<UK2Node_InputKeyEvent>() ||
         OldNode->IsA<UK2Node_InputAxisEvent>() ||

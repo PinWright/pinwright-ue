@@ -386,7 +386,7 @@ REGISTER_RPC_HANDLER("sequencer.add_camera_track", "sequencer", "Add a UMovieSce
     // already be bound into this sequence (e.g. via sequencer.add_actors, which calls
     // BindPossessableObject against the editor world). FindBindingFromObject is the reverse
     // lookup keyed on object identity; the (UObject* Context) overload is deprecated in 5.5+
-    // but is the only headless-viable resolution path across UE 5.3-5.7 (the
+    // but is the only headless-viable resolution path across UE 5.5-5.7 (the
     // SharedPlaybackState overload is not constructible headless), matching the resolver in
     // ControlRigSequencerHandler. Scanning for "the first camera-class possessable" instead
     // would bind the cut to an arbitrary camera, ignoring cameraActorPath.

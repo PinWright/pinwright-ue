@@ -50,17 +50,14 @@
 
 namespace PwLevelDescribeOffline
 {
-    // UE5 package file versions, spelled as numbers because the enumerators after
-    // LARGE_WORLD_COORDINATES do not all exist on 5.3. They are file-format facts from an
-    // append-only enum, so they never change; the static_asserts pin them where the names exist.
+    // UE5 package file versions. They are file-format facts from an append-only enum, so they
+    // never change; the static_asserts pin them to the engine enumerators.
     constexpr int32 Ue5PropertyTagExtension = 1011;   // PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION
     constexpr int32 Ue5PropertyTagCompleteType = 1012; // PROPERTY_TAG_COMPLETE_TYPE_NAME
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     static_assert(Ue5PropertyTagExtension
         == static_cast<int32>(EUnrealEngineObjectUE5Version::PROPERTY_TAG_EXTENSION_AND_OVERRIDABLE_SERIALIZATION));
     static_assert(Ue5PropertyTagCompleteType
         == static_cast<int32>(EUnrealEngineObjectUE5Version::PROPERTY_TAG_COMPLETE_TYPE_NAME));
-#endif
 
     // Resolves name-table indices the way FLinkerLoad does; everything else goes to the file.
     class FNameTableArchive : public FArchiveProxy

@@ -64,22 +64,7 @@
 #include "Utils/PropertyExport.h"
 #include "WorldPartition/WorldPartition.h"
 #include "Compat/EngineVersionCompat.h"
-// UE 5.4 renamed the World Partition actor-descriptor iteration type from
-// FWorldPartitionActorDesc to FWorldPartitionActorDescInstance (with a matching
-// ForEachActorDescInstance helper) and added a public GetActorTransform() accessor.
-// On 5.3 the older FWorldPartitionActorDesc / ForEachActorDesc API is used and there is
-// no public transform getter, so the external-reference entry falls back to identity.
-#if __has_include("WorldPartition/WorldPartitionActorDescInstance.h")
 #include "WorldPartition/WorldPartitionActorDescInstance.h"
-#define MCP_WP_ACTOR_DESC_TYPE FWorldPartitionActorDescInstance
-#define MCP_WP_FOR_EACH_ACTOR_DESC ForEachActorDescInstance
-#define MCP_WP_HAS_DESC_TRANSFORM 1
-#else
-#include "WorldPartition/WorldPartitionActorDesc.h"
-#define MCP_WP_ACTOR_DESC_TYPE FWorldPartitionActorDesc
-#define MCP_WP_FOR_EACH_ACTOR_DESC ForEachActorDesc
-#define MCP_WP_HAS_DESC_TRANSFORM 0
-#endif
 #include "WorldPartition/WorldPartitionHelpers.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -397,7 +382,7 @@ namespace
         return Entry;
     }
 
-    TSharedPtr<FJsonObject> BuildExternalActorReference(const MCP_WP_ACTOR_DESC_TYPE* Desc)
+    TSharedPtr<FJsonObject> BuildExternalActorReference(const FWorldPartitionActorDescInstance* Desc)
     {
         TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
         Entry->SetStringField(TEXT("storage"), TEXT("external-reference"));
@@ -407,23 +392,9 @@ namespace
         Entry->SetStringField(TEXT("path"), Desc->GetActorSoftPath().ToString());
         Entry->SetStringField(TEXT("name"), Desc->GetActorName().ToString());
         Entry->SetStringField(TEXT("label"), Desc->GetActorLabel().ToString());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         Entry->SetStringField(TEXT("class"), Desc->GetDisplayClassNameString());
-#else
-        // GetDisplayClassNameString() was added in UE 5.5; fall back to the
-        // native class name obtained via the reflection-level accessor.
-        {
-            UClass* NativeClass = Desc->GetActorNativeClass();
-            Entry->SetStringField(TEXT("class"), NativeClass ? NativeClass->GetName() : FString());
-        }
-#endif
         Entry->SetStringField(TEXT("folder"), Desc->GetFolderPath().ToString());
-#if MCP_WP_HAS_DESC_TRANSFORM
         Entry->SetObjectField(TEXT("transform"), BuildTransformJson(Desc->GetActorTransform()));
-#else
-        // UE 5.3 FWorldPartitionActorDesc has no public transform getter; emit identity.
-        Entry->SetObjectField(TEXT("transform"), BuildTransformJson(FTransform::Identity));
-#endif
         Entry->SetArrayField(TEXT("tags"), BuildNameArrayJson(Desc->GetTags()));
         return Entry;
     }
@@ -491,10 +462,10 @@ namespace
 
         if (UWorldPartition* WorldPartition = World->GetWorldPartition())
         {
-            FWorldPartitionHelpers::MCP_WP_FOR_EACH_ACTOR_DESC(
+            FWorldPartitionHelpers::ForEachActorDescInstance(
                 WorldPartition,
                 AActor::StaticClass(),
-                [&](const MCP_WP_ACTOR_DESC_TYPE* Desc)
+                [&](const FWorldPartitionActorDescInstance* Desc)
                 {
                     if (!Desc)
                     {

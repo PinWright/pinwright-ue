@@ -114,7 +114,7 @@ namespace
             Expression->MaterialExpressionEditorY = NodeY;
             NodeY += 150;
             // Same collection accessor material.authoring.configure_layer_blend uses, so
-            // this stays on a shape the plugin already compiles on 5.3-5.8.
+            // this stays on a shape the plugin already compiles on 5.5-5.9.
             Material->GetEditorOnlyData()->ExpressionCollection.Expressions.Add(Expression);
         }
 
@@ -590,14 +590,6 @@ bool FLandscapePaintHollowLandscapeErrorsTest::RunTest(const FString& Parameters
         return true;
     }
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // Same 5.3 fixture limitation TestEnvironmentHandlers documents for the landscape.edit
-    // hollow diagnostic: registering a component-less ALandscape into a world that already
-    // holds a real landscape crashes the engine before the handler is reached.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping hollow-landscape paint test on UE 5.3: the hollow fixture is not constructible there."));
-    return true;
-#else
     const FName PaintedLayer(TEXT("PW_Grass"));
     UMaterial* Material = MakeLandscapeMaterialDeclaringLayers({ PaintedLayer });
     if (!Material)
@@ -642,7 +634,6 @@ bool FLandscapePaintHollowLandscapeErrorsTest::RunTest(const FString& Parameters
         Capture->ErrorCode, FString(TEXT("LANDSCAPE_NO_COMPONENTS")));
 
     return true;
-#endif // UE_VERSION_OLDER_THAN(5, 4, 0)
 }
 
 // ============================================================================
@@ -864,14 +855,9 @@ bool FLandscapePaintRegionLeavesOtherLayersOutsideRegionTest::RunTest(const FStr
 // helper cannot be used for the victim: it walks LandscapeInfo->Layers and is blind to an
 // orphan by construction — which is the defect, not a shortcut.
 //
-// 5.5+ only, and honestly so: on 5.3/5.4 ULandscapeInfo::UpdateLayerInfoMapInternal still
-// rebuilt Layers from the component allocations, so an orphan self-heals there and neither
-// the erase nor the census blindness exists. From 5.5 the rebuild reads
-// ALandscape::GetTargetLayers() and nothing else (Landscape.cpp:4582-4597).
-// ALandscapeProxy::RemoveTargetLayer, which is how the fixture mints the orphan, does not
-// exist before 5.5 either.
+// ULandscapeInfo::UpdateLayerInfoMapInternal rebuilds Layers from ALandscape::GetTargetLayers()
+// and nothing else (Landscape.cpp:4582-4597), which is why the orphan does not self-heal.
 // ============================================================================
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 
 namespace
 {
@@ -1237,7 +1223,6 @@ bool FLandscapePaintOrphanedAllocationOptInReportsLossTest::RunTest(const FStrin
     return true;
 }
 
-#endif // UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 
 // ============================================================================
 // Regression test for B-paint-blanks-unallocated-layers-component-wide.

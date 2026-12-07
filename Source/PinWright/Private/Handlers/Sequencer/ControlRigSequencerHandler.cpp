@@ -117,7 +117,7 @@ namespace PinWrightControlRigSequencer
             }
             // The SharedPlaybackState overload is not constructible headless; the
             // (UObject* Context) reverse-lookup is deprecated in 5.7 but functional and
-            // is the only headless-viable resolution path across UE 5.3-5.7.
+            // is the only headless-viable resolution path across UE 5.5-5.7.
             FGuid ActorBinding;
             PRAGMA_DISABLE_DEPRECATION_WARNINGS
             ActorBinding = Sequence->FindBindingFromObject(Actor, World);
@@ -190,9 +190,7 @@ namespace PinWrightControlRigSequencer
         switch (Type)
         {
         case ERigControlType::Float:            return 1;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         case ERigControlType::ScaleFloat:       return 1;
-#endif
         case ERigControlType::Vector2D:         return 2;
         case ERigControlType::Position:
         case ERigControlType::Scale:
@@ -351,20 +349,14 @@ namespace PinWrightControlRigSequencer
     }
 
     // Whether the rig composes additively (a layered rig), so a caller reading channel
-    // values knows they are layer deltas. UControlRig::IsAdditive() arrived in 5.4; on 5.3
-    // only the FK rig has an additive apply mode and every other rig is absolute.
+    // values knows they are layer deltas.
     static bool IsRigAdditive(UControlRig* Rig)
     {
         if (!Rig)
         {
             return false;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         return Rig->IsAdditive();
-#else
-        const UFKControlRig* FKRig = Cast<UFKControlRig>(Rig);
-        return FKRig && FKRig->IsApplyModeAdditive();
-#endif
     }
 
     static FString ControlTypeToString(ERigControlType Type)
@@ -373,10 +365,7 @@ namespace PinWrightControlRigSequencer
         {
         case ERigControlType::Bool:            return TEXT("Bool");
         case ERigControlType::Float:           return TEXT("Float");
-        // ERigControlType::ScaleFloat was added in UE 5.4.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         case ERigControlType::ScaleFloat:      return TEXT("ScaleFloat");
-#endif
         case ERigControlType::Integer:         return TEXT("Integer");
         case ERigControlType::Vector2D:        return TEXT("Vector2D");
         case ERigControlType::Position:        return TEXT("Position");
@@ -505,19 +494,6 @@ REGISTER_RPC_HANDLER("sequencer.add_controlrig_track", "sequencer",
         Payload->TryGetBoolField(TEXT("layered"), bLayered);
     }
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UControlRig::SetIsAdditive() (layered rigs for arbitrary Control Rig classes) arrived
-    // in 5.4. On 5.3 only the FK rig can run additively (its apply mode), so a layered
-    // request for any other rig class is rejected rather than silently produced as an
-    // absolute rig.
-    if (bLayered && RigClass != UFKControlRig::StaticClass())
-    {
-        Ctx.SendUnsupportedEngineVersion(TEXT("5.4"),
-            TEXT("layered/additive Control Rig tracks for a non-FK rig class"));
-        return true;
-    }
-#endif
-
     // Idempotency: reuse an existing CR track of the same class on this binding.
     if (UMovieSceneControlRigParameterTrack* Existing = FindControlRigTrack(MovieScene, BindingGuid))
     {
@@ -570,13 +546,10 @@ REGISTER_RPC_HANDLER("sequencer.add_controlrig_track", "sequencer",
             FKRig->SetApplyMode(EControlRigFKRigExecuteMode::Additive);
         }
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     else
     {
-        // SetIsAdditive is 5.4+; on 5.3 a non-FK layered rig was already rejected above.
         ControlRig->SetIsAdditive(bLayered);
     }
-#endif
 
     // Bind the skeletal mesh BEFORE Initialize so FK control generation
     // (UFKControlRig::CreateRigElements reads GetObjectBinding()->GetBoundObject()'s
@@ -1241,11 +1214,7 @@ namespace PinWrightControlRigSequencer
             {
                 Value.SetFromTransform(ChannelValuesToTransform(Parts, V), Type, Element->Settings.PrimaryAxis);
             }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
             else if ((Type == ERigControlType::Float || Type == ERigControlType::ScaleFloat) && V.Num() >= 1)
-#else
-            else if (Type == ERigControlType::Float && V.Num() >= 1)
-#endif
             {
                 Value = FRigControlValue::Make<float>(static_cast<float>(V[0]));
             }

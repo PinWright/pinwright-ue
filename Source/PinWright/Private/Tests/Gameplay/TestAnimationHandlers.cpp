@@ -37,9 +37,7 @@
 #include "Engine/SkeletalMesh.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "PhysicsEngine/BodySetup.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
 #include "Tests/Gameplay/TestAnimationNotifyStatePropertyFixtures.h"
 #include "Tests/Gameplay/TestAnimationFixtures.h"
 #include "Tests/TestUtils.h"
@@ -126,16 +124,6 @@ static UAnimSequence* NewLoadedTransientAnimSequence(
     Controller.InitializeModel();
     Controller.SetFrameRate(FrameRate);
     Controller.SetNumberOfFrames(NumberOfFrames);
-    // On UE 5.3 and 5.4 the AnimationData plugin's experimental Sequencer-based data model backs
-    // every UAnimSequence with an FK Control Rig (UFKControlRig). Populating a bone track for a
-    // skeleton with this model spins up an async compressed-data DDC build that evaluates the FK
-    // rig on a background "Foreground Worker" thread; with a minimal skeleton that evaluation
-    // asserts `Array index out of bounds` inside ControlRig/RigVM and kills the editor. It was
-    // originally assumed 5.4 used the stable UAnimDataModel path, but the 5.4 host reproduces the
-    // identical fatal ControlRig array-OOB assert, so the skip extends through 5.4. No test relies
-    // on the helper's root bone keys (callers assert on segments, length, or their own curves), so
-    // skip the bone track on 5.3/5.4. 5.5+ uses the stable path and keeps the bone keys.
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
     if (Skeleton && Skeleton->GetReferenceSkeleton().GetRawBoneNum() > 0)
     {
         const FReferenceSkeleton& RefSkeleton = Skeleton->GetReferenceSkeleton();
@@ -151,7 +139,6 @@ static UAnimSequence* NewLoadedTransientAnimSequence(
         Controller.AddBoneCurve(RootBoneName);
         Controller.SetBoneTrackKeys(RootBoneName, PositionalKeys, RotationalKeys, ScalingKeys);
     }
-#endif
     Controller.NotifyPopulated();
     Sequence->AddToRoot();
 

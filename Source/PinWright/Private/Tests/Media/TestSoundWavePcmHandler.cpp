@@ -367,19 +367,10 @@ bool FAudioAuthoringCreateSoundWaveFromPcmIdempotentTest::RunTest(const FString&
     // The retry must not have produced a second object beside the first: the engine
     // writer's NewObject reconstructs the existing wave in place, so the address is
     // unchanged and there is no "_1" sibling.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     TestSamePtr(TEXT("the retry reused the same USoundWave object"),
         static_cast<const USoundWave*>(
             FindObject<USoundWave>(nullptr, *ToObjectPathForPackage(PackagePath))),
         FirstWave);
-#else
-    // FAutomationTestBase::TestSamePtr arrived in UE 5.5. The assertion is pointer identity
-    // either way.
-    TestTrue(TEXT("the retry reused the same USoundWave object"),
-        static_cast<const USoundWave*>(
-            FindObject<USoundWave>(nullptr, *ToObjectPathForPackage(PackagePath)))
-        == FirstWave);
-#endif
     TestNull(TEXT("the retry created no deduplicated sibling asset"),
         StaticFindObject(UObject::StaticClass(), nullptr,
             *FString::Printf(TEXT("%s_1.%s_1"), *PackagePath,

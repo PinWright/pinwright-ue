@@ -6,7 +6,6 @@
 #include "Model/PwModelParser.h"
 #include "PwSource/PwValueRead.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "Components/DynamicMeshComponent.h"
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Selections/MeshConnectedComponents.h"
@@ -507,25 +506,9 @@ bool PwModelCollision_ApplyAutoRule(const FPwOp& Element, UDynamicMesh* MergedMe
         ComponentCount = Components.Num();
     });
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     const FGeometryScriptSimpleCollision Generated =
         UGeometryScriptLibrary_CollisionFunctions::GenerateCollisionFromMesh(Source, Options, nullptr);
     FKAggregateGeom GeneratedGeom = Generated.AggGeom;
-#else
-    // GenerateCollisionFromMesh - the mesh -> FGeometryScriptSimpleCollision entry point - arrived
-    // in UE 5.5. On 5.4 the only public door onto the same UELocal::ComputeCollisionFromMesh is
-    // the component-writing overload, so the generator runs against a transient component and the
-    // result is read straight back off it. Same options struct, same decomposition, same order.
-    FKAggregateGeom GeneratedGeom;
-    {
-        TStrongObjectPtr<UDynamicMeshComponent> CollisionScratch(
-            NewObject<UDynamicMeshComponent>(GetTransientPackage()));
-        UGeometryScriptLibrary_CollisionFunctions::SetDynamicMeshCollisionFromMesh(
-            Source, CollisionScratch.Get(), Options, nullptr);
-        GeneratedGeom = CollisionScratch->GetSimpleCollisionShapes();
-        CollisionScratch->MarkAsGarbage();
-    }
-#endif
 
     if (Scratch)
     {

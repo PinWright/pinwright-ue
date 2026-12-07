@@ -2,9 +2,9 @@
 
 #include "Handlers/Niagara/NiagaraParameterTypeResolver.h"
 
-// Compat header, not the raw engine one: UE 5.3 does not define UE_VERSION_NEWER_THAN_OR_EQUAL.
+// Compat header, not the raw engine one: UE 5.5 does not define UE_VERSION_NEWER_THAN_OR_EQUAL.
 #include "Compat/EngineVersionCompat.h"
-// NiagaraTypeRegistry.h was split out of NiagaraTypes.h in UE 5.6; on UE 5.4 the class lives in
+// NiagaraTypeRegistry.h was split out of NiagaraTypes.h in UE 5.6; on UE 5.5 the class lives in
 // NiagaraTypes.h, which the header above already includes.
 #if __has_include("NiagaraTypeRegistry.h")
 #include "NiagaraTypeRegistry.h"
@@ -103,11 +103,8 @@ namespace
 
     bool TryResolveRegistered(const FString& TypeName, FNiagaraTypeDefinition& OutType)
     {
-#if !UE_VERSION_OLDER_THAN(5, 4, 0)
-        // FNiagaraTypeRegistry::ProcessRegistryQueue() (deferred type-registration flush) was
-        // added in UE 5.4; on 5.3 types register immediately so there is no queue to drain.
+        // Flush deferred type registrations before reading the registry.
         FNiagaraTypeRegistry::ProcessRegistryQueue();
-#endif
         ERegistryMatchTier BestTier = ERegistryMatchTier::None;
         for (const FNiagaraTypeDefinition& Candidate : FNiagaraTypeRegistry::GetRegisteredTypes())
         {

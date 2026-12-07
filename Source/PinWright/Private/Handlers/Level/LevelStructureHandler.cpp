@@ -18,10 +18,7 @@
 #include "Editor.h"
 #include "HAL/FileManager.h"
 #include "Engine/World.h"
-// FWorldInitializationValues moved to its own header in UE 5.4; on 5.3 it lives in Engine/World.h (above).
-#if __has_include("Engine/WorldInitializationValues.h")
 #include "Engine/WorldInitializationValues.h"
-#endif
 #include "EngineUtils.h"
 #include "Engine/Engine.h"
 #include "Engine/Level.h"
@@ -1324,7 +1321,7 @@ REGISTER_RPC_HANDLER("level.structure.create_data_layer", "level.structure",
 
     // Configure initial visibility and loaded state
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-    // SetDataLayerIsInitiallyVisible was added in UE 5.6; absent in 5.4/5.5
+    // SetDataLayerIsInitiallyVisible was added in UE 5.6; absent in 5.5
     DataLayerEditorSubsystem->SetDataLayerIsInitiallyVisible(NewDataLayerInstance, bIsInitiallyVisible);
 #endif
     DataLayerEditorSubsystem->SetDataLayerIsLoadedInEditor(NewDataLayerInstance, bIsInitiallyLoaded, false);

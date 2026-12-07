@@ -208,7 +208,7 @@ static bool IsDeletedAssetShellOnly(const FString& AssetPath)
 // predicate: ObjectTools::CleanupAfterSuccessfulDelete calls
 // GatherObjectReferencersForDeletion on the package and, when it reports a referencer,
 // silently drops the package from its delete list - no unload, no file delete, no log line
-// (ObjectTools.cpp, unchanged UE 5.3-5.8). GetReferencingPackages above answers the
+// (ObjectTools.cpp, unchanged UE 5.5-5.9). GetReferencingPackages above answers the
 // narrower on-disk question and returns nothing for a holder that exists only in memory,
 // which is the case that actually blocks the delete. Internal referencers count too - any
 // other RF_Standalone object inside the same package is what the engine culls on.

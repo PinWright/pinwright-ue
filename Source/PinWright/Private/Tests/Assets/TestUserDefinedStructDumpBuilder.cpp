@@ -18,11 +18,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "Kismet2/StructureEditorUtils.h"
-#if __has_include("StructUtils/UserDefinedStruct.h")
 #include "StructUtils/UserDefinedStruct.h"
-#elif __has_include("Engine/UserDefinedStruct.h")
-#include "Engine/UserDefinedStruct.h"
-#endif
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"

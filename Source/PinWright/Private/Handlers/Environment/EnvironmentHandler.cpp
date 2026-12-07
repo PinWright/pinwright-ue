@@ -97,7 +97,7 @@ static bool CrossDispatchEnv(FHandlerContext& Ctx, const FString& MethodName, co
 // The asset moved between releases: older engines shipped
 // /Engine/Maps/Templates/SkySphere (class SkySphere_C), while modern UE 5.x ships
 // /Engine/EngineSky/BP_Sky_Sphere (class BP_Sky_Sphere_C). Try the legacy path
-// first, then the modern one, so create_sky_sphere works on UE 5.3-5.7. Returns
+// first, then the modern one, so create_sky_sphere works on UE 5.5-5.7. Returns
 // null only if neither path resolves on the running engine.
 static UClass* LoadSkySphereClass()
 {

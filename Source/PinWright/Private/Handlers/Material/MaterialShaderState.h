@@ -10,8 +10,7 @@
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/SkeletalMesh.h"
-// FSkeletalMeshLODInfo and FSkeletalMaterial live here on every supported engine; through
-// UE 5.4 Engine/SkeletalMesh.h does not pull it in, so the dereferences below need it named.
+// FSkeletalMeshLODInfo and FSkeletalMaterial live here; the dereferences below need it named.
 #include "Engine/SkinnedAssetCommon.h"
 #include "Engine/StaticMesh.h"
 #include "Handlers/ParamSpec.h"

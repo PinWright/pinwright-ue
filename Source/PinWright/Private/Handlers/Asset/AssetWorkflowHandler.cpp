@@ -1817,12 +1817,12 @@ REGISTER_RPC_HANDLER("asset.generate_lods", "asset", "Auto-generate UE's standar
                 // A mesh created through BuildFromMeshDescriptions with bFastBuild carries
                 // bDoFastBuild, and that path builds every LOD straight from its OWN mesh
                 // description instead of running the reducer - so a reduction LOD added here
-                // would never be generated. On UE 5.3/5.4 it is worse than a no-op: the fast
-                // path dereferences GetMeshDescription(LodIndex) unchecked
-                // (StaticMesh.cpp:3140 on 5.4), and a source model added below has none, so the
-                // build worker takes an access violation and ends the editor. 5.8 guards that
-                // read with IsMeshDescriptionValid. Clearing the flag puts the request on the
-                // real mesh builder, which is the only path that can honour it.
+                // would never be generated. Before 5.8 it can be worse than a no-op: the fast
+                // path dereferences GetMeshDescription(LodIndex) unchecked, and a source model
+                // added below has none, so the build worker takes an access violation and ends
+                // the editor. 5.8 guards that read with IsMeshDescriptionValid. Clearing the flag
+                // puts the request on the real mesh builder, which is the only path that can
+                // honour it.
                 Mesh->bDoFastBuild = false;
                 Mesh->SetNumSourceModels(NumLODs);
 
@@ -2139,7 +2139,7 @@ REGISTER_RPC_HANDLER("asset.nanite_rebuild_mesh", "asset", "Toggle Nanite and/or
     const bool bPositionPrecisionSupplied = Payload->TryGetNumberField(TEXT("positionPrecision"), PositionPrecision);
 
 #if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
-    // 5.3-5.6 have only the bPreserveArea bit, so voxelize has no representation here. Refuse it
+    // 5.5-5.6 have only the bPreserveArea bit, so voxelize has no representation here. Refuse it
     // before entering the deferred callback, whose responder is the only valid response path.
     if (ShapeRequest == ENaniteShapePreservationRequest::Voxelize)
     {

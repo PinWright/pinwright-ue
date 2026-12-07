@@ -2433,21 +2433,7 @@ namespace MeshAudit
 
         FGeometryScriptCopyMeshFromAssetOptions CopyOptions;
         CopyOptions.bApplyBuildSettings = Config.Read.bApplyBuildSettings;
-        // See the handler sites: bUseBuildScale arrived in UE 5.4 and 5.3 behaves as if it were
-        // always true. The audit refuses the un-servable request rather than reporting checks run
-        // over a mesh read with the opposite scale.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         CopyOptions.bUseBuildScale = Config.Read.bUseBuildScale;
-#else
-        if (!Config.Read.bUseBuildScale)
-        {
-            Out.UnrunnableCode = ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION;
-            Out.UnrunnableReason = TEXT(
-                "useBuildScale=false needs FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale, "
-                "added in UE 5.4. This engine always applies the LOD's build scale.");
-            return;
-        }
-#endif
         // Tangents are not read by any check here and cost time and memory per asset.
         CopyOptions.bRequestTangents = false;
 
@@ -2458,8 +2444,7 @@ namespace MeshAudit
         EGeometryScriptOutcomePins Outcome = EGeometryScriptOutcomePins::Failure;
 
         // The 6-arg overload on purpose, for the same reason MeshAssetIOHandler.cpp:335 uses
-        // it: on 5.5+ it is a non-deprecated inline forwarder to CopyMeshFromStaticMeshV2, and
-        // on 5.3/5.4 it IS the exported function, so it needs no UE_VERSION_* guard. The copy
+        // it: it is a non-deprecated inline forwarder to CopyMeshFromStaticMeshV2. The copy
         // REPLACES the destination's contents (ToDynamicMesh->SetMesh(MoveTemp(NewMesh))),
         // which is what makes reusing one scratch mesh across the whole sweep correct by
         // construction rather than by an extra clear step per asset.

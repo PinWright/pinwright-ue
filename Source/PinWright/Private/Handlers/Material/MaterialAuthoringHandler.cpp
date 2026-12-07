@@ -934,13 +934,6 @@ REGISTER_RPC_HANDLER("material.authoring.set_light_function_atlas_compatible", "
     FString AssetPath;
     if (!Ctx.RequireAssetPath(MaterialHandlerUtils::MaterialAssetPathKeys(), AssetPath)) return true;
 
-    if constexpr (!PinWright::LightFunctionAtlas::bSupportedOnThisEngine)
-    {
-        Ctx.SendUnsupportedEngineVersion(TEXT("5.5"),
-            TEXT("UMaterial::bForceCompatibleWithLightFunctionAtlas"));
-        return true;
-    }
-
     UMaterial* Material = LoadObject<UMaterial>(nullptr, *AssetPath);
     if (!Material)
     {
@@ -953,9 +946,7 @@ REGISTER_RPC_HANDLER("material.authoring.set_light_function_atlas_compatible", "
 
     const bool bForceCompatible = Ctx.GetBool(TEXT("forceCompatible"), true);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     Material->bForceCompatibleWithLightFunctionAtlas = bForceCompatible ? 1 : 0;
-#endif
     // The flag is consumed at TRANSLATION time (HLSLMaterialTranslator ORs it into
     // bIsLightFunctionAtlasCompatible), so without a recompile the write is durable but the
     // renderer keeps using the old shader map — the exact stale state MakeReport warns about.
@@ -2802,21 +2793,9 @@ static const FInstanceBoolOverrideSlot* GetInstanceBoolOverrideSlots(int32& OutN
         PW_INSTANCE_BOOL_OVERRIDE("ditheredLODTransition",    bOverride_DitheredLODTransition,          DitheredLODTransition,           MI.IsDitheredLODTransition()),
         PW_INSTANCE_BOOL_OVERRIDE("castDynamicShadowAsMasked", bOverride_CastDynamicShadowAsMasked,     bCastDynamicShadowAsMasked,      MI.GetCastDynamicShadowAsMasked()),
         PW_INSTANCE_BOOL_OVERRIDE("outputTranslucentVelocity", bOverride_OutputTranslucentVelocity,     bOutputTranslucentVelocity,      MI.IsTranslucencyWritingVelocity()),
-        // bHasPixelAnimation / bEnableTessellation, their bOverride_* gates and the
-        // HasPixelAnimation() / IsTessellationEnabled() accessors all arrived in UE 5.4. Same
-        // treatment as the two slots below: off the table on 5.3, refused by name in the handler
-        // body so a caller learns why rather than reading `applied` back without them.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         PW_INSTANCE_BOOL_OVERRIDE("hasPixelAnimation",        bOverride_bHasPixelAnimation,             bHasPixelAnimation,              MI.HasPixelAnimation()),
         PW_INSTANCE_BOOL_OVERRIDE("enableTessellation",       bOverride_bEnableTessellation,            bEnableTessellation,             MI.IsTessellationEnabled()),
-#endif
-        // bEnableDisplacementFade / bOverride_bEnableDisplacementFade /
-        // IsDisplacementFadeEnabled() all arrived in UE 5.5, one release after tessellation.
-        // Same treatment as the Lumen slot below: off the table here, refused by name in the
-        // handler body.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         PW_INSTANCE_BOOL_OVERRIDE("enableDisplacementFade",   bOverride_bEnableDisplacementFade,        bEnableDisplacementFade,         MI.IsDisplacementFadeEnabled()),
-#endif
         // bCompatibleWithLumenCardSharing / bOverride_CompatibleWithLumenCardSharing /
         // IsCompatibleWithLumenCardSharing() all arrived in UE 5.6. Off the table on older
         // engines, and the handler body refuses the wire name there rather than dropping it.
@@ -2884,38 +2863,6 @@ REGISTER_RPC_HANDLER("material.authoring.set_material_instance_base_property_ove
         Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"), TEXT(
             "compatibleWithLumenCardSharing needs FMaterialInstanceBasePropertyOverrides::"
             "bOverride_CompatibleWithLumenCardSharing, added in UE 5.6. Every other override on "
-            "this verb works on this engine."));
-        return true;
-    }
-#endif
-
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // Same treatment for the two slots UE 5.4 introduced.
-    if (Payload.IsValid() && Payload->HasField(TEXT("hasPixelAnimation")))
-    {
-        Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"), TEXT(
-            "hasPixelAnimation needs FMaterialInstanceBasePropertyOverrides::"
-            "bOverride_bHasPixelAnimation, added in UE 5.4. Every other override on "
-            "this verb works on this engine."));
-        return true;
-    }
-    if (Payload.IsValid() && Payload->HasField(TEXT("enableTessellation")))
-    {
-        Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"), TEXT(
-            "enableTessellation needs FMaterialInstanceBasePropertyOverrides::"
-            "bOverride_bEnableTessellation, added in UE 5.4. Every other override on "
-            "this verb works on this engine."));
-        return true;
-    }
-#endif
-
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // Same treatment for the displacement-fade slot, which this engine has no field for.
-    if (Payload.IsValid() && Payload->HasField(TEXT("enableDisplacementFade")))
-    {
-        Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"), TEXT(
-            "enableDisplacementFade needs FMaterialInstanceBasePropertyOverrides::"
-            "bOverride_bEnableDisplacementFade, added in UE 5.5. Every other override on "
             "this verb works on this engine."));
         return true;
     }

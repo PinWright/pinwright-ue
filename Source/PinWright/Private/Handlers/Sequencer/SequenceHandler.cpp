@@ -96,12 +96,9 @@
 #include "Tracks/MovieSceneEventTrack.h"
 #include "Tracks/MovieSceneSubTrack.h"
 #include "Sections/MovieSceneSubSection.h"
-// UE 5.6+ models sub-section play rate as a time-warp variant; the header is absent in 5.4/5.5.
-// On 5.6+ FMovieSceneTimeWarpVariant has operator=(double), so `Parameters.TimeScale = <double>`
-// compiles unchanged on both versions (plain float in 5.4) — only the include needs guarding.
-#if __has_include("Variants/MovieSceneTimeWarpVariant.h")
+// Sub-section play rate is a time-warp variant; its operator=(double) lets
+// `Parameters.TimeScale = <double>` assign a constant rate.
 #include "Variants/MovieSceneTimeWarpVariant.h"
-#endif
 
 #if __has_include("Sections/MovieScene3DTransformSection.h")
 #include "Sections/MovieScene3DTransformSection.h"
@@ -1226,19 +1223,6 @@ REGISTER_RPC_HANDLER("sequencer.repoint_actor", "Sequencer",
         RPC_PARAM_REQ("newActorName", "string", "Name or label of the actor to bind instead")
     ))
 {
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // The verb rewrites the FUniversalObjectLocator on a possessable's binding reference. UE 5.3
-    // predates the locator model entirely - it stores bindings as FLevelSequenceBindingReferences
-    // holding package/object path strings - so there is no locator to replace and no
-    // FMovieSceneBindingReferences to replace it on. Refused by name rather than served a
-    // different operation under the same verb; SequencerBindingUtils.h compiles the machinery out
-    // on the same gate.
-    Ctx.SendError(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION, TEXT(
-        "sequencer.repoint_actor needs the universal-object-locator binding model "
-        "(FMovieSceneBindingReferences / UMovieSceneSequence::MakeLocatorForObject), added in "
-        "UE 5.4. On this engine, remove and re-add the binding instead."));
-    return true;
-#else
     auto Payload = Ctx.GetRawPayload();
     TSharedPtr<FJsonObject> LocalPayload = Payload.IsValid() ? Payload : MakeShared<FJsonObject>();
     FString Path;
@@ -1444,7 +1428,6 @@ REGISTER_RPC_HANDLER("sequencer.repoint_actor", "Sequencer",
 
     Ctx.SendSuccess(SequenceHelpers::BuildRepointSuccessResult(Outcome));
     return true;
-#endif // UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 }
 
 // ============================================================================
@@ -1972,16 +1955,10 @@ REGISTER_RPC_HANDLER("sequencer.stop", "Sequencer", "Stop playback and reset to 
         {
             ULevelSequenceEditorBlueprintLibrary::Pause();
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-            // The FMovieSceneSequencePlaybackParams-based SetGlobalPosition() was added in UE 5.4;
-            // on 5.3 scrub to frame 0 via the simpler SetCurrentTime(int32) API.
-            ULevelSequenceEditorBlueprintLibrary::SetCurrentTime(0);
-#else
             FMovieSceneSequencePlaybackParams PlaybackParams;
             PlaybackParams.Frame = FFrameTime(0);
             PlaybackParams.UpdateMethod = EUpdatePositionMethod::Scrub;
             ULevelSequenceEditorBlueprintLibrary::SetGlobalPosition(PlaybackParams);
-#endif
 
             Ctx.SendSuccess(TSharedPtr<FJsonObject>(nullptr));
             return true;
@@ -3209,7 +3186,7 @@ REGISTER_RPC_HANDLER("sequencer.get_binding_transform", "Sequencer",
 
     // QueryLocalSpaceTransforms' fully-animated fast path assembles its result as
     //   FIntermediate3DTransform(LocX, LocY, LocZ, RotY, RotZ, RotX, ScaleX, ScaleY, ScaleZ)
-    // (MovieSceneInterrogationLinker.cpp, identical in 5.3-5.8), so Rotation.Y lands in R_X,
+    // (MovieSceneInterrogationLinker.cpp, identical in 5.5-5.9), so Rotation.Y lands in R_X,
     // Rotation.Z in R_Y and Rotation.X in R_Z. R_X/R_Y/R_Z are Roll/Pitch/Yaw — GetRotation()
     // returns FRotator(R_Y, R_Z, R_X) — so every rotation component surfaces one slot out:
     // the reported roll is the pitch, the reported pitch is the yaw, the reported yaw is the

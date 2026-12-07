@@ -10,7 +10,7 @@
 #include "Math/UnrealMathUtility.h"
 
 // Audio::FLKFSAnalyzer is the engine's ITU-R BS.1770 loudness meter and it arrived with UE 5.8
-// (Runtime/SignalProcessing/Public/DSP/LKFSAnalyzer.h). Nothing on 5.3-5.7 measures gated LUFS:
+// (Runtime/SignalProcessing/Public/DSP/LKFSAnalyzer.h). Nothing on 5.5-5.7 measures gated LUFS:
 // the AudioSynesthesia plugin's FLoudnessAnalyzer is a perceptual equal-loudness-curve meter, not
 // BS.1770, and it lives in a plugin that is off by default. PwComputeLoudness therefore refuses
 // on older engines rather than publishing a different quantity under the LUFS name.

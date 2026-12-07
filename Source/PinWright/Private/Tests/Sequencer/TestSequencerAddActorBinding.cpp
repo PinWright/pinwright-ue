@@ -262,7 +262,7 @@ bool FSequencerAddActorBindsPossessableTest::RunTest(const FString& Parameters)
     // just minted must be object-bound to the actor: the SAME reverse lookup the FK Control
     // Rig resolver performs must resolve the actor back to the returned bindingGuid. The
     // 5.7-deprecated (UObject* Context) overload is the only headless-viable path across
-    // UE 5.3-5.7 and is exactly what ControlRigSequencerHandler.cpp:116 uses.
+    // UE 5.5-5.7 and is exactly what ControlRigSequencerHandler.cpp:116 uses.
     //
     // Pre-fix: AddPossessable wrote no FLevelSequenceBindingReference, so FindBindingFromObject
     // returns an invalid GUID — both assertions FAIL, reproducing the unbound possessable.

@@ -43,7 +43,6 @@
 // hope.
 #include "Misc/AutomationTest.h"
 
-// AddExpectedMessagePlain is a UE 5.4+ member; on 5.3 this header supplies the escaping shim.
 #include "Compat/EngineVersionCompat.h"
 #include "Utils/AssetUtils.h"
 #include "Utils/ClassUtils.h"

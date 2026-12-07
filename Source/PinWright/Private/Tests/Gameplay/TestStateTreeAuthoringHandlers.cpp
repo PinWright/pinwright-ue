@@ -326,7 +326,7 @@ bool FStateTreeAddTaskConditionAndBindingTest::RunTest(const FString& Parameters
     TestEqual(TEXT("Task editor node persisted"), RootState ? RootState->Tasks.Num() : 0, 1);
     TestEqual(TEXT("Transition condition editor node persisted"), RootState && RootState->Transitions.Num() > 0 ? RootState->Transitions[0].Conditions.Num() : 0, 1);
     // FStateTreeEditorPropertyBindings::GetNumBindings() was added in UE 5.6.
-    // On 5.4/5.5 use GetBindings().Num() which is the underlying array accessor.
+    // On 5.5 use GetBindings().Num() which is the underlying array accessor.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     TestEqual(TEXT("Editor property binding persisted"),
         EditorData && EditorData->GetPropertyEditorBindings()
@@ -445,13 +445,7 @@ bool FStateTreeSetTransitionTriggerEventTagTest::RunTest(const FString& Paramete
     {
         const FStateTreeTransition& Transition = RootState->Transitions[0];
         TestTrue(TEXT("Transition trigger persisted as OnEvent"), Transition.Trigger == EStateTreeTransitionTrigger::OnEvent);
-        // FStateTreeTransition::RequiredEvent (FStateTreeEventDesc) was added in UE 5.5.
-        // In 5.4 the gameplay event tag was stored in the plain FGameplayTag EventTag field.
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        TestTrue(TEXT("Transition required event tag persisted"), Transition.EventTag == EventTag);
-#else
         TestTrue(TEXT("Transition required event tag persisted"), Transition.RequiredEvent.Tag == EventTag);
-#endif
     }
 
     CleanupTestAsset(PackagePath);

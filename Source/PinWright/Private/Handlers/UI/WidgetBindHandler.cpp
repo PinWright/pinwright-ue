@@ -131,7 +131,7 @@ REGISTER_RPC_HANDLER("widget.bind", "widget",
     // resolves ObjectName through the generated class's object-property map, but the widget compiler
     // generates a hidden variable for any widget a binding names - bShouldGenerateVariable is
     // `bIsVariable || IsA<UNamedSlot>() || Bindings.ContainsByPredicate(ObjectName == GetName())`
-    // (WidgetBlueprintCompiler.cpp, present unchanged in 5.3-5.8). So writing the record is what
+    // (WidgetBlueprintCompiler.cpp, present unchanged in 5.5-5.9). So writing the record is what
     // creates the property the runtime lookup needs; refusing a non-variable widget would break
     // widget.import_xml's IsVariable="false" output for no gain.
 

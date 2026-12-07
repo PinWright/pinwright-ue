@@ -11,7 +11,7 @@
 #include "SceneView.h"
 #include "Slate/SceneViewport.h"
 
-// Header locations for the Level Editor viewport accessors have been stable across UE 5.3-5.7,
+// Header locations for the Level Editor viewport accessors have been stable across UE 5.5-5.7,
 // so no __has_include shims are needed here; the include guard is kept for future divergence.
 
 namespace PinWrightViewProjection
@@ -312,24 +312,6 @@ bool FViewProjectionSession::Project(
     // bShouldCalcOutsideViewPosition=true so AABB corners behind/outside the frustum still yield a
     // pixel for overlay clipping; ProjectWorldToScreen returns false when the point is behind the
     // camera plane (W <= 0), which we surface as OutBehindCamera without failing the call.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.3: ProjectWorldToScreen has no bShouldCalcOutsideViewPosition parameter (added in 5.4).
-    // Replicate that overload's behind-camera behavior: project against |W| so the point still
-    // yields a pixel, and report in-front-ness from the sign of W (mirrors the 5.4 engine math).
-    bool bInFront = false;
-    {
-        const FIntRect& ViewRect = SceneView->UnscaledViewRect;
-        const FPlane Projected = SceneView->ViewMatrices.GetViewProjectionMatrix()
-            .TransformFVector4(FVector4(WorldPoint, 1.0));
-        bInFront = Projected.W > 0.0f;
-        const float RHW = 1.0f / FMath::Abs(Projected.W);
-        const float NormalizedX = (Projected.X * RHW / 2.0f) + 0.5f;
-        const float NormalizedY = 1.0f - (Projected.Y * RHW / 2.0f) - 0.5f;
-        ScreenPos = FVector2D(
-            NormalizedX * static_cast<float>(ViewRect.Width()) + static_cast<float>(ViewRect.Min.X),
-            NormalizedY * static_cast<float>(ViewRect.Height()) + static_cast<float>(ViewRect.Min.Y));
-    }
-#else
     const bool bInFront = FSceneView::ProjectWorldToScreen(
         WorldPoint,
         SceneView->UnscaledViewRect,
@@ -342,7 +324,6 @@ bool FViewProjectionSession::Project(
 #endif
         ScreenPos,
         /*bShouldCalcOutsideViewPosition=*/true);
-#endif
 
     OutBehindCamera = !bInFront;
     OutPixelX = static_cast<float>(ScreenPos.X);

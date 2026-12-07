@@ -2011,14 +2011,8 @@ bool FBlueprintGraphSetPinDefaultValueObjectPinVerifiesTest::RunTest(const FStri
     TestNotNull(TEXT("AssetRef pin still valid"), AssetPin);
     if (AssetPin)
     {
-        // TestSamePtr was added in UE 5.5; on older versions compare the pointers directly.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         TestSamePtr(TEXT("Pin DefaultObject resolves to requested object"),
             AssetPin->DefaultObject.Get(), TargetObject);
-#else
-        TestTrue(TEXT("Pin DefaultObject resolves to requested object"),
-            AssetPin->DefaultObject.Get() == TargetObject);
-#endif
     }
 
     // The success result should surface the resolved object path.
@@ -2994,14 +2988,7 @@ bool FBlueprintListStructFieldsRichUserDefinedStructSchemaTest::RunTest(const FS
                     bSawArrayFieldWithCollapsedType = Type == TEXT("Array<int>");
                 }
 
-                // metaData is only dumped on UE 5.5+ (FStructVariableDescription::MetaData
-                // does not exist on 5.3/5.4); every other rich key is engine-agnostic and is
-                // still required on all supported engines.
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
                 const bool bHasMetaDataKey = FieldObj->HasField(TEXT("metaData"));
-#else
-                const bool bHasMetaDataKey = true;
-#endif
                 bSawRichField = bSawRichField
                     || (FieldObj->HasField(TEXT("displayName"))
                         && FieldObj->HasField(TEXT("rawType"))
@@ -4877,12 +4864,6 @@ bool FBlueprintAddStructFieldRichFieldRoundTripTest::RunTest(const FString& Para
     Field->TryGetStringField(TEXT("tooltip"), Tooltip);
     TestEqual(TEXT("tooltip matches"), Tooltip, FString(TEXT("Player score")));
 
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
-    // Per-field struct metadata storage (FStructVariableDescription::MetaData) and the
-    // FStructureEditorUtils::SetMetaData API that writes it both arrived in UE 5.5. On 5.3/5.4
-    // the engine has no place to store field metadata, so add_struct_field silently skips it
-    // and list_struct_fields omits the metaData object. The defaultValue/tooltip/flags
-    // assertions above exercise APIs that exist on every supported engine and still run.
     const TSharedPtr<FJsonObject>* MetaObj = nullptr;
     if (TestTrue(TEXT("metaData object present"),
         Field->TryGetObjectField(TEXT("metaData"), MetaObj) && MetaObj && (*MetaObj).IsValid()))
@@ -4893,7 +4874,6 @@ bool FBlueprintAddStructFieldRichFieldRoundTripTest::RunTest(const FString& Para
         (*MetaObj)->TryGetStringField(TEXT("ClampMax"), MetaVal);
         TestEqual(TEXT("metaData ClampMax"), MetaVal, FString(TEXT("100")));
     }
-#endif
 
     const TSharedPtr<FJsonObject>* FlagsObj = nullptr;
     if (TestTrue(TEXT("flags object present"),
@@ -5030,13 +5010,6 @@ bool FBlueprintSetStructFieldDefaultAndMetadataTest::RunTest(const FString& Para
         }
     }
 
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
-    // blueprint.set_struct_field_metadata (and the FStructureEditorUtils::SetMetaData it wraps)
-    // only exists on UE 5.5+. On 5.3/5.4 the handler returns UNSUPPORTED_ENGINE_VERSION because
-    // FStructVariableDescription has no MetaData storage, so the set/clear round-trip below is
-    // unrunnable. The set_struct_field_default round-trip above uses ChangeVariableDefaultValue,
-    // which exists on every supported engine, and still runs.
-
     // set_struct_field_metadata key=ClampMin value=0 → present.
     {
         TSharedPtr<FJsonObject> P = MakeShared<FJsonObject>();
@@ -5098,7 +5071,6 @@ bool FBlueprintSetStructFieldDefaultAndMetadataTest::RunTest(const FString& Para
             }
         }
     }
-#endif
 
     return true;
 }

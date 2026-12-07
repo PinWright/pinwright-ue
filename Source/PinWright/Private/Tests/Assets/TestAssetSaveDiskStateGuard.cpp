@@ -270,21 +270,6 @@ bool FAssetSaveDiskGuardRefusesOutOfBandTest::RunTest(const FString& Parameters)
 {
     using namespace PinWrightAssetSaveDiskGuardFixture;
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // The refusal this test asserts cannot exist on 5.3, and that is a decision rather than a
-    // gap in the fix: UPackage::GetSavedHash and FPackageFileSummary::GetSavedHash both arrive in
-    // UE 5.4, so ProbePackageDiskDivergence has no per-save ledger to compare and declines to
-    // measure at all (Utils/PackageDiskStateGuard.cpp, the pre-5.4 branch). 5.3's summary carries
-    // only PersistentGuid, which does not change per save and so cannot tell an out-of-band write
-    // from the revision the editor itself last wrote. Refusing on a fabricated verdict would be
-    // worse than saving, so on this engine asset.save still writes and this test measures nothing
-    // -- marked rather than silently green, because a skipped assertion and a passed one are
-    // otherwise indistinguishable in the suite totals.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("saved-hash-ledger-requires-5.4"),
-        TEXT("UPackage::GetSavedHash arrived in UE 5.4; on 5.3 ProbePackageDiskDivergence reports "
-             "unprobed and SAVE_DISK_STATE_DIVERGED is unreachable by design."));
-    return true;
-#else
     FDiskGuardAsset Asset;
     ON_SCOPE_EXIT { DestroyDiskGuardAsset(Asset); };
     if (!BuildDiskGuardAsset(*this, Asset))
@@ -366,7 +351,6 @@ bool FAssetSaveDiskGuardRefusesOutOfBandTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("the out-of-band bytes were NOT overwritten"), BytesAfter == OutOfBandBytes);
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------

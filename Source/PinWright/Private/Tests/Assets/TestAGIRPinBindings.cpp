@@ -306,33 +306,8 @@ bool FAGIRPinBindingsPropertyBindingRoundTripTest::RunTest(const FString& Parame
 
     // Engine-side readback: the binding really is recorded on the node, not
     // just accepted by the parser.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("compiled node reports a property binding on Alpha"),
         TargetApply->HasBinding(FName(TEXT("Alpha"))));
-#else
-    // UAnimGraphNode_Base::HasBinding is protected through UE 5.3 (it became public in 5.4), and
-    // so is the PropertyBindings map it reads. Read the same map reflectively - the way
-    // AGIRPinBindings itself reaches it - so this is still the engine's own record of the
-    // binding rather than a re-read of the compiler's bookkeeping.
-    bool bHasAlphaBinding = false;
-    if (FMapProperty* BindingMap =
-            FindFProperty<FMapProperty>(TargetApply->GetClass(), TEXT("PropertyBindings")))
-    {
-        FScriptMapHelper MapHelper(
-            BindingMap, BindingMap->ContainerPtrToValuePtr<void>(TargetApply));
-        for (int32 Index = 0; Index < MapHelper.GetMaxIndex(); ++Index)
-        {
-            if (MapHelper.IsValidIndex(Index)
-                && *reinterpret_cast<const FName*>(MapHelper.GetKeyPtr(Index))
-                       == FName(TEXT("Alpha")))
-            {
-                bHasAlphaBinding = true;
-                break;
-            }
-        }
-    }
-    TestTrue(TEXT("compiled node reports a property binding on Alpha"), bHasAlphaBinding);
-#endif
 
     const FAGIRDecompileResult DecompileResult = FAGIRDecompiler(TargetBP).Decompile();
     TestTrue(TEXT("decompile of the bound target succeeds"), DecompileResult.bSuccess);

@@ -3,10 +3,7 @@
 #include "Handlers/Asset/PhysicsAssetDumpBuilder.h"
 
 #include "PhysicsEngine/PhysicsAsset.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
-// USkeletalBodySetup is declared in PhysicsEngine/PhysicsAsset.h on UE versions that lack the above header
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/ConstraintInstance.h"
 #include "PhysicsEngine/AggregateGeom.h"

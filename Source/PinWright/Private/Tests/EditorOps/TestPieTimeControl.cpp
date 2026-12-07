@@ -37,15 +37,7 @@ namespace PieTimeControlTestHelpers
         {
             return false;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         return !FSlateApplication::Get().IsTicking();
-#else
-        // FSlateApplication::IsTicking (and the bIsTicking member behind it) arrived in UE 5.4;
-        // on 5.3 the engine tracks no such state, so there is nothing to query. The re-entrancy
-        // it guards against cannot arise here either: automation test bodies run from
-        // FAutomationTestFramework, which the engine loop ticks outside FSlateApplication::Tick.
-        return true;
-#endif
     }
 }
 

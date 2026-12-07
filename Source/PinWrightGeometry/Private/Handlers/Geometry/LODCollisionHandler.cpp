@@ -33,7 +33,7 @@
 #include "GeometryScript/MeshSimplifyFunctions.h"
 #include "GeometryScript/CreateNewAssetUtilityFunctions.h"
 
-// Collision functions (UE 5.4+)
+// Collision functions
 #include "GeometryScript/CollisionFunctions.h"
 
 

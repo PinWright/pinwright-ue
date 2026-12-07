@@ -59,7 +59,7 @@
 #include "GameplayTagContainer.h"
 #include "Interfaces/IPluginManager.h"
 
-// Attempt to include State Tree (UE 5.3+)
+// Attempt to include State Tree
 #if __has_include("StateTree.h")
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
@@ -796,11 +796,11 @@ static UAIPerceptionComponent* FindPerceptionComponentTemplate(UBlueprint* Bluep
 }
 
 // =====================================================================
-// 16.6 State Trees - UE5.3+ (4 actions)
+// 16.6 State Trees (4 actions)
 // =====================================================================
 
 REGISTER_RPC_HANDLER("ai.create_state_tree", "ai",
-    "Create a new State Tree asset (UE 5.3+)",
+    "Create a new State Tree asset",
     RPC_PARAMS(
         RPC_PARAM_REQ("name", "string", "Name for the new State Tree"),
         RPC_PARAM_DEF("path", "path", "Content path for the asset", "/Game/AI/StateTrees"),
@@ -887,7 +887,7 @@ REGISTER_RPC_HANDLER("ai.create_state_tree", "ai",
 }
 
 REGISTER_RPC_HANDLER("ai.add_state_tree_state", "ai",
-    "Add a state to a State Tree (UE 5.3+)",
+    "Add a state to a State Tree",
     RPC_PARAMS(
         RPC_PARAM_REQ("stateTreePath", "path", "Path to the State Tree asset"),
         RPC_PARAM_REQ("stateName", "string", "Name for the new state"),
@@ -965,13 +965,10 @@ REGISTER_RPC_HANDLER("ai.add_state_tree_state", "ai",
     {
         Type = EStateTreeStateType::Linked;
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // EStateTreeStateType::LinkedAsset was added in UE 5.4; the value does not exist on 5.3.
     else if (StateType.Equals(TEXT("LinkedAsset"), ESearchCase::IgnoreCase))
     {
         Type = EStateTreeStateType::LinkedAsset;
     }
-#endif
 
     // Add the child state
     UStateTreeState& NewState = ParentState->AddChildState(FName(*StateName), Type);
@@ -997,7 +994,7 @@ REGISTER_RPC_HANDLER("ai.add_state_tree_state", "ai",
 }
 
 REGISTER_RPC_HANDLER("ai.add_state_tree_transition", "ai",
-    "Add a transition between states in a State Tree (UE 5.3+)",
+    "Add a transition between states in a State Tree",
     RPC_PARAMS(
         RPC_PARAM_REQ("stateTreePath", "path", "Path to the State Tree asset"),
         RPC_PARAM_REQ("fromState", "string", "Name of the source state"),
@@ -1127,7 +1124,7 @@ REGISTER_RPC_HANDLER("ai.add_state_tree_transition", "ai",
 // on /Script paths, FProperty member access.
 // =====================================================================
 
-// Verified owning modules, stable across UE 5.3-5.8: the SmartObject classes
+// Verified owning modules, stable across UE 5.5-5.9: the SmartObject classes
 // live in SmartObjectsModule, UMassEntityConfigAsset in MassSpawner.
 static const TCHAR* const SmartObjectDefinitionClassPath = TEXT("/Script/SmartObjectsModule.SmartObjectDefinition");
 static const TCHAR* const SmartObjectBehaviorDefinitionClassPath = TEXT("/Script/SmartObjectsModule.SmartObjectBehaviorDefinition");
@@ -1279,7 +1276,7 @@ REGISTER_RPC_HANDLER("ai.add_smart_object_slot", "ai",
     // Append a default-initialized slot to the private Slots array, then write the
     // requested fields through the slot struct's reflected properties. Slot layout
     // (UE 5.1+): Offset = FVector3f, Rotation = FRotator3f, bEnabled = bool,
-    // ID = FGuid — all UPROPERTYs, verified stable across UE 5.3-5.8.
+    // ID = FGuid — all UPROPERTYs, verified stable across UE 5.5-5.9.
     FArrayProperty* SlotsProp = nullptr;
     FStructProperty* SlotStructProp = nullptr;
     if (!ResolveSmartObjectSlotsArray(Ctx, Definition, SlotsProp, SlotStructProp)) return true;
@@ -1631,9 +1628,8 @@ REGISTER_RPC_HANDLER("ai.add_smart_object_component", "ai",
 
     // Assign the definition on the component template. SetDefinition() is a typed
     // accessor we cannot call without linking SmartObjectsModule; on a fresh SCS
-    // template it reduces to writing the backing UPROPERTY, which moved across
-    // versions: DefinitionRef.SmartObjectDefinition (FSmartObjectDefinitionReference,
-    // UE 5.4+) vs. the direct DefinitionAsset object property (UE 5.3).
+    // template it reduces to writing the backing UPROPERTY
+    // DefinitionRef.SmartObjectDefinition (FSmartObjectDefinitionReference).
     UActorComponent* Template = NewNode->ComponentTemplate;
     if (Template && Definition)
     {
@@ -1649,16 +1645,8 @@ REGISTER_RPC_HANDLER("ai.add_smart_object_component", "ai",
         }
         if (!bAssigned)
         {
-            if (FObjectProperty* AssetProp = CastField<FObjectProperty>(Template->GetClass()->FindPropertyByName(TEXT("DefinitionAsset"))))
-            {
-                AssetProp->SetObjectPropertyValue(AssetProp->ContainerPtrToValuePtr<void>(Template), Definition);
-                bAssigned = true;
-            }
-        }
-        if (!bAssigned)
-        {
             Ctx.SendError(TEXT("PROPERTY_NOT_FOUND"),
-                TEXT("Could not assign the Smart Object definition: neither DefinitionRef.SmartObjectDefinition nor DefinitionAsset found on the component template (engine drift?)"));
+                TEXT("Could not assign the Smart Object definition: DefinitionRef.SmartObjectDefinition not found on the component template (engine drift?)"));
             return true;
         }
     }
@@ -1774,7 +1762,7 @@ REGISTER_RPC_HANDLER("ai.configure_mass_entity", "ai",
     }
 
     // The FMassEntityConfig payload lives in the asset's Config struct UPROPERTY;
-    // Parent and Traits inside it are UPROPERTYs too (stable across UE 5.3-5.8).
+    // Parent and Traits inside it are UPROPERTYs too (stable across UE 5.5-5.9).
     FStructProperty* ConfigProp = CastField<FStructProperty>(ConfigAsset->GetClass()->FindPropertyByName(TEXT("Config")));
     if (!ConfigProp)
     {
@@ -2428,7 +2416,7 @@ REGISTER_RPC_HANDLER("ai.create_blackboard", "ai",
 }
 
 REGISTER_RPC_HANDLER("ai.set_blackboard_value", "ai",
-    "Set a default value on a Blackboard key (UE 5.5+ for value setting)",
+    "Set a default value on a Blackboard key",
     RPC_PARAMS(
         RPC_PARAM_REQ("blackboardPath", "path", "Path to the Blackboard asset"),
         RPC_PARAM_REQ("keyName", "string", "Name of the key to set"),
@@ -2469,8 +2457,6 @@ REGISTER_RPC_HANDLER("ai.set_blackboard_value", "ai",
             bKeyFound = true;
 
             // Set the default value based on key type
-            // Note: DefaultValue properties on BlackboardKeyType are only available in UE 5.5+
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             if (Key.KeyType && !ValueStr.IsEmpty())
             {
                 if (UBlackboardKeyType_Bool* BoolKey = Cast<UBlackboardKeyType_Bool>(Key.KeyType))
@@ -2515,10 +2501,6 @@ REGISTER_RPC_HANDLER("ai.set_blackboard_value", "ai",
                     bValueSet = false;
                 }
             }
-#else
-            // UE 5.0-5.4: DefaultValue properties not available on BlackboardKeyType
-            bValueSet = false;
-#endif
             break;
         }
     }
@@ -2538,11 +2520,7 @@ REGISTER_RPC_HANDLER("ai.set_blackboard_value", "ai",
     SetResult->SetStringField(TEXT("value"), ValueStr);
     SetResult->SetBoolField(TEXT("valueSet"), bValueSet);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     Ctx.SendSuccess(SetResult);
-#else
-    Ctx.SendSuccess(SetResult);
-#endif
     return true;
 }
 

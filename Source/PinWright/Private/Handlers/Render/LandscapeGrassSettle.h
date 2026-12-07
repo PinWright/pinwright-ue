@@ -196,11 +196,7 @@ namespace PinWrightCaptureGrass
     // virtual `UInstancedStaticMeshComponent::GetNumRenderInstances()`
     // ("Number of instances in the render-side instance buffer",
     // InstancedStaticMeshComponent.h:639) which the grass component overrides to return it
-    // (Runtime/Foliage/Public/GrassInstancedStaticMeshComponent.h:22). That override exists from
-    // UE 5.4 on; 5.3's grass component declares no such override, so there the virtual resolves to
-    // the base spelling and reads zero. 5.3 therefore reads the public NumBuiltRenderInstances
-    // member the base AcceptPrebuiltTree writes (HierarchicalInstancedStaticMesh.cpp:2889), which
-    // is the same quantity the later override returns.
+    // (Runtime/Foliage/Public/GrassInstancedStaticMeshComponent.h:22).
     //
     // The fallback is load-bearing rather than defensive: HISM's own override of that virtual is
     // `SortedInstances.Num()` (HierarchicalInstancedStaticMeshComponent.h:342), which is zero on a

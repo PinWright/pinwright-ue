@@ -15,18 +15,7 @@
 #include "UObject/TextProperty.h"
 #include "UObject/UnrealType.h"
 #include "UObject/SoftObjectPtr.h"
-// Engine version macros (ENGINE_MAJOR_VERSION/ENGINE_MINOR_VERSION) for the
-// version-conditional FOptionalProperty include below.
-#include "Runtime/Launch/Resources/Version.h"
-#include "Compat/EngineVersionCompat.h"
-// FOptionalProperty arrived in UE 5.5 (PropertyOptional.h). Guarded so the plugin
-// continues to compile on 5.4 where the header doesn't exist.
-#if __has_include("UObject/PropertyOptional.h") && UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    #include "UObject/PropertyOptional.h"
-    #define PINWRIGHT_HAS_OPTIONAL_PROPERTY 1
-#else
-    #define PINWRIGHT_HAS_OPTIONAL_PROPERTY 0
-#endif
+#include "UObject/PropertyOptional.h"
 #include "Engine/Texture.h"
 #include "Engine/World.h"
 #include "Engine/SimpleConstructionScript.h"
@@ -37,8 +26,7 @@
 // memory block) with no reflected payload UPROPERTYs, so the generic field-iterator
 // walk in StructToJsonValue yields {} for it. Including the header lets the walker
 // detect it and recurse into the inner script struct via GetScriptStruct()/GetMemory().
-// EARG_HAS_INSTANCED_STRUCT resolves the version-straddling header relocation.
-#include "Compat/InstancedStructCompat.h"
+#include "StructUtils/InstancedStruct.h"
 
 namespace
 {
@@ -432,7 +420,6 @@ namespace
             return MakeShared<FJsonValueObject>(Result);
         }
 
-#if EARG_HAS_INSTANCED_STRUCT
         // FInstancedStruct stores its payload type-erased: a UScriptStruct* plus a
         // separately heap-allocated memory block, neither of which is a reflected
         // UPROPERTY. The generic field-iterator walk below would therefore see no
@@ -470,7 +457,6 @@ namespace
             }
             return MakeShared<FJsonValueObject>(Result);
         }
-#endif
 
         for (TFieldIterator<FProperty> It(Struct, EFieldIteratorFlags::IncludeSuper); It; ++It)
         {
@@ -892,8 +878,7 @@ FPropertyExportResult ExportPropertyToJsonValueInternal(
         return MakeShared<FJsonValueNull>();
     }
 
-#if PINWRIGHT_HAS_OPTIONAL_PROPERTY
-    // TOptional<T> property (UE 5.5+). When unset emit null; when set, dispatch
+    // TOptional<T> property. When unset emit null; when set, dispatch
     // through the inner property type. Inner's Offset_Internal is 0 inside
     // FOptionalProperty's value layout, so the value pointer doubles as the
     // synthetic container for the recursive ContainerPtrToValuePtr dispatch.
@@ -918,7 +903,6 @@ FPropertyExportResult ExportPropertyToJsonValueInternal(
             Source.ForNestedContainer(InnerContainer),
             Inner);
     }
-#endif
 
     // Delegates and field paths: emit a typed marker so the consumer can branch on
     // `_kind` rather than trying to parse an opaque ExportText string.

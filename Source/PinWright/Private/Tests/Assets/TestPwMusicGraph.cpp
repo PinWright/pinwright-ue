@@ -122,8 +122,8 @@ namespace PwMusicGraphTest
         {
             return nullptr;
         }
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
-        return PinWright::MetaSound::FindGraphClassConstGraph(Doc.RootGraph);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
+        return Doc.RootGraph.FindConstGraph(Metasound::Frontend::DefaultPageID);
     }
 
     const FMetasoundFrontendDocument* GetDocument(UMetaSoundSource* Source)
@@ -133,7 +133,7 @@ namespace PwMusicGraphTest
         {
             return nullptr;
         }
-        return &PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        return &DocInterface->GetConstDocument();
     }
 
     const FMetasoundFrontendClassInput* FindGraphInput(const FMetasoundFrontendDocument& Doc, const TCHAR* Name)
@@ -519,7 +519,7 @@ bool FPwMusicGraphWaveAssetBindingTest::RunTest(const FString& Parameters)
             continue;
         }
 
-        const FMetasoundFrontendLiteral* Stored = PinWright::MetaSound::FindClassInputDefault(*StemInput);
+        const FMetasoundFrontendLiteral* Stored = StemInput->FindConstDefault(Metasound::Frontend::DefaultPageID);
         TestNotNull(TEXT("stem input carries a stored default literal"), Stored);
         if (!Stored)
         {

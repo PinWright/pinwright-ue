@@ -268,8 +268,8 @@ bool FWidgetScreenshotDesignerPreviewSelfOpensDesignerTest::RunTest(const FStrin
     {
         CanvasSlot->SetSize(FVector2D(200.0, 100.0));
     }
-    // Routes through the version-guarded fixture helper: no-op on UE 5.4
-    // (no OnVariableAdded / GUID map), registers on 5.5+.
+    // Routes through the version-guarded fixture helper: no-op on UE 5.5
+    // (no OnVariableAdded / GUID map), registers on 5.6+.
     WidgetTestFixtures::RegisterWidgetVariable(WBP, PreviewLabel->GetFName());
     FKismetEditorUtilities::CompileBlueprint(WBP);
 

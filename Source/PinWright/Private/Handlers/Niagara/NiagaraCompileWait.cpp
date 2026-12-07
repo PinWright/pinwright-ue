@@ -45,21 +45,9 @@ namespace PinWrightNiagara
             {
                 return HasPendingCompileWork(System);
             }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             // A false request result may coexist with an older active compile. Observe that work,
             // but do not turn a merely pending on-demand request into work this call may not start.
             return System.HasActiveCompilations();
-#else
-            // HasActiveCompilations arrived in 5.5 and is exactly !ActiveCompilations.IsEmpty().
-            // The same distinction is reachable through public API before that:
-            // HasOutstandingCompilationRequests(false) is `bNeedsRequestCompile ||
-            // ActiveCompilations.Num() > 0` (NiagaraSystem.cpp:1775 on 5.4) and
-            // NeedsRequestCompile() reads the first term, so subtracting it leaves the second.
-            // The one state the pair cannot separate is a queued request that coexists with an
-            // active compile; that reports no work, which errs toward NOT starting a request this
-            // call may not start - the property this branch exists to protect.
-            return HasPendingCompileWork(System) && !System.NeedsRequestCompile();
-#endif
         }
 
         void AddWaitTarget(

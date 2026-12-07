@@ -6,7 +6,6 @@
 #include "Misc/AutomationTest.h"
 
 #include "AutomatedAssetImportData.h"
-#include "Compat/EngineVersionCompat.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Curves/CurveFloat.h"
@@ -29,9 +28,7 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "Misc/ScopeLock.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 #include "Serialization/BulkDataCookedIndex.h"
-#endif
 #include "Tests/Assets/PinWrightAssetImportReferenceActor.h"
 #include "Tests/Assets/PinWrightAssetImportTestFactory.h"
 #include "Tests/TestUtils.h"
@@ -205,7 +202,7 @@ namespace AssetImportPolicyTests
         for (const EPackageSegment Segment : Segments)
         {
             if (Resources.DoesPackageExist(
-                    MCP_PACKAGE_RESOURCE_ARGS(PackagePath, Segment)))
+                    PackagePath, FBulkDataCookedIndex::Default, Segment))
             {
                 return false;
             }

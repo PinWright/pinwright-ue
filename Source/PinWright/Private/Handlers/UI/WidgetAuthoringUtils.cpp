@@ -1061,8 +1061,8 @@ namespace WidgetAuthoringHelpers
                 continue;
             }
 
-            // Ahead of the per-slot loop, because the loop's removal step is RemoveChildAt and
-            // that call cannot survive a null entry on UE 5.3. See RemoveNullPanelSlots.
+            // Ahead of the per-slot loop, whose removal step is RemoveChildAt. See
+            // RemoveNullPanelSlots.
             CompactedCount += RemoveNullPanelSlots(Panel);
 
             for (int32 SlotIndex = Panel->GetSlots().Num() - 1; SlotIndex >= 0; --SlotIndex)
@@ -1119,7 +1119,7 @@ namespace WidgetAuthoringHelpers
     void EnsureWidgetVariableGuid(UWidgetBlueprint* WidgetBP, const FName& VariableName)
     {
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-        // UE 5.4/5.5: UWidgetBlueprint has no WidgetVariableNameToGuidMap / OnVariableAdded.
+        // UE 5.5: UWidgetBlueprint has no WidgetVariableNameToGuidMap / OnVariableAdded.
         // The pre-5.6 compiler generates a variable purely from UWidget::bIsVariable, so the
         // GUID-registration step has no pre-5.6 equivalent and is a clean no-op here.
         (void)WidgetBP;
@@ -1135,7 +1135,7 @@ namespace WidgetAuthoringHelpers
     void RemoveWidgetVariableGuid(UWidgetBlueprint* WidgetBP, const FName& VariableName)
     {
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-        // UE 5.4/5.5: no GUID map to prune; nothing to do.
+        // UE 5.5: no GUID map to prune; nothing to do.
         (void)WidgetBP;
         (void)VariableName;
 #else
@@ -1149,7 +1149,7 @@ namespace WidgetAuthoringHelpers
     void EnsureAllWidgetVariableGuids(UWidgetBlueprint* WidgetBP)
     {
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-        // UE 5.4/5.5: no WidgetVariableNameToGuidMap to populate or prune; the compiler
+        // UE 5.5: no WidgetVariableNameToGuidMap to populate or prune; the compiler
         // tracks variables via bIsVariable alone, so reconciliation is a no-op.
         (void)WidgetBP;
 #else
@@ -1371,7 +1371,7 @@ namespace WidgetAuthoringHelpers
                 }
                 UPanelSlot* Template = OldChildSlots.IsValidIndex(i) ? OldChildSlots[i] : nullptr;
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-                // UE 5.4/5.5: UPanelWidget::AddChild has no SlotTemplate overload.
+                // UE 5.5: UPanelWidget::AddChild has no SlotTemplate overload.
                 // Re-add with a default slot; the child still migrates, only the
                 // template-driven slot-property reuse is unavailable on these versions.
                 (void)Template;

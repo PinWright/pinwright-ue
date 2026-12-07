@@ -156,13 +156,7 @@ REGISTER_RPC_HANDLER("asset.reset_instance_parameters", "asset", "Reset all para
     // material instance carries no parameter-collection overrides at all.
     const int32 ParameterCollectionCount = 0;
 #endif
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     const int32 TextureCollectionCount = MIC->TextureCollectionParameterValues.Num();
-#else
-    // UMaterialInstance::TextureCollectionParameterValues arrived in 5.5; before that a
-    // material instance carries no texture-collection overrides at all.
-    const int32 TextureCollectionCount = 0;
-#endif
     const int32 TotalOverrideCount =
         MIC->ScalarParameterValues.Num() +
         MIC->VectorParameterValues.Num() +

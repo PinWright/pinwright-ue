@@ -11,7 +11,6 @@
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/Geometry/GeometryScriptDebugSink.h"
 #include "Handlers/Geometry/GeometryUtils.h"
-#include "Compat/EngineVersionCompat.h"
 
 #include "DynamicMesh/DynamicMesh3.h"
 #include "DynamicMesh/DynamicMeshAttributeSet.h"
@@ -48,9 +47,8 @@ namespace
     constexpr int32 GeometryOpsAdvanced_SplineStepMax = 256;
 
     // Sweep a 2D profile polygon along PathFrames, appending the swept surface to Mesh.
-    // Owns the single engine-version fork in one place: UE 5.5+ added a MiterLimit parameter
-    // to AppendSweepPolygon that UE 5.4 lacks, so any future signature change is a one-line
-    // edit here instead of an N-way lock-step update across the loft/sweep/extrude ops.
+    // The one AppendSweepPolygon call site, so a future signature change is a one-line edit
+    // here instead of an N-way lock-step update across the loft/sweep/extrude ops.
     //
     // Note on the profile: the FVector2D vertices are passed straight through. Earlier code
     // copied them into a default-constructed FGeometryScriptSimplePolygon whose Vertices
@@ -66,17 +64,6 @@ namespace
         bool bLoop,
         bool bCapped)
     {
-#if UE_VERSION_OLDER_THAN(5,5,0)
-        // UE 5.4: AppendSweepPolygon does not have the MiterLimit parameter
-        UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendSweepPolygon(
-            Mesh, PrimOptions, SweepTransform, PolygonVertices, PathFrames,
-            bLoop, bCapped,
-            1.0f,     // StartScale
-            1.0f,     // EndScale
-            0.0f,     // RotationAngleDeg
-            nullptr);
-#else
-        // UE 5.5+: AppendSweepPolygon gains MiterLimit parameter
         UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendSweepPolygon(
             Mesh, PrimOptions, SweepTransform, PolygonVertices, PathFrames,
             bLoop, bCapped,
@@ -85,7 +72,6 @@ namespace
             0.0f,     // RotationAngleDeg
             1.0f,     // MiterLimit
             nullptr);
-#endif
     }
 
     // The circular cross-section both sweep verbs derive from a mesh's bounding box. Neither
@@ -230,9 +216,8 @@ FOpResult Bridge(UDynamicMesh* Mesh, const FBridgeParams& Params, FBridgeOutputs
     UE::Geometry::FDynamicMesh3& EditMesh = Mesh->GetMeshRef();
 
     // FMeshBoundaryLoops lives in GeometryCore (Public/MeshBoundaryLoops.h) on every supported
-    // engine, 5.3 included, with the same constructor / bAborted / GetLoopCount / operator[]
-    // surface. An earlier version gate here claimed it was 5.4+ and routed 5.3 to a hole-fill
-    // "fallback"; that premise was false. The remaining one-loop fallback still needs the shared
+    // engine, with the same constructor / bAborted / GetLoopCount / operator[] surface. The
+    // remaining one-loop fallback still needs the shared
     // overlay preflight below because FillAllMeshHoles writes normals and UV0 without checking
     // that either overlay exists.
     UE::Geometry::FMeshBoundaryLoops BoundaryLoops(&EditMesh, true);

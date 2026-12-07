@@ -4,7 +4,6 @@
 
 #include "Misc/AutomationTest.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "EditorAssetLibrary.h"
@@ -614,13 +613,7 @@ bool FPCGConnectPinsReportsReplacedEdgeTest::RunTest(const FString& Parameters)
     // default, so the property is set directly here instead of depending on it being loaded.
     // Nothing in AddLabeledEdge's notification path calls UPCGNode::UpdatePins — that runs only
     // on a settings change — so the flag survives both connect calls below.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // FPCGPinProperties::SetAllowMultipleConnections arrived in 5.4; on 5.3 the flag is a
-    // public field.
-    TargetInPin->Properties.bAllowMultipleConnections = false;
-#else
     TargetInPin->Properties.SetAllowMultipleConnections(false);
-#endif
 
     const FString SourceAName = SourceA->GetName();
     const FString SourceBName = SourceB->GetName();

@@ -18,7 +18,7 @@
 namespace
 {
 // 5.6+: UMaterialExpressionSetMaterialAttributes exposes CreateOrGetInputAttribute /
-// ConnectInputAttribute helpers. They do not exist on 5.4/5.5, so we replicate their exact
+// ConnectInputAttribute helpers. They do not exist on 5.5, so we replicate their exact
 // behavior there using the public Inputs / AttributeSetTypes members. Pin index 0 is the
 // MaterialAttributes input; dynamic attribute pins live at AttributeSetTypes index + 1.
 int32 SetMA_CreateOrGetInputAttribute(

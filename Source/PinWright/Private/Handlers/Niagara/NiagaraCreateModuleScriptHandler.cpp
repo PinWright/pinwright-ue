@@ -29,10 +29,9 @@
 #include "UObject/Package.h"
 
 // The MapGet/MapSet pin helpers are the only exported way to add a typed parameter pin to those
-// private, unexported node classes. Their public header exists from UE 5.5; 5.3/5.4 refuse.
-// The header itself is not included: it defines a NIAGARAEDITOR_API template inline, which is
-// C2491 (dllimport definition) outside NiagaraEditor, so the two exported symbols are redeclared.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && __has_include("Widgets/Wizard/SNiagaraModuleWizard.h")
+// private, unexported node classes. Their header (Widgets/Wizard/SNiagaraModuleWizard.h) is not
+// included: it defines a NIAGARAEDITOR_API template inline, which is C2491 (dllimport
+// definition) outside NiagaraEditor, so the two exported symbols are redeclared.
 class UNiagaraNodeParameterMapGet;
 class UNiagaraNodeParameterMapSet;
 namespace UE::Niagara::Wizard::Utilities
@@ -40,10 +39,6 @@ namespace UE::Niagara::Wizard::Utilities
     NIAGARAEDITOR_API UEdGraphPin* AddReadParameterPin(const FNiagaraTypeDefinition& Type, const FName& Name, UNiagaraNodeParameterMapGet* MapGetNode);
     NIAGARAEDITOR_API UEdGraphPin* AddWriteParameterPin(const FNiagaraTypeDefinition& Type, const FName& Name, UNiagaraNodeParameterMapSet* MapSetNode);
 }
-#define PINWRIGHT_HAS_NIAGARA_MAP_PIN_HELPERS 1
-#else
-#define PINWRIGHT_HAS_NIAGARA_MAP_PIN_HELPERS 0
-#endif
 
 namespace NiagaraCreateModuleScriptLocal
 {
@@ -112,7 +107,7 @@ namespace NiagaraCreateModuleScriptLocal
 REGISTER_RPC_HANDLER("niagara.create_module_script", "niagara",
     "Create a standalone Niagara module script whose body is one CustomHlsl node: typed inputs are read as Module.<name>, "
     "typed outputs are written to <namespace>.<name>, the usage bitmask is set from `usages`, and the script is compiled "
-    "so the response carries the measured compile status and errors. Refuses an existing asset. UE 5.5+.",
+    "so the response carries the measured compile status and errors. Refuses an existing asset.",
     RPC_PARAMS(
         RPC_PARAM_REQ("assetPath", "path", "Package path of the new module, e.g. /Game/FX/Modules/M_Swirl. Must not exist."),
         RPC_PARAM_REQ("hlsl", "string", "CustomHlsl body. Inputs and outputs are referenced by their bare names; the parameter map is 'Map'."),
@@ -192,10 +187,6 @@ REGISTER_RPC_HANDLER("niagara.create_module_script", "niagara",
         }
     }
 
-#if !PINWRIGHT_HAS_NIAGARA_MAP_PIN_HELPERS
-    Ctx.SendUnsupportedEngineVersion(TEXT("5.5"), TEXT("niagara.create_module_script (Niagara map pin helpers)"));
-    return true;
-#else
     // --- path ---
     const FString PackageNameIn = FPackageName::ObjectPathToPackageName(AssetPath);
     FString PackagePath;
@@ -447,5 +438,4 @@ REGISTER_RPC_HANDLER("niagara.create_module_script", "niagara",
     AddAssetSaveReport(Result, bSave, bSaved, TOptional<EAssetSaveState>(SaveState));
     Ctx.SendSuccess(Result);
     return true;
-#endif
 }

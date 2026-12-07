@@ -887,20 +887,11 @@ namespace
         // sets all four of its fields. FSlateApplication::TakeScreenshot / TakeHDRScreenshot are
         // the engine's only other callers and both arm and draw within one call, so any state
         // still armed when we get here is a leak, never someone else's live request.
-        //
-        // UE 5.5 AND LATER ONLY, and the guard is not a portability nicety. Through 5.4 the
-        // renderer exposes no disarm at all: FSlateRHIRenderer::PrepareToTakeScreenshot resolves
-        // the window with `*WindowToViewportInfo.Find(InScreenshotWindow)` (SlateRHIRenderer.cpp
-        // :1658 on 5.4), which DEREFERENCES NULL for the unmatchable window this re-arm is built
-        // on, and it raises bTakingAScreenShot unconditionally - so every argument that survives
-        // the call arms the renderer instead of disarming it. What keeps a leaked request harmless
-        // there is the other half of this design: the destination buffer has process lifetime, so
-        // a readback that escapes to a later Slate frame writes into live memory rather than a
-        // dead stack frame. 5.5 replaced the Find() with FindRef() and the loose flags with a
-        // ScreenshotState struct, which is what makes the null-window re-arm safe and inert.
+        // FSlateRHIRenderer::PrepareToTakeScreenshot resolves the window with FindRef() and keeps
+        // its flags in a ScreenshotState struct, which is what makes the null-window re-arm safe
+        // and inert.
         void DisarmSlateScreenshotState()
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             if (FSlateApplication::IsInitialized())
             {
                 if (FSlateRenderer* Renderer = FSlateApplication::Get().GetRenderer())
@@ -909,7 +900,6 @@ namespace
                         FIntRect(), &GetSlateScreenshotDestination(), nullptr);
                 }
             }
-#endif
             bSlateScreenshotRequestPending = false;
         }
     }

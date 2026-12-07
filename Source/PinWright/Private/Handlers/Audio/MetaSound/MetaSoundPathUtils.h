@@ -38,7 +38,7 @@
 // Only define when the builder header is actually present in the include path.
 // ---------------------------------------------------------------------------
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
-#if !UE_VERSION_OLDER_THAN(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 8, 0) && PW_METASOUND_PATHUTILS_HAS_DOCUMENT_INTERFACE
+#if UE_VERSION_OLDER_THAN(5, 8, 0) && PW_METASOUND_PATHUTILS_HAS_DOCUMENT_INTERFACE
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "Misc/Optional.h"
 
@@ -104,28 +104,11 @@ namespace PinWright::MetaSound
     FMetaSoundFrontendDocumentBuilder VarName(ScriptInterface, nullptr, true)
 #endif
 
-// FMetaSoundFrontendDocumentBuilder::FinishBuilding() was added in UE 5.4 to flush
-// the builder's edits and rebuild its cache. On 5.3 the equivalent finalize is
-// ReloadCache() (FinishBuilding internally rebuilds the same cache). Use this macro at
-// every "done mutating" site so call sites stay version-agnostic.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-#define PW_METASOUND_FINISH_BUILDING(Builder) (Builder).ReloadCache()
-#else
+// FMetaSoundFrontendDocumentBuilder::FinishBuilding() flushes the builder's edits and rebuilds
+// its cache. Use this macro at every "done mutating" site.
 #define PW_METASOUND_FINISH_BUILDING(Builder) (Builder).FinishBuilding()
-#endif
-#endif // 5.5 <= UE < 5.8
+#endif // UE < 5.8
 #endif // __has_include("MetasoundFrontendDocumentBuilder.h")
-
-// IMetaSoundDocumentInterface::GetConstDocument() was added in UE 5.4 as an explicit const
-// accessor. On 5.3 only the const overload of GetDocument() is public (the non-const overload
-// is private); dereference through AsConst() so the public const overload is selected. Works
-// for both a raw IMetaSoundDocumentInterface* and a TScriptInterface<IMetaSoundDocumentInterface>.
-// Usage: PW_METASOUND_GET_CONST_DOCUMENT(DocInterfacePtrOrScriptInterface)
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-#define PW_METASOUND_GET_CONST_DOCUMENT(DocIface) (AsConst(*(DocIface)).GetDocument())
-#else
-#define PW_METASOUND_GET_CONST_DOCUMENT(DocIface) ((DocIface)->GetConstDocument())
-#endif
 
 // Declared at global scope on purpose. An elaborated `class FJsonObject` written inside the
 // namespace below declares PinWright::MetaSound::FJsonObject whenever the real one is not already
@@ -245,19 +228,6 @@ namespace PinWright::MetaSound
         return true;
     }
 
-    // The "default page" GUID used to key the page-0 graph / input-default / node
-    // location on 5.6+. The constant Metasound::Frontend::DefaultPageID was added
-    // in 5.6 and is the all-zero GUID; pre-5.6 those maps were keyed by a default-
-    // constructed FGuid() (also all-zero), so this value is correct on every version.
-    inline FGuid GetDefaultPageId()
-    {
-#if UE_VERSION_OLDER_THAN(5, 6, 0)
-        return FGuid();
-#else
-        return Metasound::Frontend::DefaultPageID;
-#endif
-    }
-
     inline const FMetasoundFrontendVersion& GetInterfaceVersion(const FMetasoundFrontendInterface& Interface)
     {
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
@@ -311,67 +281,13 @@ namespace PinWright::MetaSound
 
     // FMetasoundFrontendClass's default interface (its Inputs/Outputs). In 5.6 the
     // public `Interface` member was deprecated in favor of GetDefaultInterface();
-    // on 5.4/5.5 GetDefaultInterface() does not exist, so read the member directly.
+    // on 5.5 GetDefaultInterface() does not exist, so read the member directly.
     inline const FMetasoundFrontendClassInterface& GetClassDefaultInterface(const FMetasoundFrontendClass& Class)
     {
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
         return Class.Interface;
 #else
         return Class.GetDefaultInterface();
-#endif
-    }
-
-    // FMetasoundFrontendClassInput default-literal access. 5.5 paged the input
-    // defaults: writes go through InitDefault() and reads through
-    // FindConstDefault(DefaultPageID). The legacy DefaultLiteral member was
-    // deprecated in 5.5 ("rolled into DefaultLiterals Array") and assigning it no
-    // longer populates the Defaults array — so AddGraphInput's internal
-    // FindConstDefaultChecked(DefaultPageID) hard-asserts (check(Literal),
-    // MetasoundFrontendDocument.cpp:941). On 5.4 the single DefaultLiteral member
-    // is the only storage.
-    inline void SetClassInputDefault(FMetasoundFrontendClassInput& ClassInput, const FMetasoundFrontendLiteral& Literal)
-    {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        ClassInput.DefaultLiteral = Literal;
-#else
-        ClassInput.InitDefault(Literal);
-#endif
-    }
-
-    // Returns the input's default literal, or nullptr if none. On 5.5+ this reads
-    // the default page (Metasound::Frontend::DefaultPageID), which is where the
-    // single legacy DefaultLiteral was migrated.
-    inline const FMetasoundFrontendLiteral* FindClassInputDefault(const FMetasoundFrontendClassInput& ClassInput)
-    {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        return &ClassInput.DefaultLiteral;
-#else
-        return ClassInput.FindConstDefault(Metasound::Frontend::DefaultPageID);
-#endif
-    }
-
-    // A graph class's default (page-0) graph. Paged graphs landed in 5.5: the legacy
-    // `.Graph` member is deprecated there and never populated by the document builder
-    // (which writes PagedGraphs only), so 5.5 must already read via
-    // FindConstGraphChecked(DefaultPageID). Only 5.3/5.4 hold the graph in the single
-    // `.Graph` member (no pages).
-    inline const FMetasoundFrontendGraph& GetGraphClassConstGraph(const FMetasoundFrontendGraphClass& GraphClass)
-    {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        return GraphClass.Graph;
-#else
-        return GraphClass.FindConstGraphChecked(Metasound::Frontend::DefaultPageID);
-#endif
-    }
-
-    // Pointer form of the above (null if absent). On 5.3/5.4 the single `.Graph`
-    // always exists, so this never returns null there.
-    inline const FMetasoundFrontendGraph* FindGraphClassConstGraph(const FMetasoundFrontendGraphClass& GraphClass)
-    {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        return &GraphClass.Graph;
-#else
-        return GraphClass.FindConstGraph(Metasound::Frontend::DefaultPageID);
 #endif
     }
 }
@@ -384,7 +300,7 @@ namespace PinWright::MetaSound
 // non-pure-virtual stub that returns an empty array. The replacement is
 // ISearchEngine::FindAllInterfaceVersions() (a 5.8 addition returning
 // FMetasoundFrontendVersion) refined through IInterfaceRegistry::FindInterface
-// (the version-keyed overload, also 5.8-only). On 5.3-5.7 FindAllInterfaces()
+// (the version-keyed overload, also 5.8-only). On 5.5-5.7 FindAllInterfaces()
 // is the working pure-virtual, so keep using it there. This helper hands every
 // call site a single API that yields the full FMetasoundFrontendInterface list
 // on all engines.
@@ -498,7 +414,7 @@ namespace PinWright::MetaSound
             return nullptr;
         }
         const FMetaSoundFrontendPresetTemplate* PresetTemplate =
-            PW_METASOUND_GET_CONST_DOCUMENT(DocInterface).Template.GetPtr<FMetaSoundFrontendPresetTemplate>();
+            DocInterface->GetConstDocument().Template.GetPtr<FMetaSoundFrontendPresetTemplate>();
         return PresetTemplate ? PresetTemplate->Parent.GetObject() : nullptr;
     }
 }

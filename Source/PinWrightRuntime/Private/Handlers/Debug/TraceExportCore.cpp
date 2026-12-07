@@ -272,7 +272,7 @@ namespace
                 return false;
             }
             // UE 5.6 renamed the misspelled FCreateAggreationParams to FCreateAggregationParams
-            // and added the SortBy / SortOrder / TableEntryLimit fields. On 5.4/5.5 the engine
+            // and added the SortBy / SortOrder / TableEntryLimit fields. On 5.5 the engine
             // sorts by TotalInclusiveTime descending by default (which the row-emit loop below
             // already assumes), and the TableEntryLimit cap is approximated by the TopN row cap.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)

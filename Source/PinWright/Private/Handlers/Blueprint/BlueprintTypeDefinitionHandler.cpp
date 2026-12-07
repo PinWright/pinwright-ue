@@ -21,12 +21,7 @@
 #include "K2Node_SwitchEnum.h"
 #include "NodeDependingOnEnumInterface.h"
 #include "UObject/UObjectIterator.h"
-// UserDefinedStruct.h moved from Engine/ to StructUtils/ (CoreUObject) in UE 5.8.
-#if __has_include("StructUtils/UserDefinedStruct.h")
 #include "StructUtils/UserDefinedStruct.h"
-#elif __has_include("Engine/UserDefinedStruct.h")
-#include "Engine/UserDefinedStruct.h"
-#endif
 #include "Compat/EngineVersionCompat.h"
 #include "Misc/PackageName.h"
 #include "ScopedTransaction.h"
@@ -653,14 +648,10 @@ namespace
         {
             FStructureEditorUtils::Change3dWidgetEnabled(StructAsset, VarGuid, Spec.bEnable3dWidget.GetValue());
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        // FStructureEditorUtils::SetMetaData was added in UE 5.5; on 5.4 struct field
-        // metadata cannot be set through this API — skip silently
         for (const TPair<FString, FString>& Kv : Spec.MetaData)
         {
             FStructureEditorUtils::SetMetaData(StructAsset, VarGuid, FName(*Kv.Key), Kv.Value);
         }
-#endif
     }
 
     // Finalize a freshly added/reclaimed struct field: apply the rich-metadata
@@ -743,13 +734,11 @@ namespace
             return false;
         }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        // Per-field metadata storage arrived in 5.5; any user metadata means edited.
+        // Any user metadata means edited.
         if (Seed.MetaData.Num() > 0)
         {
             return false;
         }
-#endif
 
         OutSeedGuid = Seed.VarGuid;
         return true;
@@ -1539,19 +1528,11 @@ REGISTER_RPC_HANDLER("blueprint.set_struct_field_metadata", "blueprint", "Set or
     }
 
     FScopedTransaction Transaction(FText::FromString(TEXT("MCP: blueprint.set_struct_field_metadata")));
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // FStructureEditorUtils::SetMetaData was added in UE 5.5.
     // Engine SetMetaData natively interprets an empty Value as "remove the key" — see
     // FStructureEditorUtils::SetMetaData in UE 5.6+ (Editor/UnrealEd/StructureEditorUtils.cpp:978).
     FStructureEditorUtils::SetMetaData(StructAsset, VarGuid, FName(*Key), Value);
     StructAsset->MarkPackageDirty();
     McpSafeAssetSave(StructAsset);
-#else
-    // UE 5.4 has no FStructureEditorUtils::SetMetaData. Reject rather than report success
-    // for a no-op — silently claiming the metadata was written would be a garbage stub.
-    Ctx.SendUnsupportedEngineVersion(TEXT("5.5"), TEXT("Setting user-defined struct field metadata"));
-    return true;
-#endif
 
     TSharedPtr<FJsonObject> Response = MakeShared<FJsonObject>();
     Response->SetBoolField(TEXT("success"), true);

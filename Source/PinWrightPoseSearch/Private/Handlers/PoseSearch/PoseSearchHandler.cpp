@@ -16,7 +16,7 @@
 #include "UObject/Package.h"
 
 // Gate on the schema and database headers only. The concrete channel headers
-// (PoseSearchFeatureChannel_Position.h etc.) are Private on UE 5.3-5.5 and Public from 5.6, so
+// (PoseSearchFeatureChannel_Position.h etc.) are Private on UE 5.5 and Public from 5.6, so
 // channels are created by reflection from their UClass instead of by type
 // (B-pose-search-gate-private-header).
 #if __has_include("PoseSearch/PoseSearchSchema.h") && __has_include("PoseSearch/PoseSearchDatabase.h")

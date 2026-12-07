@@ -4,7 +4,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
-#include "Compat/InstancedStructCompat.h"
+#include "StructUtils/InstancedStruct.h"
 #include "TestPropertyUtilsInstancedStruct.generated.h"
 
 // Fixture types for TestPropertyUtilsInstancedStruct.cpp. Exercises the

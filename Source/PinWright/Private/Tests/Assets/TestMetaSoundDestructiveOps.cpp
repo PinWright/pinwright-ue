@@ -14,16 +14,12 @@
 #include "Handlers/Audio/MetaSound/MetaSoundPathUtils.h"
 #include "UObject/Package.h"
 
-// UE 5.4+ builder: 3-arg constructor + FinishBuilding
-#define TEST_HAS_METASOUND_FRONTEND_V2 1
-
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRemoveMetaSoundNodeAndDisconnectTest,
     "PinWright.Assets.RemoveMetaSoundNodeAndDisconnect",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FRemoveMetaSoundNodeAndDisconnectTest::RunTest(const FString& Parameters)
 {
-#if TEST_HAS_METASOUND_FRONTEND_V2
     // Create a transient UMetaSoundSource so it carries the MetaSoundSource interface
     // which gives us a real graph to manipulate.
     const FString AssetName = FString::Printf(TEXT("MS_DestructiveTest_%s"),
@@ -96,11 +92,6 @@ bool FRemoveMetaSoundNodeAndDisconnectTest::RunTest(const FString& Parameters)
     PW_METASOUND_FINISH_BUILDING(Builder);
     Source->RemoveFromRoot();
     return true;
-#else
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping FRemoveMetaSoundNodeAndDisconnectTest: requires UE 5.4+ MetaSound frontend APIs"));
-    return true;
-#endif // TEST_HAS_METASOUND_FRONTEND_V2
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDisconnectMetaSoundNodesRejectsMissingEdgeTest,
@@ -109,7 +100,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDisconnectMetaSoundNodesRejectsMissingEdgeTest
 
 bool FDisconnectMetaSoundNodesRejectsMissingEdgeTest::RunTest(const FString& Parameters)
 {
-#if TEST_HAS_METASOUND_FRONTEND_V2
     const FString AssetName = FString::Printf(TEXT("MS_DisconnectMissingEdgeTest_%s"),
         *FGuid::NewGuid().ToString(EGuidFormats::Digits));
     const FString PackageName = FString::Printf(
@@ -159,11 +149,6 @@ bool FDisconnectMetaSoundNodesRejectsMissingEdgeTest::RunTest(const FString& Par
 
     Source->RemoveFromRoot();
     return true;
-#else
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping FDisconnectMetaSoundNodesRejectsMissingEdgeTest: requires UE 5.4+ MetaSound frontend APIs"));
-    return true;
-#endif // TEST_HAS_METASOUND_FRONTEND_V2
 }
 
 // Regression test for B-add-metasound-node-rejects-registry-classnames.
@@ -180,7 +165,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAddMetaSoundNodeResolvesRegistryClassNameTest,
 
 bool FAddMetaSoundNodeResolvesRegistryClassNameTest::RunTest(const FString& Parameters)
 {
-#if TEST_HAS_METASOUND_FRONTEND_V2
     const FString AssetName = FString::Printf(TEXT("MS_AddNodeClassNameTest_%s"),
         *FGuid::NewGuid().ToString(EGuidFormats::Digits));
     const FString PackageName = FString::Printf(
@@ -297,11 +281,6 @@ bool FAddMetaSoundNodeResolvesRegistryClassNameTest::RunTest(const FString& Para
 
     Source->RemoveFromRoot();
     return true;
-#else
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping FAddMetaSoundNodeResolvesRegistryClassNameTest: requires UE 5.4+ MetaSound frontend APIs"));
-    return true;
-#endif // TEST_HAS_METASOUND_FRONTEND_V2
 }
 
 #endif // __has_include("MetasoundSource.h")

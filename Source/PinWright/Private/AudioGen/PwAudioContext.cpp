@@ -261,7 +261,7 @@ namespace PwAudioContextInternal
      * filter dereferences null. Init takes the full parameter set anyway.
      *
      * One single-channel filter run once per channel with Reset() between them, rather than the
-     * planar ProcessAudio overload, which is 5.4+ and bit-identical to this for a shared set of
+     * planar ProcessAudio overload, which is bit-identical to this for a shared set of
      * coefficients. Processing in place is safe - the engine reads the source sample into a local
      * before writing the destination at the same index.
      */

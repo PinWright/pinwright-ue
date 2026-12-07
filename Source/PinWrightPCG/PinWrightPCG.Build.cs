@@ -28,8 +28,7 @@ public class PinWrightPCG : ModuleRules
         // PCG enabled.
         string PCGDir = FindEnginePluginDir(EngineDir, "PCG", new string[]
         {
-            "Plugins",                               // UE 5.4-5.8
-            Path.Combine("Plugins", "Experimental")  // UE 5.3
+            "Plugins"
         });
 
         if (string.IsNullOrEmpty(PCGDir))
@@ -56,21 +55,13 @@ public class PinWrightPCG : ModuleRules
             "Projects",                 // IPluginManager in PCGHandlerHelpers.h (optional-plugin gate)
             "EditorScriptingUtilities"  // UEditorAssetLibrary via Tests/TestUtils.h
         });
-
-        // FInstancedPropertyBag (PCG graph parameters) lives in the standalone
-        // StructUtils plugin module on UE 5.4 and earlier; from UE 5.5 it merged into
-        // CoreUObject, so the separate module must NOT be linked there.
-        if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion <= 4)
-        {
-            PrivateDependencyModuleNames.Add("StructUtils");
-        }
     }
 
     /// <summary>
     /// Resolves an optional engine plugin's root directory, or returns an empty string when the
     /// engine does not ship it. Reuses the main PinWright module's TryAddConditionalModule probe
     /// idiom (Path.GetFullPath(Target.RelativeEnginePath) plus Directory/File.Exists over explicit
-    /// layouts, then a bounded recursive fallback): the verified UE 5.3-5.8 layouts are checked
+    /// layouts, then a bounded recursive fallback): the verified layouts are checked
     /// first, and the fallback keeps a custom engine that relocated the plugin from tripping the
     /// guard, since a false negative here would break a build that works today.
     /// </summary>

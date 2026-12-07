@@ -29,7 +29,6 @@
 #include "Engine/Scene.h"
 #include "Engine/EngineTypes.h"
 #include "HAL/IConsoleManager.h"
-#include "Compat/EngineVersionCompat.h"
 
 using PinWright::FindOrSpawnUnboundPPV;
 
@@ -304,12 +303,9 @@ REGISTER_RPC_HANDLER("post_process.set_lumen_reflections", "post_process",
         ELumenRayLightingModeOverride Resolved = ELumenRayLightingModeOverride::Default;
         if (Mode.Equals(TEXT("SurfaceCache"), ESearchCase::IgnoreCase))
             Resolved = ELumenRayLightingModeOverride::SurfaceCache;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        // HitLightingForReflections was added in UE 5.5 as a separate value distinct from
-        // HitLighting (which already existed in 5.4 under the same name but different semantics)
+        // HitLightingForReflections is a separate value from HitLighting, with different semantics
         else if (Mode.Equals(TEXT("HitLightingForReflections"), ESearchCase::IgnoreCase))
             Resolved = ELumenRayLightingModeOverride::HitLightingForReflections;
-#endif
         else if (Mode.Equals(TEXT("HitLighting"), ESearchCase::IgnoreCase))
             Resolved = ELumenRayLightingModeOverride::HitLighting;
 
@@ -317,9 +313,6 @@ REGISTER_RPC_HANDLER("post_process.set_lumen_reflections", "post_process",
         PPV->Settings.LumenRayLightingMode = Resolved;
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // FPostProcessSettings::LumenMaxRoughnessToTraceReflections was added in UE 5.4; the knob
-    // has no equivalent on 5.3, so the maxRoughnessToTrace parameter is ignored there.
     double MaxRough;
     if (Payload->TryGetNumberField(TEXT("maxRoughnessToTrace"), MaxRough))
     {
@@ -327,7 +320,6 @@ REGISTER_RPC_HANDLER("post_process.set_lumen_reflections", "post_process",
         PPV->Settings.bOverride_LumenMaxRoughnessToTraceReflections = true;
         PPV->Settings.LumenMaxRoughnessToTraceReflections = (float)MaxRough;
     }
-#endif
 
     SendPPVSuccess(Ctx, PPV);
     return true;

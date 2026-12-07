@@ -27,7 +27,7 @@
 namespace WidgetTestFixtures
 {
     // UE 5.6 added UWidgetBlueprint::OnVariableAdded (and WidgetVariableNameToGuidMap).
-    // UE 5.4/5.5 has neither; these fixtures don't rely on the GUID map, so registration
+    // UE 5.5 has neither; these fixtures don't rely on the GUID map, so registration
     // is a clean no-op there.
     inline void RegisterWidgetVariable(UWidgetBlueprint* WBP, const FName& VariableName)
     {

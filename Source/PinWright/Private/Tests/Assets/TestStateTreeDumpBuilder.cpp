@@ -22,7 +22,7 @@
 #include "StateTreeEditorNode.h"
 #include "StateTreeState.h"
 #include "StateTreeTypes.h"
-#include "Compat/InstancedStructCompat.h"
+#include "StructUtils/InstancedStruct.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
 

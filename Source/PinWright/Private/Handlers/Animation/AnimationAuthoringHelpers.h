@@ -106,7 +106,7 @@ namespace AnimationAuthoringHelpers
     // writing and returns a pointer to its first element (index 0 = horizontal,
     // index 1 = vertical for 2D spaces). UE 5.7 removed UBlendSpaceBase and left
     // BlendParameters protected with a const-only accessor, so the only portable
-    // write path (UE 5.3-5.7) is FProperty reflection on the protected array.
+    // write path (UE 5.5-5.7) is FProperty reflection on the protected array.
     // Single-sourced here so every blend-space axis write — create_blend_space_1d,
     // create_blend_space_2d, and the animation.create_blend_space configuration
     // path — uses the same property-name string and resolution, and a future

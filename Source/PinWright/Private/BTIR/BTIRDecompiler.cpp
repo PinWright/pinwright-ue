@@ -18,7 +18,6 @@
 #include "BehaviorTree/BTTaskNode.h"
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
-#include "Handlers/AI/BehaviorTreeGraphNodeCompat.h"
 #include "BehaviorTreeGraphNode_CompositeDecorator.h"
 #include "BehaviorTreeGraphNode_Root.h"
 #include "EdGraph/EdGraphPin.h"
@@ -340,7 +339,7 @@ namespace
             for (UEdGraphPin* LinkedPin : Pin->LinkedTo)
             {
                 UBehaviorTreeGraphNode* Child = LinkedPin
-                    ? PinWright::BehaviorTree::CastGraphNode(LinkedPin->GetOwningNode())
+                    ? Cast<UBehaviorTreeGraphNode>(LinkedPin->GetOwningNode())
                     : nullptr;
                 if (Child && !Child->IsSubNode())
                 {
@@ -371,7 +370,7 @@ namespace
 
         for (UEdGraphNode* Node : Graph->Nodes)
         {
-            UBehaviorTreeGraphNode* BehaviorNode = PinWright::BehaviorTree::CastGraphNode(Node);
+            UBehaviorTreeGraphNode* BehaviorNode = Cast<UBehaviorTreeGraphNode>(Node);
             if (BehaviorNode && !BehaviorNode->IsA<UBehaviorTreeGraphNode_Root>() && !BehaviorNode->IsSubNode())
             {
                 Nodes.Add(BehaviorNode);

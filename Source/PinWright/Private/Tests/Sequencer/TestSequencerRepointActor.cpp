@@ -19,13 +19,7 @@
 #include "Camera/CameraActor.h"
 #include "Misc/ScopeExit.h"
 
-// Custom bindings (UMovieSceneCustomBinding and the replaceable-actor binding built on it)
-// arrived in UE 5.5 together with FMovieSceneBindingReference::CustomBinding. On 5.4 no
-// binding reference can carry one, so the fixture, the snapshot field and the refusal case
-// below are all 5.5+.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
 #include "Bindings/MovieSceneReplaceableActorBinding.h"
-#endif
 #include "Channels/MovieSceneBoolChannel.h"
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
@@ -48,13 +42,6 @@
 #include "Tests/TestWorldUtils.h"
 #include "Tests/Sequencer/SequencerTestFixtures.h"
 #include "Utils/AssetUtils.h"
-
-// sequencer.repoint_actor exists only on UE 5.4+: it rewrites the FUniversalObjectLocator on a
-// possessable's binding reference, and 5.3 predates the locator binding model entirely (see
-// SequencerBindingUtils.h, which compiles the machinery out on the same gate, and
-// SequenceHandler.cpp, which refuses the verb by name there). With nothing to exercise, the whole
-// fixture and every case in this file compile out rather than assert against an absent capability.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 
 #include "MovieSceneBindingReferences.h"
 
@@ -98,9 +85,7 @@ namespace PinWrightRepointTests
         FGuid ParentGuid;
         int32 LocatorCount = 0;
         TArray<FUniversalObjectLocator> Locators;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         TArray<UMovieSceneCustomBinding*> CustomBindings;
-#endif
         FString TrackSignature;
     };
 
@@ -255,15 +240,11 @@ namespace PinWrightRepointTests
                 References->GetReferences(Guid);
             Snapshot.LocatorCount = BindingReferences.Num();
             Snapshot.Locators.Reserve(BindingReferences.Num());
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             Snapshot.CustomBindings.Reserve(BindingReferences.Num());
-#endif
             for (const FMovieSceneBindingReference& Reference : BindingReferences)
             {
                 Snapshot.Locators.Add(Reference.Locator);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
                 Snapshot.CustomBindings.Add(Reference.CustomBinding.Get());
-#endif
             }
         }
 
@@ -285,21 +266,15 @@ namespace PinWrightRepointTests
             || A.BindingName != B.BindingName || A.AuthoredClassPath != B.AuthoredClassPath
             || A.ParentGuid != B.ParentGuid || A.LocatorCount != B.LocatorCount
             || A.Locators.Num() != B.Locators.Num()
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             || A.CustomBindings.Num() != B.CustomBindings.Num()
-#endif
             || A.TrackSignature != B.TrackSignature)
         {
             return false;
         }
         for (int32 Index = 0; Index < A.Locators.Num(); ++Index)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             if (A.Locators[Index] != B.Locators[Index]
                 || A.CustomBindings[Index] != B.CustomBindings[Index])
-#else
-            if (A.Locators[Index] != B.Locators[Index])
-#endif
             {
                 return false;
             }
@@ -315,14 +290,11 @@ namespace PinWrightRepointTests
             || A.BindingName != B.BindingName || A.AuthoredClassPath != B.AuthoredClassPath
             || A.ParentGuid != B.ParentGuid || A.LocatorCount != B.LocatorCount
             || A.Locators.Num() != B.Locators.Num()
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             || A.CustomBindings.Num() != B.CustomBindings.Num()
-#endif
             || A.TrackSignature != B.TrackSignature)
         {
             return false;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         for (int32 Index = 0; Index < A.CustomBindings.Num(); ++Index)
         {
             if (A.CustomBindings[Index] != B.CustomBindings[Index])
@@ -330,7 +302,6 @@ namespace PinWrightRepointTests
                 return false;
             }
         }
-#endif
         return true;
     }
 
@@ -742,7 +713,6 @@ namespace PinWrightRepointTests
                 return false;
             }
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         else if (Kind == TEXT("custom"))
         {
             Fixture.BindingGuid = MovieScene->AddPossessable(
@@ -763,7 +733,6 @@ namespace PinWrightRepointTests
             }
             References->AddOrReplaceBinding(Fixture.BindingGuid, CustomBinding, 0);
         }
-#endif
         else if (Kind == TEXT("multi"))
         {
             Fixture.Sequence->BindPossessableObject(
@@ -1073,12 +1042,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerRepointUnsupportedBindingsNoMutationT
 bool FSequencerRepointUnsupportedBindingsNoMutationTest::RunTest(const FString& Parameters)
 {
     FScopedEditorWorldActorGuard WorldGuard;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     const TArray<FString> Kinds = { TEXT("component"), TEXT("spawnable"), TEXT("custom"), TEXT("multi") };
-#else
-    // No "custom": this engine has no custom bindings to refuse. See the include guard.
-    const TArray<FString> Kinds = { TEXT("component"), TEXT("spawnable"), TEXT("multi") };
-#endif
     for (const FString& Kind : Kinds)
     {
         PinWrightRepointTests::FRepointFixture Fixture;
@@ -1205,4 +1169,3 @@ bool FSequencerRepointReadbackRollbackTest::RunTest(const FString& Parameters)
     return true;
 }
 
-#endif // UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)

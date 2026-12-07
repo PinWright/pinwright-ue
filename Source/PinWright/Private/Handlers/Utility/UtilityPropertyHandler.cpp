@@ -30,21 +30,8 @@
 #include "GameFramework/Actor.h"
 #include "Misc/PackageName.h"
 #include "Compat/EngineVersionCompat.h"
-// FOverridableManager (Overridable Serialization experimental feature) arrived in UE 5.4;
-// the header doesn't exist on 5.3. Gate the include and all uses behind a feature macro so
-// the value-reset path still works on 5.3 (it just skips the override-metadata bookkeeping).
-#if __has_include("UObject/OverridableManager.h")
 #include "UObject/OverridableManager.h"
-#define MCP_HAS_OVERRIDABLE_MANAGER 1
-#else
-#define MCP_HAS_OVERRIDABLE_MANAGER 0
-#endif
-#if __has_include("UObject/PropertyVisitor.h")
 #include "UObject/PropertyVisitor.h"
-#define MCP_HAS_PROPERTY_VISITOR 1
-#else
-#define MCP_HAS_PROPERTY_VISITOR 0
-#endif
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
 
@@ -144,7 +131,7 @@ static void PushRenderStateForComponentTarget(UObject* NotifiedObject)
 // event is necessary but not sufficient: a ULandscapeGrassType.
 //
 // ULandscapeGrassType::PostEditChangeProperty invalidates the per-component grass-type
-// SUMMARY and recomputes StateHash; on UE 5.4+ it stopped flushing the per-proxy grass
+// SUMMARY and recomputes StateHash; it does not flush the per-proxy grass
 // cache that actually holds the built instances, so a GrassDensity or GrassMesh edit
 // changed nothing on screen while property.set answered applied/markedDirty true.
 // Measured at a fixed pose: meanLuminance 0.4444 -> 0.4439 for the edit, and 0.4439 ->
@@ -275,7 +262,6 @@ static void StampMarkedDirty(TSharedPtr<FJsonObject>& Result, const UPackage* Ta
         TargetPackage ? TargetPackage->IsDirty() : bRequestedMarkDirty);
 }
 
-#if MCP_HAS_PROPERTY_VISITOR
 static bool BuildPropertyVisitorPathForProperty(
     UObject* RootObject,
     const FString& PropertyName,
@@ -441,7 +427,7 @@ static bool ClearExplicitOverrideState(UObject* RootObject, const FPropertyVisit
             bOutNotified = true;
         }
 
-#if (UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 6, 0))
+#if UE_VERSION_OLDER_THAN(5, 6, 0)
         // UE 5.5 only: PostEditChangeChainProperty routes through
         // FOverridableManager::PostOverrideProperty, whose NotifyPropertyChange re-marks
         // the leaf property as overridden (Operation = Replace) for the Unspecified change
@@ -458,7 +444,6 @@ static bool ClearExplicitOverrideState(UObject* RootObject, const FPropertyVisit
     }
     return false;
 }
-#endif // MCP_HAS_PROPERTY_VISITOR
 
 // ===========================================================================
 // property.set
@@ -928,8 +913,7 @@ REGISTER_RPC_HANDLER("property.reset", "property", "Reset a UPROPERTY to its cla
     // firing every override a second time.
     bool bAlreadyNotified = false;
 
-#if MCP_HAS_PROPERTY_VISITOR
-    // UE 5.5+: FOverridableManager uses FPropertyVisitorPath.
+    // FOverridableManager uses FPropertyVisitorPath.
     FPropertyVisitorPath PropertyPath;
     FString PropertyPathError;
     if (!BuildPropertyVisitorPathForProperty(RootObject, PropertyName, PropertyPath, PropertyPathError))
@@ -949,7 +933,7 @@ REGISTER_RPC_HANDLER("property.reset", "property", "Reset a UPROPERTY to its cla
             PPF_None);
 
     // Without an open transaction Modify() falls back to MarkPackageDirty(); pass bMarkDirty so
-    // markDirty=false never dirties here. Mirrored in the 5.4 and 5.3 branches below.
+    // markDirty=false never dirties here.
     RootObject->Modify(/*bAlwaysMarkDirty=*/bMarkDirty);
 
     void* TargetValuePtr = Property->ContainerPtrToValuePtr<void>(TargetContainer);
@@ -966,66 +950,6 @@ REGISTER_RPC_HANDLER("property.reset", "property", "Reset a UPROPERTY to its cla
             FString::Printf(TEXT("Property %s still has explicit override metadata after reset."), *PropertyName));
         return true;
     }
-#elif MCP_HAS_OVERRIDABLE_MANAGER
-    // UE 5.4: FOverridableManager uses FPropertyChangedEvent + FEditPropertyChain.
-    // 5.4 has no FPropertyVisitorPath, no TryGet()/Create() (Get() is a Meyers
-    // singleton and always available), and no EPropertyChangeType::ResetToDefault
-    // (that value was added in 5.5). ValueSet is the closest 5.4 change type for
-    // the value-copy performed by a reset-to-default operation.
-    FEditPropertyChain PropertyChainForNotify;
-    PropertyChainForNotify.AddTail(Property);
-    PropertyChainForNotify.SetActivePropertyNode(Property);
-    PropertyChainForNotify.SetActiveMemberPropertyNode(Property);
-    FPropertyChangedEvent PropertyEventForOverride(Property, EPropertyChangeType::ValueSet);
-
-    FOverridableManager& OverrideManager = FOverridableManager::Get();
-    const EOverriddenPropertyOperation PreviousOverrideOperation =
-        OverrideManager.GetOverriddenPropertyOperation(*RootObject, PropertyEventForOverride, PropertyChainForNotify);
-    const bool bWasOverridden =
-        PreviousOverrideOperation != EOverriddenPropertyOperation::None ||
-        !Property->Identical(
-            Property->ContainerPtrToValuePtr<void>(TargetContainer),
-            DefaultPropertyResult.Property->ContainerPtrToValuePtr<void>(
-                DefaultPropertyResult.ExportSource.GetContainer()),
-            PPF_None);
-
-    // See the 5.5+ branch: bMarkDirty keeps Modify()'s no-transaction fallback from dirtying.
-    RootObject->Modify(/*bAlwaysMarkDirty=*/bMarkDirty);
-
-    void* TargetValuePtr = Property->ContainerPtrToValuePtr<void>(TargetContainer);
-    void* DefaultValuePtr =
-        DefaultPropertyResult.Property->ContainerPtrToValuePtr<void>(
-            DefaultPropertyResult.ExportSource.GetContainer());
-    Property->CopyCompleteValue(TargetValuePtr, DefaultValuePtr);
-
-    OverrideManager.ClearOverriddenProperty(*RootObject, PropertyEventForOverride, PropertyChainForNotify);
-    const EOverriddenPropertyOperation FinalOverrideOperation =
-        OverrideManager.GetOverriddenPropertyOperation(*RootObject, PropertyEventForOverride, PropertyChainForNotify);
-    if (FinalOverrideOperation != EOverriddenPropertyOperation::None)
-    {
-        Ctx.SendError(TEXT("OVERRIDE_CLEAR_FAILED"),
-            FString::Printf(TEXT("Property %s still has explicit override metadata after reset."), *PropertyName));
-        return true;
-    }
-#else
-    // UE 5.3: Overridable Serialization (FOverridableManager) does not exist yet. Reset is a
-    // plain value-copy from the class default; there is no per-property override metadata to
-    // clear. bWasOverridden reduces to "current value differs from default".
-    const bool bWasOverridden = !Property->Identical(
-        Property->ContainerPtrToValuePtr<void>(TargetContainer),
-        DefaultPropertyResult.Property->ContainerPtrToValuePtr<void>(
-            DefaultPropertyResult.ExportSource.GetContainer()),
-        PPF_None);
-
-    // See the 5.5+ branch: bMarkDirty keeps Modify()'s no-transaction fallback from dirtying.
-    RootObject->Modify(/*bAlwaysMarkDirty=*/bMarkDirty);
-
-    void* TargetValuePtr = Property->ContainerPtrToValuePtr<void>(TargetContainer);
-    void* DefaultValuePtr =
-        DefaultPropertyResult.Property->ContainerPtrToValuePtr<void>(
-            DefaultPropertyResult.ExportSource.GetContainer());
-    Property->CopyCompleteValue(TargetValuePtr, DefaultValuePtr);
-#endif // MCP_HAS_PROPERTY_VISITOR / MCP_HAS_OVERRIDABLE_MANAGER
 
     // The notification runs first: concrete overrides (UMaterial, UBlueprint, Niagara, …) call
     // Modify()/MarkPackageDirty() internally, so the dirty decision has to be the last thing that

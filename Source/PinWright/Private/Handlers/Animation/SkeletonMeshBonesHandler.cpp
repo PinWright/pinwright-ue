@@ -6,7 +6,7 @@
 // The skeleton.* bone verbs in SkeletonHandler.cpp edit only the USkeleton asset. This one drives the
 // engine's USkeletonModifier (SkeletalMeshModifiers module), the tool behind the Skeletal Mesh
 // editor's skeleton-editing mode. It is resolved by reflection because its plugin differs across the
-// supported range (MeshModelingToolsetExp on 5.3-5.5, MeshModelingToolset on 5.6+), so no single
+// supported range (MeshModelingToolsetExp on 5.5, MeshModelingToolset on 5.6+), so no single
 // link dependency covers it. Every op runs on the modifier's private copy of the hierarchy; nothing
 // reaches the mesh until the whole batch validated, so a refused batch changes nothing.
 

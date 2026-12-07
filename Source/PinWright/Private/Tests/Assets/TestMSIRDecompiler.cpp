@@ -93,8 +93,8 @@ namespace
         Input.VertexID = FGuid::NewGuid();
         Input.NodeID = FGuid::NewGuid();
         Input.AccessType = EMetasoundFrontendVertexAccessType::Reference;
-        // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.4/5.5.
-        PinWright::MetaSound::SetClassInputDefault(Input, FloatLiteral);
+        // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.5.
+        Input.InitDefault(FloatLiteral);
 
         Builder.AddGraphInput(Input);
         PW_METASOUND_FINISH_BUILDING(Builder);
@@ -165,7 +165,7 @@ namespace
         TScriptInterface<IMetaSoundDocumentInterface> ReferencedInterface(ReferencedPatch);
         PW_METASOUND_MAKE_BUILDER(Builder, ParentInterface);
 
-        const FMetasoundFrontendNode* Node = Builder.AddGraphNode(PW_METASOUND_GET_CONST_DOCUMENT(ReferencedInterface).RootGraph);
+        const FMetasoundFrontendNode* Node = Builder.AddGraphNode(ReferencedInterface->GetConstDocument().RootGraph);
         PW_METASOUND_FINISH_BUILDING(Builder);
         return Node != nullptr;
     }
@@ -200,7 +200,7 @@ namespace
         // so we const_cast the sanctioned public const document to edit it directly in
         // this test-only helper.
         FMetasoundFrontendDocument& Document =
-            const_cast<FMetasoundFrontendDocument&>(PW_METASOUND_GET_CONST_DOCUMENT(ParentInterface));
+            const_cast<FMetasoundFrontendDocument&>(ParentInterface->GetConstDocument());
 
         int32 SkewedCount = 0;
         for (FMetasoundFrontendClass& Dependency : Document.Dependencies)

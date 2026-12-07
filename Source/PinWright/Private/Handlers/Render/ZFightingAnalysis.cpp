@@ -109,7 +109,7 @@ namespace PinWrightZFighting
         //
         // The stack carries its own top index instead of using TArray::Pop so the buffer is
         // never shrunk mid-fill (Pop's default reallocates) and so this compiles unchanged
-        // across UE 5.3-5.8, where the bAllowShrinking argument changed type.
+        // across UE 5.5-5.9, where the bAllowShrinking argument changed type.
         TArray<int32> Stack;
         int32 StackNum = 0;
         const auto PushPixel = [&Stack, &StackNum](int32 Value)

@@ -37,16 +37,8 @@
 // change renders that never asked for it.
 //
 // Engine version: every symbol used here (FBiquadFilter, FWaveShaper, FFoldbackDistortion,
-// FBitCrusher, FDelay, FOnePoleLPF, FPlateReverbFast) is present with the same signature on UE 5.3
-// through 5.8, so this file owes no row in docs/engine-version-support.md. Two nearby symbols DO
-// carry a floor and are deliberately avoided rather than guarded, because in both cases the
-// portable spelling costs nothing:
-//   * Audio::FIntegerDelay's per-sample entry point and its TArrayView ProcessAudio overload are
-//     5.4+ (DSP/IntegerDelay.h:35,51 on 5.8; neither is on 5.3). The delay uses Audio::FDelay -
-//     see PwFxDelay for the other, larger reason.
-//   * FBiquadFilter's planar ProcessAudio(const float* const*, ...) overload is 5.4+
-//     (DSP/Filter.h:56 on 5.8; absent on 5.3). PwFxFilter runs one single-channel filter per
-//     planar channel instead, which is bit-identical - see the comment at that call site.
+// FBitCrusher, FDelay, FOnePoleLPF, FPlateReverbFast) is present with the same signature on UE 5.5
+// through 5.9, so this file owes no row in docs/engine-version-support.md.
 
 #include "AudioGen/PwSynthDsp.h"
 
@@ -334,8 +326,7 @@ bool PwFxFilter(const FPwSynthParams& Params, int32 SampleRate, FPwSeededRandom&
 
     // One single-channel filter run once per planar channel, with Reset() clearing the state
     // between them. FBiquadFilter also has a planar ProcessAudio(const float* const*, ...) overload
-    // that matches an FPwDspSpan exactly, but it is 5.4+ (absent from DSP/Filter.h on 5.3) and it
-    // buys nothing here: it keeps one independent FBiquadCoeff per channel over one shared set of
+    // that matches an FPwDspSpan exactly, but it buys nothing here: it keeps one independent FBiquadCoeff per channel over one shared set of
     // coefficients, which is precisely what re-running a single-channel filter after a Reset()
     // produces, sample for sample. Processing in place is safe - the engine reads the source
     // sample into a local before writing the destination at the same index.
@@ -506,8 +497,7 @@ bool PwFxDistort(const FPwSynthParams& Params, int32 SampleRate, FPwSeededRandom
 // FIntegerDelay's block call is the cleaner interface, but a feedback delay is a per-sample
 // recursion: every output sample re-enters the line through the damping one-pole, so a block API
 // has to be chunked to the delay length to stay exact - four samples at the schema's 0.1 ms
-// minimum. FDelay expresses the recursion directly, and its per-sample entry point exists
-// unchanged on 5.3 where FIntegerDelay's does not.
+// minimum. FDelay expresses the recursion directly.
 // ===========================================================================================
 bool PwFxDelay(const FPwSynthParams& Params, int32 SampleRate, FPwSeededRandom& Rng,
     const FPwDspSpan& InOut, FString& OutErrorCode, FString& OutError)
@@ -577,28 +567,7 @@ bool PwFxDelay(const FPwSynthParams& Params, int32 SampleRate, FPwSeededRandom& 
     {
         Audio::FDelay Line;
         Line.Init(static_cast<float>(SampleRate), BufferLengthSec);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         Line.SetDelayMsec(static_cast<float>(TimeMs));
-#else
-        // UE 5.4's FDelay::Update reads at WriteIndex - (int32)(DelayInSamples + 1.0f); 5.5
-        // dropped that +1 and reads at WriteIndex - (int32)DelayInSamples (Delay.cpp, Update).
-        // So on 5.4 a `timeMs` delay lands ONE SAMPLE LATE. Asking for one sample less puts the
-        // tap on the sample the parameter names, on every engine: the fractional weight is
-        // unchanged too, because Read() uses D - floor(D) and (D-1) - floor(D-1) == D - floor(D)
-        // for D >= 1. Below one sample there is nothing to subtract and the +1 stands; the
-        // schema's 0.1 ms floor is 4.8 samples at 48 kHz, so that is only reachable at a render
-        // rate under 10 kHz.
-        const float DelayInSamples =
-            static_cast<float>(TimeMs) * static_cast<float>(SampleRate) * 0.001f;
-        if (DelayInSamples >= 1.0f)
-        {
-            Line.SetDelaySamples(DelayInSamples - 1.0f);
-        }
-        else
-        {
-            Line.SetDelayMsec(static_cast<float>(TimeMs));
-        }
-#endif
 
         Audio::FOnePoleLPF Damper;
         Damper.SetG(DampingPole);

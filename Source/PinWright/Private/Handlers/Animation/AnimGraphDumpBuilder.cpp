@@ -34,9 +34,6 @@
 #include "AnimationAuthoringHelpers.h"         // TransitionLogicTypeToString (shared logicType vocabulary)
 #include "Utils/JsonBuilders.h"                // EnumValueToString (shared reflected enum name helper)
 #include "Compat/EngineVersionCompat.h"
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-#include "Misc/SecureHash.h"  // FMD5 fallback for FGuid::NewDeterministicGuid (5.4+)
-#endif
 
 namespace
 {
@@ -56,21 +53,7 @@ namespace
                 return Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
             }
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         const FGuid Synth = FGuid::NewDeterministicGuid(Graph->GetPathName());
-#else
-        // FGuid::NewDeterministicGuid() was added in UE 5.4. On 5.3 derive a stable GUID from
-        // the graph path via MD5 (the 16-byte digest maps directly onto FGuid's four uint32s).
-        FGuid Synth;
-        {
-            const FString Path = Graph->GetPathName();
-            FMD5 Md5;
-            Md5.Update(reinterpret_cast<const uint8*>(*Path), Path.Len() * sizeof(TCHAR));
-            uint8 Digest[16];
-            Md5.Final(Digest);
-            FMemory::Memcpy(&Synth, Digest, sizeof(FGuid));
-        }
-#endif
         return Synth.ToString(EGuidFormats::DigitsWithHyphensLower);
     }
 

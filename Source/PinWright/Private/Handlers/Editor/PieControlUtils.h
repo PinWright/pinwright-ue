@@ -95,7 +95,7 @@ inline TArray<FString> GetAvailableEmulationProfiles()
 //
 // Returns false only when an override (NumClients/NetMode/emulation enabled) was
 // requested but ULevelEditorPlaySettings is unavailable on this engine (defensive
-// __has_include gate; the header exists on all supported UE 5.3-5.8 engines); the
+// __has_include gate; the header exists on all supported UE 5.5-5.9 engines); the
 // plain session is not queued in that case so the caller can report the failure
 // honestly.
 inline bool RequestPlayInEditorSession(int32 NumClients = 0, int32 NetMode = -1,

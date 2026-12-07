@@ -17,7 +17,6 @@
 #include "Animation/MorphTarget.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
-#include "Compat/EngineVersionCompat.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "EditorAssetLibrary.h"
@@ -144,7 +143,7 @@ bool FCheckMorphCurvesFlagAndNameTest::RunTest(const FString& Parameters)
     FAssetRegistryModule::AssetCreated(Clip);
 
     // Skeleton metadata: Jaw and Ghost flagged, Blink present but unflagged.
-    MCP_ADD_CURVE_META_DATA(Skeleton, FName(TEXT("Jaw")));
+    Skeleton->AddCurveMetaData(FName(TEXT("Jaw")), /*bTransact=*/false);
     UAnimCurveMetaData* SkeletonMeta = Skeleton->GetAssetUserData<UAnimCurveMetaData>();
     UAnimCurveMetaData* MeshMeta = Mesh->GetAssetUserData<UAnimCurveMetaData>();
     if (!MeshMeta)

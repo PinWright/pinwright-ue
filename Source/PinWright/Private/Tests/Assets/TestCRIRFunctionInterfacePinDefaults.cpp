@@ -72,12 +72,7 @@ bool FCRIRFunctionInterface_PinDefaults_Reconcile::RunTest(const FString& Parame
     }
 
     FRigVMClient* Client = GetControlRigRigVMClient(SourceBP);
-    // On UE 5.3 a freshly created Control Rig Blueprint has no local function library yet
-    // (GetFunctionLibrary() returns null until first use); 5.4+ pre-creates it. GetOrCreateFunctionLibrary
-    // returns the existing library on 5.4+ and lazily creates it on 5.3, keeping this setup version-agnostic.
     URigVMFunctionLibrary* Library = Client ? Client->GetOrCreateFunctionLibrary(/*bSetupUndoRedo*/ false) : nullptr;
-    // GetOrCreateController materializes the library's controller on 5.3 (where the lazily
-    // created library has no registered controller yet); returns the existing one on 5.4+.
     URigVMController* LibController = (Client && Library) ? Client->GetOrCreateController(Library) : nullptr;
     TestNotNull(TEXT("library controller"), LibController);
     if (!LibController) { return false; }

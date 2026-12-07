@@ -226,20 +226,7 @@ FOpResult Boolean(
     BoolOptions.bFillHoles = Params.bFillHoles;
     BoolOptions.bSimplifyOutput = Params.bSimplifyOutput;
     BoolOptions.SimplifyPlanarTolerance = static_cast<float>(Params.SimplifyPlanarTolerance);
-    // FGeometryScriptMeshBooleanOptions::bAllowEmptyResult arrived in UE 5.4. On 5.3 the engine
-    // unconditionally refuses an empty result, which is exactly the default (false). A caller who
-    // asked for true is refused by name rather than served the opposite behaviour under a success.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     BoolOptions.bAllowEmptyResult = Params.bAllowEmptyResult;
-#else
-    if (Params.bAllowEmptyResult)
-    {
-        return FOpResult::FailIn(Result, ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION,
-            TEXT("allowEmptyResult needs FGeometryScriptMeshBooleanOptions::bAllowEmptyResult, "
-                 "added in UE 5.4. This engine always fails a boolean whose result is empty; "
-                 "omit the parameter or pass false."));
-    }
-#endif
     // 5.6+ only - see GeometryOps::FBooleanParams::OutputTransformSpace.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     BoolOptions.OutputTransformSpace = Params.OutputTransformSpace;
@@ -377,20 +364,7 @@ FOpResult Trim(
     BoolOptions.bFillHoles = Params.bFillHoles;
     BoolOptions.bSimplifyOutput = Params.bSimplifyOutput;
     BoolOptions.SimplifyPlanarTolerance = static_cast<float>(Params.SimplifyPlanarTolerance);
-    // FGeometryScriptMeshBooleanOptions::bAllowEmptyResult arrived in UE 5.4. On 5.3 the engine
-    // unconditionally refuses an empty result, which is exactly the default (false). A caller who
-    // asked for true is refused by name rather than served the opposite behaviour under a success.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     BoolOptions.bAllowEmptyResult = Params.bAllowEmptyResult;
-#else
-    if (Params.bAllowEmptyResult)
-    {
-        return FOpResult::FailIn(Result, ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION,
-            TEXT("allowEmptyResult needs FGeometryScriptMeshBooleanOptions::bAllowEmptyResult, "
-                 "added in UE 5.4. This engine always fails a boolean whose result is empty; "
-                 "omit the parameter or pass false."));
-    }
-#endif
     // 5.6+ only - see GeometryOps::FBooleanParams::OutputTransformSpace.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     BoolOptions.OutputTransformSpace = Params.OutputTransformSpace;
@@ -505,46 +479,12 @@ FOpResult Mirror(UDynamicMesh* Target, const FMirrorParams& Params)
     // A reflection has determinant -1, so negating one axis turns every triangle inside out.
     // The scale therefore has to reverse the winding as well as move the vertices; the branch
     // that did not is what made every mirrored half a black, back-faced shell, and made
-    // `mirror` inside a boolean tool subtract an anti-solid instead of a solid.
-    //
-    // The upper bound this guard used to carry (< 5.5) was wrong: ScaleMesh still takes
-    // bFixOrientationForNegativeScale in 5.8 (MeshTransformFunctions.h:68-75), so the engine's
-    // own correct path was being skipped on every version this plugin actually targets. The
-    // `#else` below is now DEAD on every version this plugin builds against and is kept only so
-    // a 5.3-and-earlier backport has something to restore - see docs/engine-version-support.md
-    // (## Dead version guards). Its sibling is Stretch's in GeometryOps_Modeling.cpp.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+    // `mirror` inside a boolean tool subtract an anti-solid instead of a solid. ScaleMesh's
+    // bFixOrientationForNegativeScale does both (MeshTransformFunctions.h:68-75). Its sibling is
+    // Stretch's in GeometryOps_Modeling.cpp.
     UGeometryScriptLibrary_MeshTransformFunctions::ScaleMesh(
         MirroredMesh, MirrorScale, FVector::ZeroVector, /*bFixOrientationForNegativeScale=*/ true,
         Debug.Get());
-#else
-    // DEAD BRANCH - not reached on 5.4+, and this plugin targets 5.8 only. Fallback: scale the
-    // mesh through the low-level API, then undo the inversion by hand. Positions only, so it
-    // leaves stale normals and tangents behind where MeshTransforms::Scale applies the inverse
-    // scale to both (MeshTransforms.cpp:150-170) - the same gap Stretch's dead branch carries,
-    // and one more reason not to promote either back to a live path.
-    {
-        UE::Geometry::FDynamicMesh3& EditMesh = MirroredMesh->GetMeshRef();
-        for (int32 VID : EditMesh.VertexIndicesItr())
-        {
-            FVector3d Pos = EditMesh.GetVertex(VID);
-            Pos.X *= MirrorScale.X;
-            Pos.Y *= MirrorScale.Y;
-            Pos.Z *= MirrorScale.Z;
-            EditMesh.SetVertex(VID, Pos);
-        }
-        // CONDITIONAL, matching Stretch's dead branch and MeshTransforms::Scale itself, which
-        // reverses only when Scale.X * Scale.Y * Scale.Z < 0 (MeshTransforms.cpp:179). This
-        // used to reverse unconditionally, which is wrong for the one axis value that produces
-        // no reflection at all: EMeshAxis::None resolves to a UNIT scale (see
-        // GeometryOpsBoolean_MirrorScaleForAxis), so an unrecognized `axis` string appended a
-        // clone that was not mirrored and then flipped its winding anyway.
-        if (MirrorScale.X * MirrorScale.Y * MirrorScale.Z < 0.0)
-        {
-            EditMesh.ReverseOrientation(/*bFlipNormals=*/ true);
-        }
-    }
-#endif
 
     FGeometryScriptAppendMeshOptions AppendOptions;
     UDynamicMesh* Appended = UGeometryScriptLibrary_MeshBasicEditFunctions::AppendMesh(

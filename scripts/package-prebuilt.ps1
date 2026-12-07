@@ -14,9 +14,6 @@
   Symbols (.pdb) are included by default so tester crash reports symbolicate on
   the reporter's machine; pass -NoSymbols for a lean zip.
 
-  Pass -CompilerVersion to pin a specific MSVC toolchain (e.g. UE 5.3 needs an
-  older compiler): RunUAT BuildPlugin drops the CLI arg, so the pin is applied via
-  the user-global BuildConfiguration.xml with backup/restore around the build.
   Pass -BuildLogPath to tee the RunUAT output to a file (in addition to the
   console) so callers can scan the log for warnings.
 
@@ -38,9 +35,6 @@ param(
     # Pass -StrictIncludes to BuildPlugin (NoPCH/NoSharedPCH/DisableUnity) to match
     # Epic's marketplace gate and surface IWYU/missing-include errors that unity hides.
     [switch]$StrictIncludes,
-    # Pin a specific MSVC toolchain via the user-global BuildConfiguration.xml (RunUAT
-    # BuildPlugin drops -CompilerVersion); needed for UE 5.3. Empty = machine default.
-    [string]$CompilerVersion = '',
     # Tee RunUAT output to this file (parent dir auto-created) so callers can scan the
     # log for warnings. Empty = console only.
     [string]$BuildLogPath = ''
@@ -92,53 +86,18 @@ Write-Host "[2/4] BuildPlugin against $EngineLabel ($EngineRoot)..."
 $buildArgs = @('BuildPlugin', "-Plugin=$stageUplugin", "-Package=$pkgDir", '-TargetPlatforms=Win64', '-Rocket')
 if ($StrictIncludes) { $buildArgs += '-StrictIncludes' }
 
-# Pin the MSVC toolchain via the user-global BuildConfiguration.xml when requested.
-# The config is machine-wide, so back up any existing file and restore it in finally.
-$cfgDir = Join-Path $env:APPDATA 'Unreal Engine\UnrealBuildTool'
-$cfg    = Join-Path $cfgDir 'BuildConfiguration.xml'
-$bak    = "$cfg.package-prebuilt-bak"
-$pinned = $false
-if ($CompilerVersion) {
-    # Self-heal: a leftover backup means a prior run crashed before restoring, so
-    # put it back over the current config before touching anything else.
-    if (Test-Path -LiteralPath $bak) {
-        if (Test-Path -LiteralPath $cfg) { Remove-Item -LiteralPath $cfg -Force }
-        Move-Item -LiteralPath $bak -Destination $cfg -Force
+if ($BuildLogPath) {
+    $logParent = Split-Path -Parent $BuildLogPath
+    if ($logParent -and -not (Test-Path -LiteralPath $logParent)) {
+        New-Item -ItemType Directory -Force -Path $logParent | Out-Null
     }
-    New-Item -ItemType Directory -Force -Path $cfgDir | Out-Null
-    if (Test-Path -LiteralPath $cfg) { Move-Item -LiteralPath $cfg -Destination $bak -Force }
-    @(
-        '<?xml version="1.0" encoding="utf-8" ?>',
-        '<Configuration xmlns="https://www.unrealengine.com/BuildConfiguration">',
-        '  <WindowsPlatform>',
-        "    <CompilerVersion>$CompilerVersion</CompilerVersion>",
-        '  </WindowsPlatform>',
-        '</Configuration>'
-    ) | Set-Content -LiteralPath $cfg -Encoding UTF8
-    $pinned = $true
-    Write-Host "Pinned MSVC $CompilerVersion for the package build."
+    # Tee-Object leaves $LASTEXITCODE set by the native RunUAT call.
+    & $runUat @buildArgs 2>&1 | Tee-Object -FilePath $BuildLogPath
+    if ($LASTEXITCODE -ne 0) { throw "BuildPlugin failed (exit $LASTEXITCODE)" }
 }
-try {
-    if ($BuildLogPath) {
-        $logParent = Split-Path -Parent $BuildLogPath
-        if ($logParent -and -not (Test-Path -LiteralPath $logParent)) {
-            New-Item -ItemType Directory -Force -Path $logParent | Out-Null
-        }
-        # Tee-Object leaves $LASTEXITCODE set by the native RunUAT call.
-        & $runUat @buildArgs 2>&1 | Tee-Object -FilePath $BuildLogPath
-        if ($LASTEXITCODE -ne 0) { throw "BuildPlugin failed (exit $LASTEXITCODE)" }
-    }
-    else {
-        & $runUat @buildArgs
-        if ($LASTEXITCODE -ne 0) { throw "BuildPlugin failed (exit $LASTEXITCODE)" }
-    }
-}
-finally {
-    if ($pinned) {
-        Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue
-        if (Test-Path -LiteralPath $bak) { Move-Item -LiteralPath $bak -Destination $cfg -Force }
-        Write-Host "Restored prior BuildConfiguration.xml state."
-    }
+else {
+    & $runUat @buildArgs
+    if ($LASTEXITCODE -ne 0) { throw "BuildPlugin failed (exit $LASTEXITCODE)" }
 }
 
 # 3. Strip build scratch; keep Binaries (+ .pdb unless -NoSymbols).

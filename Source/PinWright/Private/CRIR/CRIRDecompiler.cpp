@@ -27,9 +27,7 @@
 #include "RigVMModel/Nodes/RigVMDispatchNode.h"
 #include "RigVMModel/Nodes/RigVMEnumNode.h"
 #include "RigVMModel/Nodes/RigVMFunctionEntryNode.h"
-#if __has_include("RigVMModel/Nodes/RigVMFunctionInterfaceNode.h")
 #include "RigVMModel/Nodes/RigVMFunctionInterfaceNode.h"
-#endif
 #include "RigVMModel/Nodes/RigVMFunctionReferenceNode.h"
 #include "RigVMModel/Nodes/RigVMFunctionReturnNode.h"
 #include "RigVMModel/Nodes/RigVMInvokeEntryNode.h"
@@ -78,10 +76,7 @@ bool TryClassifyElementKind(ERigElementType Type, ECRIRElementKind& OutKind)
     case ERigElementType::Bone:    OutKind = ECRIRElementKind::Bone;    return true;
     case ERigElementType::Null:    OutKind = ECRIRElementKind::Null;    return true;
     case ERigElementType::Control: OutKind = ECRIRElementKind::Control; return true;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // ERigElementType::Socket was added in UE 5.4; 5.3 hierarchies never contain sockets.
     case ERigElementType::Socket:  OutKind = ECRIRElementKind::Socket;  return true;
-#endif
     case ERigElementType::Curve:   OutKind = ECRIRElementKind::Curve;   return true;
     default: return false;
     }
@@ -203,7 +198,7 @@ FString EmitHierarchyBlock(URigHierarchy* Hierarchy, TArray<FString>& OutWarning
                     // FRigControlSettings::ShapeTransform was added in UE 5.6.
                     const FTransform& ShapeXf = Settings.ShapeTransform;
 #else
-                    // In UE 5.4/5.5 the shape transform lives on FRigControlElement::Shape
+                    // In UE 5.5 the shape transform lives on FRigControlElement::Shape
                     // (a FRigCurrentAndInitialTransform), not on FRigControlSettings.
                     const FTransform ShapeXf = Hierarchy->GetControlShapeTransform(
                         const_cast<FRigControlElement*>(ControlElement),
@@ -385,7 +380,7 @@ void CollectArgsForNode(
             continue;
         }
 #else
-        // On UE 5.3-5.5 HasDefaultValueOverride() does not exist. For dispatch nodes, skip
+        // On UE 5.5 HasDefaultValueOverride() does not exist. For dispatch nodes, skip
         // pins whose default still matches the template's initial default — otherwise a
         // round-trip is asymmetric: a freshly resolved arg (e.g. ArrayAdd's float Element
         // reads "0.000000") vs. the same arg after compile, where the dispatch arm is
@@ -509,7 +504,7 @@ void CollectInterfaceArgsForNode(
             continue;
         }
 #else
-        // On UE 5.4/5.5 HasDefaultValueOverride() does not exist; treat any
+        // On UE 5.5 HasDefaultValueOverride() does not exist; treat any
         // non-empty default value as an override (same proxy used elsewhere).
         if (!bEmitAllNonEmptyDefaults)
         {
@@ -1020,7 +1015,7 @@ FCRIRDecompileResult FCRIRDecompiler::Decompile()
     TArray<FString> Blocks;
 
     // Canonical order: hierarchy first, then graphs sorted by model name.
-    Blocks.Add(EmitHierarchyBlock(GetControlRigHierarchy(Blueprint), Result.Warnings));
+    Blocks.Add(EmitHierarchyBlock(Blueprint->GetHierarchy(), Result.Warnings));
 
     // Top-level user-facing models. Function library children are emitted
     // separately via their own `rig_function` blocks after the rig_graphs.

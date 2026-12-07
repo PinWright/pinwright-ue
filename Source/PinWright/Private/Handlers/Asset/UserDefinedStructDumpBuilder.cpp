@@ -6,11 +6,7 @@
 
 #include "EdGraph/EdGraphPin.h"
 #include "Kismet2/StructureEditorUtils.h"
-#if __has_include("StructUtils/UserDefinedStruct.h")
 #include "StructUtils/UserDefinedStruct.h"
-#elif __has_include("Engine/UserDefinedStruct.h")
-#include "Engine/UserDefinedStruct.h"
-#endif
 #include "UObject/Class.h"
 #include "UserDefinedStructure/UserDefinedStructEditorData.h"
 #include "Compat/EngineVersionCompat.h"
@@ -53,10 +49,6 @@ namespace UserDefinedStructDumpBuilder
         FlagsObj->SetBoolField(TEXT("enable3dWidget"), VarDesc.bEnable3dWidget != 0);
         Obj->SetObjectField(TEXT("flags"), FlagsObj);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        // FStructVariableDescription::MetaData (TMap<FName,FString>) was added
-        // in UE 5.5; omit the metaData field entirely on 5.4 to keep the rest
-        // of the JSON dump intact.
         {
             TSharedRef<FJsonObject> MetaObj = MakeShared<FJsonObject>();
             TArray<FName> MetaKeys;
@@ -71,7 +63,6 @@ namespace UserDefinedStructDumpBuilder
             }
             Obj->SetObjectField(TEXT("metaData"), MetaObj);
         }
-#endif
 
         return Obj;
     }

@@ -426,7 +426,7 @@ class USCS_Node* FindScsNodeByName(class USimpleConstructionScript* SCS,
 // ============================================================================
 
 // Create a Control Rig Blueprint asset. Returns nullptr on failure with OutError set.
-// ControlRigBlueprintFactory is always available on UE 5.4+.
+// ControlRigBlueprintFactory is always available.
 // AssetName must be a bare asset name and the composed "<PackagePath>/<AssetName>" a valid long
 // package name; a malformed pair is refused (nullptr + OutError quoting the engine's reason)
 // rather than reaching CreatePackage, whose Fatal on "//" would end the editor process.

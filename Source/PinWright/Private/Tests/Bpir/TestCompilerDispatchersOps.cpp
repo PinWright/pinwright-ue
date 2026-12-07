@@ -1051,8 +1051,8 @@ bool FCompilerIntegrationAsyncActionSyntheticRedirectTest::RunTest(const FString
     TestNotNull(TEXT("UK2Node_AsyncAction node is reachable"), AsyncNode);
     if (AsyncNode)
     {
-        // GetFactoryFunction() was protected (inaccessible from test code) in UE 5.4.
-        // It became public in UE 5.6. Skip the factory-identity assertions on 5.4;
+        // GetFactoryFunction() was protected (inaccessible from test code) in UE 5.5.
+        // It became public in UE 5.6. Skip the factory-identity assertions on 5.5;
         // the node-count and node-type checks above are still meaningful regression guards.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         UFunction* Factory = AsyncNode->GetFactoryFunction();

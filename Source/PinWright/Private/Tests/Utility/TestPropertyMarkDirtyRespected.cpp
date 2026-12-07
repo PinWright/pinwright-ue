@@ -482,10 +482,8 @@ bool FPropertySetMarkDirtyFalsePreservesPreexistingDirtTest::RunTest(const FStri
 // ===========================================================================
 // property.reset — markDirty:false must leave a CLEAN package clean.
 // ===========================================================================
-// On UE 5.8 this exercises the MCP_HAS_PROPERTY_VISITOR branch of property.reset (the 5.4
-// FOverridableManager branch and the 5.3 plain-copy branch are not compiled here); all
-// three branches share the same Modify() -> PostEditChange() -> dirty-decision ordering
-// that the fix corrects.
+// Exercises property.reset's Modify() -> PostEditChange() -> dirty-decision ordering, which is
+// what the fix corrects.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPropertyResetMarkDirtyFalseLeavesPackageCleanTest,
     "PinWright.property.reset.MarkDirtyFalseLeavesPackageClean",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

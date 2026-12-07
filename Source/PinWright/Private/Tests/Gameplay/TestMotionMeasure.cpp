@@ -160,14 +160,6 @@ namespace
     }
 }
 
-// UE 5.3/5.4 skip, mirroring TestAnimSequenceDumpBuilder's BoneTracksReadback: closing an
-// IAnimationDataController bracket on a hand-authored transient sequence triggers the engine's
-// synchronous anim-compression DDC build, which hard-asserts on a minimal transient skeleton on
-// those versions. The crash is entirely engine-side; the production code under test reads only
-// the raw data model and is version-agnostic. Skipping keeps the limitation visible instead of
-// silently passing.
-#define PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED UE_VERSION_OLDER_THAN(5, 5, 0)
-
 // ---------------------------------------------------------------------------------------
 // The clean twin plus the exact stride assertion. If the stance window or the wrap-key
 // handling is wrong, impliedGroundSpeed misses 200 and this fails - which is the only reason
@@ -178,12 +170,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionWalkCycleTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionWalkCycleTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4: engine anim compression asserts "
-            "when re-compressing a hand-authored transient AnimSequence on a minimal skeleton (works on 5.5+)."));
-    return true;
-#else
     const TArray<FVector> Locations = MakeMotionWalkCycleLocations();
     PinWrightAnimationTestFixtures::FRegisteredAnimationFixture Fixture;
     TestTrue(TEXT("registered motion fixture created"),
@@ -280,7 +266,6 @@ bool FAnimationMeasureMotionWalkCycleTest::RunTest(const FString& Parameters)
             MotionFixtureExpectedGroundSpeed, 1.0e-3));
 
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -293,11 +278,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionJitterThresholdTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionJitterThresholdTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     const TArray<FVector> Locations = MakeMotionJitterLocations();
     PinWrightAnimationTestFixtures::FRegisteredAnimationFixture Fixture;
     TestTrue(TEXT("registered motion fixture created"),
@@ -359,7 +339,6 @@ bool FAnimationMeasureMotionJitterThresholdTest::RunTest(const FString& Paramete
         (*GatedJitter)->HasField(TEXT("maxJitterFraction")));
     TestTrue(TEXT("the thresholded result does not pass"), !GateCapture.Result->GetBoolField(TEXT("pass")));
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -372,11 +351,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionFrozenFailsTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionFrozenFailsTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     TArray<FVector> Locations;
     Locations.Init(FVector(10.0, 0.0, 0.0), MotionFixtureKeyCount);
     PinWrightAnimationTestFixtures::FRegisteredAnimationFixture Fixture;
@@ -416,7 +390,6 @@ bool FAnimationMeasureMotionFrozenFailsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("jitter reports unmeasured, not zero jitter"),
         MotionCheckStatus(Capture.Result, TEXT("jitter")), FString(TEXT("unmeasured")));
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -428,11 +401,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionSeamPopFailsTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionSeamPopFailsTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     TArray<FVector> Locations = MakeMotionWalkCycleLocations();
     // The wrap key lands 50 units from where the cycle started: eight normal frame steps of
     // travel arriving in one frame.
@@ -487,7 +455,6 @@ bool FAnimationMeasureMotionSeamPopFailsTest::RunTest(const FString& Parameters)
         }
     }
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -501,11 +468,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionFootSlideGateTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionFootSlideGateTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     const TArray<FVector> Locations = MakeMotionWalkCycleLocations();
     PinWrightAnimationTestFixtures::FRegisteredAnimationFixture Fixture;
     TestTrue(TEXT("registered motion fixture created"),
@@ -585,7 +547,6 @@ bool FAnimationMeasureMotionFootSlideGateTest::RunTest(const FString& Parameters
         }
     }
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -598,11 +559,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionNoStanceIsUnmeasuredTest
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionNoStanceIsUnmeasuredTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     // Slides horizontally the whole time and never rises: motion, but not locomotion.
     TArray<FVector> Locations;
     for (int32 Key = 0; Key < MotionFixtureKeyCount; ++Key)
@@ -678,7 +634,6 @@ bool FAnimationMeasureMotionNoStanceIsUnmeasuredTest::RunTest(const FString& Par
             Foot->HasField(TEXT("suggestedPlayRate")));
     }
     return true;
-#endif
 }
 
 // ---------------------------------------------------------------------------------------
@@ -689,11 +644,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimationMeasureMotionUnknownBoneErrorsTest,
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FAnimationMeasureMotionUnknownBoneErrorsTest::RunTest(const FString& Parameters)
 {
-#if PINWRIGHT_MOTION_FIXTURE_UNSUPPORTED
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping measure_motion fixture tests on UE 5.3/5.4 (engine anim compression assert)."));
-    return true;
-#else
     const TArray<FVector> Locations = MakeMotionWalkCycleLocations();
     PinWrightAnimationTestFixtures::FRegisteredAnimationFixture Fixture;
     TestTrue(TEXT("registered motion fixture created"),
@@ -718,5 +668,4 @@ bool FAnimationMeasureMotionUnknownBoneErrorsTest::RunTest(const FString& Parame
         Capture.bSuccess);
     TestEqual(TEXT("and it must say which"), Capture.ErrorCode, FString(TEXT("BONE_NOT_FOUND")));
     return true;
-#endif
 }

@@ -12,7 +12,6 @@
 #include "Tests/TestUtils.h"
 #include "Utils/RenderingAvailability.h"
 
-#include "Compat/EngineVersionCompat.h"
 
 namespace
 {
@@ -54,7 +53,7 @@ namespace
     public:
         FPWRenderGuardSkipProbe() : FAutomationTestBase(PWRenderGuardProbeName, /*bInComplexTask=*/false) {}
 
-        virtual MCP_AUTOMATION_TEST_FLAGS GetTestFlags() const override
+        virtual EAutomationTestFlags GetTestFlags() const override
         {
             return EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
         }

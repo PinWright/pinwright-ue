@@ -129,62 +129,35 @@ namespace SequencePlayheadUtils
     }
 
     // Write the playhead position and (by default) force one immediate re-evaluation.
-    // Returns the update method ACTUALLY applied, which is not always the one requested — see
-    // the 5.3 branch. TargetDisplayTime is a DISPLAY-RATE FFrameTime, the unit SetGlobalPosition
+    // Returns the update method applied. TargetDisplayTime is a DISPLAY-RATE FFrameTime, the unit SetGlobalPosition
     // consumes (its EMovieSceneTimeUnit default is DisplayRate); passing seconds here silently
     // reinterprets them as frames.
     inline FString ApplyPlayheadPosition(const FFrameTime& TargetDisplayTime,
         EUpdatePositionMethod UpdateMethod, const FString& CanonicalMethod, bool bForceUpdate)
     {
-        FString AppliedMethod = CanonicalMethod;
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        // The FMovieSceneSequencePlaybackParams-based SetGlobalPosition() was added in
-        // UE 5.4. On 5.3 only SetCurrentTime(int32) exists: it always jumps and cannot
-        // carry a sub-frame remainder, so the position is rounded to the nearest display
-        // frame and the caller is told the method actually applied, not the one asked for.
-        ULevelSequenceEditorBlueprintLibrary::SetCurrentTime(TargetDisplayTime.RoundToFrame().Value);
-        AppliedMethod = TEXT("jump");
-        (void)UpdateMethod;  // parsed and validated on every engine; only 5.4+ can honor it
-#else
         FMovieSceneSequencePlaybackParams PlaybackParams;
         PlaybackParams.PositionType = EMovieScenePositionType::Frame;
         PlaybackParams.Frame = TargetDisplayTime;
         PlaybackParams.UpdateMethod = UpdateMethod;
         ULevelSequenceEditorBlueprintLibrary::SetGlobalPosition(PlaybackParams);
-#endif
 
         // Scrubbing evaluates, but the editor can still present the previous frame until the
         // next tick — fatal for "set playhead then capture" bursts, which would silently record
         // an off-by-one frame on EVERY frame of the burst. One immediate refresh closes that.
         if (bForceUpdate)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             ULevelSequenceEditorBlueprintLibrary::ForceUpdate();
-#else
-            // ForceUpdate (NotifyMovieSceneDataChanged with RefreshAllImmediately) arrived in
-            // UE 5.5. RefreshCurrentLevelSequence is the same notification on this engine, at
-            // the Unknown change type, which is the strongest refresh 5.4 publishes.
-            ULevelSequenceEditorBlueprintLibrary::RefreshCurrentLevelSequence();
-#endif
         }
-        return AppliedMethod;
+        return CanonicalMethod;
     }
 
     // The playhead's current position as a DISPLAY-RATE frame time. Used to put the playhead
     // back where a burst found it, so stepping an animation to photograph it is not a mutation
     // of the editor's visible state.
-    //
-    // The int32 GetCurrentTime()/SetCurrentTime(int32) pair is deprecated from UE 5.4 in favour
-    // of the FMovieSceneSequencePlaybackParams form, so calling the old one unconditionally
-    // trips a deprecation diagnostic on 5.4+ while the new one does not exist on 5.3.
     inline FFrameTime GetPlayheadPosition()
     {
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-        return FFrameTime(ULevelSequenceEditorBlueprintLibrary::GetCurrentTime());
-#else
         const FMovieSceneSequencePlaybackParams Params = ULevelSequenceEditorBlueprintLibrary::GetGlobalPosition();
         return Params.Frame;
-#endif
     }
 
     // Stop playback before a burst steps the playhead by hand. A playing sequence advances

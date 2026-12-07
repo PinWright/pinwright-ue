@@ -30,7 +30,7 @@
 #include "Tests/WidgetXml/TestWidgetConstructProbeFixture.h"
 
 // UUIExtensionPointWidget lives in the UIExtension plugin, which is not part of a stock
-// UE 5.4-5.7 install (it ships with Lyra-style sample projects). The production resolver
+// UE 5.5-5.9 install (it ships with Lyra-style sample projects). The production resolver
 // detects it by class path string and never links the module; only the construction-based
 // detection tests below need the concrete type. Probe for the header and compile those two
 // tests in only when it is available.

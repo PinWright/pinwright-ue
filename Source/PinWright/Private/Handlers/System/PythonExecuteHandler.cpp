@@ -210,7 +210,7 @@ REGISTER_RPC_HANDLER("python.execute", "python", "Execute Python code or a .py f
 
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     // IsPythonInitialized() and ForceEnablePythonAtRuntime() were added in UE 5.6;
-    // on 5.4/5.5 the plugin is considered initialized once loaded (IsPythonAvailable() is
+    // on 5.5 the plugin is considered initialized once loaded (IsPythonAvailable() is
     // the only readiness check available, and the plugin is loaded by the time Get() succeeds).
     if (!Python->IsPythonInitialized())
     {
@@ -224,7 +224,7 @@ REGISTER_RPC_HANDLER("python.execute", "python", "Execute Python code or a .py f
         }
     }
 #else
-    // UE 5.4/5.5: fall back to IsPythonAvailable() — the plugin is ready if it is loaded
+    // UE 5.5: fall back to IsPythonAvailable() — the plugin is ready if it is loaded
     if (!Python->IsPythonAvailable())
     {
         Ctx.SendError(TEXT("PYTHON_INIT_FAILED"),

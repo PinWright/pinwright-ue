@@ -284,15 +284,8 @@ bool FLevelSaveWritesToProjectContentNotDriveRootTest::RunTest(const FString& Pa
     // UE's automation framework captures Error logs as failures, so declare both expected —
     // optional (negative occurrences), because post-fix the save succeeds and logs neither.
     // The explicit assertions below do the real verification.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.3: AddExpectedError rejects negative Occurrences (optional semantics and the IsRegex
-    // parameter both arrived in 5.4), and Occurrences=0 would fail the clean post-fix branch.
-    // Suppress log capture instead; the TestTrue/TestFalse assertions below bypass log capture.
-    bSuppressLogs = true;
-#else
     AddOptionalExpectedMessage(*this, TEXT("level.save: save reported success but no .umap on disk"));
     AddOptionalExpectedMessage(*this, TEXT("McpSafeLevelSave: All "));
-#endif
 
     TSharedPtr<FJsonObject> CreatePayload = MakeShared<FJsonObject>();
     CreatePayload->SetStringField(TEXT("levelPath"), LevelPath);
@@ -392,12 +385,8 @@ bool FLevelSaveRewritesExistingUmapTest::RunTest(const FString& Parameters)
 
     // Same optional expected-error declarations as the sibling test: the pre-fix save path logs
     // Errors that the automation framework would otherwise turn into opaque failures.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    bSuppressLogs = true;
-#else
     AddOptionalExpectedMessage(*this, TEXT("level.save: save reported success but no .umap on disk"));
     AddOptionalExpectedMessage(*this, TEXT("McpSafeLevelSave: All "));
-#endif
 
     TSharedPtr<FJsonObject> CreatePayload = MakeShared<FJsonObject>();
     CreatePayload->SetStringField(TEXT("levelPath"), LevelPath);
@@ -509,11 +498,7 @@ bool FLevelCreateVerifiesUmapOnDiskTest::RunTest(const FString& Parameters)
     // which the automation framework would capture as an opaque failure. Optional occurrences:
     // the success branch logs nothing. Deliberately NOT declaring a broad "level.create" matcher
     // — that would swallow genuine unrelated Errors; the invariant assertion below is the check.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    bSuppressLogs = true;
-#else
     AddOptionalExpectedMessage(*this, TEXT("McpSafeLevelSave: All "));
-#endif
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
     Payload->SetStringField(TEXT("levelPath"), LevelPath);

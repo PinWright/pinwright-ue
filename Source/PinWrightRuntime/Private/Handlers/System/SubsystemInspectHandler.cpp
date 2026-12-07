@@ -14,7 +14,6 @@
 #include "Utils/JsonUtils.h"
 
 #include "Dom/JsonObject.h"
-#include "Compat/EngineVersionCompat.h"
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -68,14 +67,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_subsystems", "system.inspect",
     {
         if (GEngine)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // GetEngineSubsystemArrayCopy added in UE 5.5; use the reference-returning
-            // GetEngineSubsystemArray on 5.4 (unsafe for re-entrancy but acceptable here
-            // since we only read the list and do not trigger subsystem changes)
             for (UEngineSubsystem* S : GEngine->GetEngineSubsystemArrayCopy<UEngineSubsystem>())
-#else
-            for (UEngineSubsystem* S : GEngine->GetEngineSubsystemArray<UEngineSubsystem>())
-#endif
             {
                 Emit(TEXT("Engine"), S, GEngine);
             }
@@ -88,12 +80,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_subsystems", "system.inspect",
     {
         if (GEditor)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // GetEditorSubsystemArrayCopy added in UE 5.5
             for (UEditorSubsystem* S : GEditor->GetEditorSubsystemArrayCopy<UEditorSubsystem>())
-#else
-            for (UEditorSubsystem* S : GEditor->GetEditorSubsystemArray<UEditorSubsystem>())
-#endif
             {
                 Emit(TEXT("Editor"), S, GEditor);
             }
@@ -111,12 +98,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_subsystems", "system.inspect",
         UGameInstance* GI = World ? World->GetGameInstance() : nullptr;
         if (GI)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // GetSubsystemArrayCopy added in UE 5.5
             for (UGameInstanceSubsystem* S : GI->GetSubsystemArrayCopy<UGameInstanceSubsystem>())
-#else
-            for (UGameInstanceSubsystem* S : GI->GetSubsystemArray<UGameInstanceSubsystem>())
-#endif
             {
                 Emit(TEXT("GameInstance"), S, GI);
             }
@@ -129,12 +111,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_subsystems", "system.inspect",
         UWorld* World = ResolveWorld();
         if (World)
         {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // GetSubsystemArrayCopy added in UE 5.5
             for (UWorldSubsystem* S : World->GetSubsystemArrayCopy<UWorldSubsystem>())
-#else
-            for (UWorldSubsystem* S : World->GetSubsystemArray<UWorldSubsystem>())
-#endif
             {
                 Emit(TEXT("World"), S, World);
             }
@@ -151,12 +128,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_subsystems", "system.inspect",
             for (ULocalPlayer* LP : GI->GetLocalPlayers())
             {
                 if (!LP) continue;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-                // GetSubsystemArrayCopy added in UE 5.5
                 for (ULocalPlayerSubsystem* S : LP->GetSubsystemArrayCopy<ULocalPlayerSubsystem>())
-#else
-                for (ULocalPlayerSubsystem* S : LP->GetSubsystemArray<ULocalPlayerSubsystem>())
-#endif
                 {
                     Emit(TEXT("LocalPlayer"), S, LP);
                 }

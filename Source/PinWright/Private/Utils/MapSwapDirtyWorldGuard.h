@@ -10,7 +10,7 @@
 // appError one frame later, inside UEditorEngine::Map_Load.
 //
 // THE ENGINE MECHANISM, read from source (UE 5.8 EditorServer.cpp; identical shape on
-// 5.3-5.7, only the line numbers move).
+// 5.5-5.7, only the line numbers move).
 //
 // Map_Load resolves the map it was asked to open to a long package name and asks whether
 // that package is ALREADY RESIDENT (:2399 `ExistingPackage = FindPackage(nullptr,

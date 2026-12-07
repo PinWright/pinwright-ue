@@ -27,7 +27,6 @@
 #include "Misc/AutomationTest.h"
 
 #include "Chooser.h"
-#include "Compat/EngineVersionCompat.h"
 #include "Dom/JsonObject.h"
 #include "HAL/FileManager.h"
 #include "Misc/Guid.h"

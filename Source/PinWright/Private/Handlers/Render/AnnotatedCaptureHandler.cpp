@@ -785,7 +785,7 @@ REGISTER_RPC_HANDLER("render.capture_annotated", "render",
 
                 // Folder: outliner PREFIX match, case-insensitive, so "Blockout/Towers" also
                 // catches "Blockout/Towers/North". AActor::GetFolderPath() is stable across
-                // UE 5.3-5.8 and needs no version guard (see ActorDescribeBuilder.cpp:155).
+                // UE 5.5-5.9 and needs no version guard (see ActorDescribeBuilder.cpp:155).
                 if (!LabelOptions.Folder.IsEmpty() &&
                     !Actor->GetFolderPath().ToString().StartsWith(
                         LabelOptions.Folder, ESearchCase::IgnoreCase))

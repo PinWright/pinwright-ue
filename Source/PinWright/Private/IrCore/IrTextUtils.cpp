@@ -7,11 +7,7 @@
 #include "UObject/EnumProperty.h"
 #include "UObject/TextProperty.h"
 #include "UObject/UnrealType.h"
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
-// FStrProperty was split out of UObject/UnrealType.h into its own header in 5.5;
-// on <5.5 the UnrealType.h include above provides the complete type.
 #include "UObject/StrProperty.h"
-#endif
 
 namespace
 {

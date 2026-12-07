@@ -60,16 +60,6 @@
 
 #include "Compat/EngineVersionCompat.h"
 
-// FAutomationTestBase::TestEqualSensitive arrived in UE 5.5. Every use below compares two
-// FStrings case-sensitively, which is exactly what the 5.5 member does, so on 5.4 the call
-// spells that comparison out. A macro rather than a helper because the calls are unqualified
-// member calls; the #undef at the end of the file keeps it out of the sibling TUs a Unity blob
-// merges after this one.
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-#define TestEqualSensitive(What, Actual, Expected) \
-    TestTrue(What, FString(Actual).Equals(FString(Expected), ESearchCase::CaseSensitive))
-#endif
-
 namespace
 {
     // File-unique names so Unity merges cannot ODR-collide these with the same-shaped helpers in
@@ -936,6 +926,3 @@ bool FCaptureSubjectMeshCoverageHasNoPerKindTableTest::RunTest(const FString& Pa
     return true;
 }
 
-#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-#undef TestEqualSensitive
-#endif

@@ -60,11 +60,7 @@ bool FMovieSceneSectionAssetReferencesTest::RunTest(const FString& Parameters)
     Section->Params.FirstLoopStartFrameOffset = FFrameNumber(7);
     Section->Params.StartFrameOffset = FFrameNumber(11);
     Section->Params.EndFrameOffset = FFrameNumber(13);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     Section->Params.PlayRate = 0.5;
-#else
-    Section->Params.PlayRate = 0.5f;
-#endif
     Section->Params.bReverse = true;
     Section->Params.SlotName = FName(TEXT("DefaultSlot"));
     Section->Params.MirrorDataTable = MirrorDataTable;

@@ -497,17 +497,8 @@ namespace PinWrightOrthoTiles
         // 0/16 and 0/64), at the price of a near plane hardcoded to 0 that the caller's camera
         // depth has to clear. Both are archetype-defaulted values, and an archetype is exactly
         // the thing that can change under us.
-        //
-        // ENGINE VERSIONS (verified by grepping C:\UE_5.3 ... C:\UE_5.8):
-        //   5.4 - 5.8  both fields exist (SceneCaptureComponent2D.h:68,72 on 5.8)
-        //   5.3        NEITHER field exists, and 5.3's scene capture applies no ortho-plane
-        //              correction at all - i.e. it behaves as though both were false, which is
-        //              what these two lines ask for. A 5.3 backport deletes them and changes
-        //              nothing else. Recorded in docs/engine-version-support.md.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         Component->bUpdateOrthoPlanes = false;
         Component->bUseCameraHeightAsViewTarget = false;
-#endif
         // Not the tiling this verb does. It is ignored for a FinalColor source anyway
         // (SceneCaptureComponent2D.h:113-124) and would render one image across n frames rather
         // than n georeferenced images, but an inherited true would silently offset every frame.
@@ -854,14 +845,8 @@ namespace PinWrightOrthoTiles
 
     bool FOrthoTileCapture::MeasureUpdateOrthoPlanes() const
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         const USceneCaptureComponent2D* Component = CaptureComponent.Get();
         return Component != nullptr && Component->bUpdateOrthoPlanes;
-#else
-        // 5.3 applies no ortho-plane correction at all, so the measurement is a constant false
-        // rather than a read of a field that does not exist.
-        return false;
-#endif
     }
 
     TSharedPtr<FJsonObject> FOrthoTileCapture::DescribeShowFlags() const

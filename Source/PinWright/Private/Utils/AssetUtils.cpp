@@ -101,15 +101,8 @@ FPhysicsAssetCreateResult McpCreatePhysicsAssetFromSkeletalMeshHeadless(
 
     FText CreateError;
     FPhysAssetCreateParams CreateParams;
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.3: CreateFromSkeletalMesh has no bShowProgress parameter (added in 5.4) and shows no
-    // progress UI at all, so the modal-hang concern bShowProgress=false guards does not apply.
-    if (!FPhysicsAssetUtils::CreateFromSkeletalMesh(PhysicsAsset, Mesh, CreateParams, CreateError,
-            /*bSetToMesh=*/false))
-#else
     if (!FPhysicsAssetUtils::CreateFromSkeletalMesh(PhysicsAsset, Mesh, CreateParams, CreateError,
             /*bSetToMesh=*/false, /*bShowProgress=*/false))
-#endif
     {
         Out.ErrorMessage = CreateError.IsEmpty()
             ? TEXT("Failed to generate physics asset bodies from skeletal mesh")
@@ -1272,9 +1265,7 @@ USCS_Node* FindScsNodeByName(USimpleConstructionScript* SCS, const FString& Name
 #include "Engine/SkeletalMesh.h"
 
 #include "Utils/ControlRigBlueprintCompat.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
   #include "ControlRigBlueprintFactory.h"
-#endif
 
 #include "EdGraph/RigVMEdGraphSchema.h"
 #include "Kismet2/BlueprintEditorUtils.h"
@@ -1289,8 +1280,8 @@ USCS_Node* FindScsNodeByName(USimpleConstructionScript* SCS, const FString& Name
 // CreateBlueprint's `if (Settings->bSpawnDefaultBlueprintNodes)` block (Kismet2.cpp) and so is not
 // guaranteed. Without the root graph the asset carries a RigVM model with no editable mirror:
 // URigVMBlueprint::GetEdGraph(Model) returns null and the Control Rig opens with no graph.
-// That module entry point is not reachable from here (its header is private on 5.3/5.4 and its
-// signature changed in 5.7), so this reproduces its body through public Blueprint API.
+// That module entry point is not reachable from here (its signature changed in 5.7), so this
+// reproduces its body through public Blueprint API.
 //
 // No-op whenever an ed graph of the blueprint's own RigVM graph class is already present, which is
 // the same early-out the engine's version uses.

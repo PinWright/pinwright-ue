@@ -88,7 +88,7 @@ bool FAddRemoveMetaSoundVariableTest::RunTest(const FString& Parameters)
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     // The builder graph-variable API (AddGraphVariable / RemoveGraphVariable) is a
-    // UE 5.6 feature with no 5.4/5.5 equivalent — nothing to exercise here, so the
+    // UE 5.6 feature with no 5.5 equivalent — nothing to exercise here, so the
     // test is a graceful no-op on those versions (matches the handler's behavior).
     (void)Literal;
     PW_METASOUND_FINISH_BUILDING(Builder);

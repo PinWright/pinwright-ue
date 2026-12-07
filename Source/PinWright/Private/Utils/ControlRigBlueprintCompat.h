@@ -63,21 +63,6 @@ inline void InitializeRigVMEdGraphFromAsset(
 #endif
 }
 
-// UControlRigBlueprint::GetHierarchy() was added in UE 5.4. On 5.3 the URigHierarchy is reached
-// through the public Hierarchy member. Use this accessor so CRIR call sites stay version-agnostic.
-inline URigHierarchy* GetControlRigHierarchy(UControlRigBlueprint* Blueprint)
-{
-    if (!Blueprint)
-    {
-        return nullptr;
-    }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    return Blueprint->GetHierarchy();
-#else
-    return Blueprint->Hierarchy;
-#endif
-}
-
 inline FRigVMClient* GetControlRigRigVMClient(URigVMBlueprint* Blueprint)
 {
     return Blueprint ? Blueprint->GetRigVMClient() : nullptr;

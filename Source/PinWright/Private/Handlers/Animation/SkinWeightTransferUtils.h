@@ -15,7 +15,7 @@
 #include "GPUSkinPublicDefs.h"                        // MAX_TOTAL_INFLUENCES
 #include "SkeletalMeshTypes.h"                        // FSoftSkinVertex (full def via SkeletalMeshLODModel.h on newer UE)
 #include "Engine/SkeletalMesh.h"                       // USkeletalMesh (WriteSkinWeightProfile)
-#include "Rendering/SkeletalMeshLODModel.h"           // FSoftSkinVertex full definition (forward-declared only by SkeletalMeshTypes.h on UE 5.3); FSkeletalMeshLODModel (WriteSkinWeightProfile)
+#include "Rendering/SkeletalMeshLODModel.h"           // FSoftSkinVertex full definition; FSkeletalMeshLODModel (WriteSkinWeightProfile)
 #include "Rendering/SkeletalMeshLODImporterData.h"    // SkeletalMeshImportData::FVertInfluence
 // SkinWeightProfile.h (FRawSkinWeight) moved from Animation/ to Rendering/ in UE 5.8.
 #if __has_include("Rendering/SkinWeightProfile.h")

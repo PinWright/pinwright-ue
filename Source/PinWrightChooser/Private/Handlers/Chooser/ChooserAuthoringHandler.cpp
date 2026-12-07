@@ -166,10 +166,7 @@ void ApplyBindingChain(const TArray<FString>& Chain, FChooserPropertyBinding& Bi
             Binding.PropertyBindingChain.Add(FName(*Segment));
         }
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    // FChooserPropertyBinding::IsBoundToRoot was added in UE 5.4.
     Binding.IsBoundToRoot = Binding.PropertyBindingChain.IsEmpty();
-#endif
 }
 
 TArray<FString> ParseBindingChain(const TSharedPtr<FJsonValue>& Value)
@@ -404,7 +401,7 @@ FString BuildColumnBindingHint(UChooserTable* Chooser, int32 ColumnIndex)
         TEXT("%s Set contextObjectType on chooser.create and pass a resolvable propertyBinding to chooser.add_column."),
         *Message.ToString());
 #else
-    // UE 5.4: HasCompileErrors not available — no authoritative per-column verdict to surface.
+    // Pre-5.6: HasCompileErrors not available — no authoritative per-column verdict to surface.
     (void)Chooser;
     (void)ColumnIndex;
     return FString();
@@ -457,11 +454,7 @@ bool FinishMutation(UChooserTable* Chooser, bool bSave, bool bCompile = false)
 {
     if (bCompile)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // UChooserTable::Compile() was added in UE 5.4; on 5.3 the chooser is evaluated directly
-        // from its data with no separate compile/materialize step.
         Chooser->Compile(true);
-#endif
     }
     Chooser->PostEditChange();
     Chooser->MarkPackageDirty();
@@ -563,7 +556,7 @@ bool SetFloatCell(FFloatRangeColumn& Column, int32 Row, int32 NumRows, const TSh
             // FChooserFloatRangeRowData::bNoMin/bNoMax were added in UE 5.6
             RowData.bNoMin = true;
 #else
-            // UE 5.4: no bNoMin field; use the most negative finite float as sentinel
+            // Pre-5.6: no bNoMin field; use the most negative finite float as sentinel
             RowData.Min = -3.402823466e+38f;
 #endif
         }
@@ -576,7 +569,7 @@ bool SetFloatCell(FFloatRangeColumn& Column, int32 Row, int32 NumRows, const TSh
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
             RowData.bNoMax = true;
 #else
-            // UE 5.4: no bNoMax field; use the most positive finite float as sentinel
+            // Pre-5.6: no bNoMax field; use the most positive finite float as sentinel
             RowData.Max = 3.402823466e+38f;
 #endif
         }
@@ -593,9 +586,6 @@ bool SetFloatCell(FFloatRangeColumn& Column, int32 Row, int32 NumRows, const TSh
     return true;
 }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-// EEnumColumnCellValueComparison (the 3-state enum-column comparison) was added in UE 5.4. On 5.3
-// FChooserEnumRowData carries a plain CompareNotEqual bool instead (handled in SetEnumCell below).
 bool ParseComparison(const FString& Text, EEnumColumnCellValueComparison& Out)
 {
     const FString Normalized = NormalizeToken(Text);
@@ -616,24 +606,6 @@ bool ParseComparison(const FString& Text, EEnumColumnCellValueComparison& Out)
     }
     return false;
 }
-#else
-// UE 5.3: enum rows compare equal/not-equal only via the CompareNotEqual bool; "any" is unsupported.
-bool ParseEnumCompareNotEqual(const FString& Text, bool& bOutCompareNotEqual)
-{
-    const FString Normalized = NormalizeToken(Text);
-    if (Normalized.IsEmpty() || Normalized == TEXT("equal") || Normalized == TEXT("match_equal"))
-    {
-        bOutCompareNotEqual = false;
-        return true;
-    }
-    if (Normalized == TEXT("not_equal") || Normalized == TEXT("match_not_equal"))
-    {
-        bOutCompareNotEqual = true;
-        return true;
-    }
-    return false;
-}
-#endif
 
 bool ParseComparison(const FString& Text, EObjectColumnCellValueComparison& Out)
 {
@@ -668,20 +640,11 @@ bool SetEnumCell(FHandlerContext& Ctx, FEnumColumn& Column, int32 Row, int32 Num
         (*Object)->TryGetStringField(TEXT("comparison"), Comparison);
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     if (!ParseComparison(Comparison, RowData.Comparison))
     {
         Ctx.SendError(TEXT("INVALID_VALUE"), FString::Printf(TEXT("Unsupported enum comparison: %s"), *Comparison));
         return false;
     }
-#else
-    // UE 5.3: only equal / not_equal are representable (CompareNotEqual bool); "any" is unsupported.
-    if (!ParseEnumCompareNotEqual(Comparison, RowData.CompareNotEqual))
-    {
-        Ctx.SendError(TEXT("INVALID_VALUE"), FString::Printf(TEXT("Unsupported enum comparison on UE 5.3: %s"), *Comparison));
-        return false;
-    }
-#endif
     if (!ActualValue.IsValid())
     {
         Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("enum cell value is required"));
@@ -699,7 +662,7 @@ bool SetEnumCell(FHandlerContext& Ctx, FEnumColumn& Column, int32 Row, int32 Num
         // FEnumColumn::GetEnum() is a direct helper added in UE 5.6
         const UEnum* Enum = Column.GetEnum();
 #else
-        // UE 5.4: access the enum through the InputValue FChooserParameterEnumBase interface
+        // Pre-5.6: access the enum through the InputValue FChooserParameterEnumBase interface
         const UEnum* Enum = nullptr;
         if (const FChooserParameterEnumBase* EnumParam = Column.InputValue.GetPtr<FChooserParameterEnumBase>())
         {
@@ -911,7 +874,7 @@ void AddCompileDiagnostics(TSharedPtr<FJsonObject> Result, UChooserTable* Choose
             Diagnostics.Add(MakeShared<FJsonValueObject>(Diagnostic));
         }
 #else
-        // UE 5.4: HasCompileErrors not available — skip per-column diagnostics
+        // Pre-5.6: HasCompileErrors not available — skip per-column diagnostics
         (void)Input;
 #endif
     }
@@ -931,7 +894,7 @@ void AddCompileDiagnostics(TSharedPtr<FJsonObject> Result, UChooserTable* Choose
             Diagnostics.Add(MakeShared<FJsonValueObject>(Diagnostic));
         }
 #else
-        // UE 5.4: HasCompileErrors not available — skip per-result diagnostics
+        // Pre-5.6: HasCompileErrors not available — skip per-result diagnostics
         (void)ResultChooser;
 #endif
     }
@@ -942,7 +905,7 @@ void AddCompileDiagnostics(TSharedPtr<FJsonObject> Result, UChooserTable* Choose
     Result->SetBoolField(TEXT("diagnosticsSupported"), true);
 #else
     // FChooserParameterBase / FObjectChooserBase::HasCompileErrors arrived in UE 5.6, so
-    // on 5.3-5.5 both loops above are compiled out entirely. diagnostics is then empty
+    // on 5.5 both loops above are compiled out entirely. diagnostics is then empty
     // because nothing was probed, not because the table is clean — publishing
     // hasDiagnostics:false without this flag is a clean bill of health nobody issued.
     Result->SetBoolField(TEXT("diagnosticsSupported"), false);
@@ -1026,7 +989,7 @@ bool HandleCreate(FHandlerContext& Ctx)
         // plugin moved out of Experimental
         Chooser->ResultType = EObjectChooserResultType::NoPrimaryResult;
 #else
-        // UE 5.4: NoPrimaryResult does not exist. Falling back to ObjectResult would silently
+        // Pre-5.6: NoPrimaryResult does not exist. Falling back to ObjectResult would silently
         // produce a fundamentally different chooser (one that returns a primary object) than the
         // caller requested, so reject rather than fake the primary result.
         Ctx.SendUnsupportedEngineVersion(TEXT("5.6"), TEXT("Creating a no-primary-result chooser"));
@@ -1235,27 +1198,16 @@ bool HandleCompile(FHandlerContext& Ctx)
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
     AddChooserFields(Result, Chooser, bSaveRequested, bSavedToDisk);
     AddCompileDiagnostics(Result, Chooser);
-    // `compiled` was the literal true on every engine, including UE 5.3 where
-    // FinishMutation's Compile block is #if'd out entirely and no compile step exists.
-    // It now states exactly one fact — the compile step ran — and the separate
+    // `compiled` states exactly one fact — the compile step ran — and the separate
     // compileClean carries the error verdict, so neither field has to mean two things.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     Result->SetBoolField(TEXT("compiled"), true);
     // compileClean is the honest "no errors were found" claim, and it is false whenever
-    // that could not be established: on UE 5.3-5.5 the per-column / per-result
+    // that could not be established: on UE 5.5 the per-column / per-result
     // HasCompileErrors probes in AddCompileDiagnostics are compiled out, so an empty
     // diagnostics array proves nothing. Gate on this, not on `compiled`.
     Result->SetBoolField(TEXT("compileClean"),
         Result->GetBoolField(TEXT("diagnosticsSupported"))
             && !Result->GetBoolField(TEXT("hasDiagnostics")));
-#else
-    // UE 5.3 has no UChooserTable::Compile — the table is evaluated straight from its
-    // data. compiled:true here asserted a step that never ran.
-    Result->SetBoolField(TEXT("compiled"), false);
-    Result->SetBoolField(TEXT("compileClean"), false);
-    Result->SetStringField(TEXT("compileSkippedReason"),
-        TEXT("UChooserTable::Compile requires UE 5.4+; this engine evaluates the chooser directly from its data, so there is no compile step to run"));
-#endif
     Ctx.SendSuccess(Result);
     return true;
 }

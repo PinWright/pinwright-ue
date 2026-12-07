@@ -18,58 +18,32 @@
 // four skinned meshes before it was promoted to typed RPCs:
 //     create_from_skeletal_mesh  ->  (any geometry.* edits)  ->  bind_skin_weights  ->  convert_to_skeletal_mesh
 //
-// Engine calls. These are present unchanged on UE 5.3-5.8:
+// Engine calls. These are present unchanged on every supported engine:
 //   - UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshFromSkeletalMesh / CopyMeshToSkeletalMesh
-//     (GeometryScriptingCore, MeshAssetFunctions.h:410,423 on 5.8; identical 6-param signature
-//     back to 5.3 at :153,166). The class is named StaticMeshFunctions but the engine's own
+//     (GeometryScriptingCore, MeshAssetFunctions.h:410,423 on 5.8). The class is named
+//     StaticMeshFunctions but the engine's own
 //     comment at MeshAssetFunctions.h:227-229 calls that "a naming mistake"; it is the generic
 //     asset-utils library and carries the skeletal entry points. Its script binding is
 //     GeometryScript_AssetUtils, NOT GeometryScriptLibrary_AssetUtils
 //     (UCLASS meta=(ScriptName=...) at :230).
 //   - UGeometryScriptLibrary_CreateNewAssetFunctions::CreateNewSkeletalMeshAssetFromMesh
-//     (GeometryScriptingEditor, CreateNewAssetUtilityFunctions.h:203; :166 on 5.3, same signature).
+//     (GeometryScriptingEditor, CreateNewAssetUtilityFunctions.h:203).
 //   - UGeometryScriptLibrary_MeshBoneWeightFunctions::{MeshCreateBoneWeights,
 //     ComputeSmoothBoneWeights, MeshHasBoneWeights, GetVertexBoneWeights}
 //     (GeometryScriptingCore, MeshBoneWeightFunctions.h:280,430,266,326).
-//
-// KNOWN LIMITATION - THIS FILE DOES NOT COMPILE BELOW UE 5.6 AS WRITTEN.
-//
-// An earlier revision of this comment claimed the whole set was "present unchanged on UE 5.3-5.8
-// (no UE_VERSION_* gating needed)". That was written against 5.8 headers only and is false; it was
-// corrected after a direct survey of all six engine trees installed on the authoring machine.
-// Three symbols do not exist on older engines, and the plugin claims 5.3-5.8 support:
-//
-//   - EGeometryScriptBoneHierarchyMismatchHandling and the matching
-//     FGeometryScriptCopyMeshToAssetOptions::BoneHierarchyMismatchHandling field: 5.6+ only
-//     (MeshAssetFunctions.h:21 / :117). On 5.5 the predecessor is the single bool
-//     bRemapBoneIndicesToMatchAsset (:79), which covers only the remap mode and has no
-//     CreateNewReferenceSkeleton equivalent. On 5.3/5.4 the options struct carries NO
-//     bone-remap control of any kind, so the engine always behaves as DoNothing.
-//   - CopyBonesFromSkeleton + FGeometryScriptCopyBonesFromMeshOptions: 5.5+ only
-//     (MeshBoneWeightFunctions.h:476 / :237). 5.3/5.4 have only CopyBonesFromMesh (:336), which
-//     takes a source UDynamicMesh rather than a USkeleton, so there is no drop-in substitute.
-//     ComputeSmoothBoneWeights still takes the USkeleton directly there, so the bind itself would
-//     still work - the mesh would simply carry no bone attributes.
-//   - FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale: 5.4+ only (:36).
-//
-// Everything else the file touches was checked per version and is stable across all six, including
-// bUseMeshBoneProportions, EGeometryScriptSmoothBoneWeightsType, GetAllBonesInfo, the
+//   - CopyBonesFromSkeleton + FGeometryScriptCopyBonesFromMeshOptions
+//     (MeshBoneWeightFunctions.h:476 / :237) and
+//     FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale (MeshAssetFunctions.h:36).
+// So are bUseMeshBoneProportions, EGeometryScriptSmoothBoneWeightsType, GetAllBonesInfo, the
 // FGeometryScriptSmoothBoneWeightsOptions field spellings (Weighing, not Weighting), and
-// Engine/SkinnedAssetCommon.h. The GeometryScriptingCore/GeometryScriptingEditor split is also
-// stable, so no Build.cs dependency differs per version - and PinWrightGeometry.Build.cs:30-32
-// already handles 5.3 keeping the plugin under Engine/Plugins/Experimental rather than /Runtime.
+// Engine/SkinnedAssetCommon.h.
 //
-// The first row IS now guarded, in SkeletalIOApplyMismatchHandling below, because a 5.5 host
-// project exists to compile it against and 5.5's bRemapBoneIndicesToMatchAsset covers two of the
-// three published tokens exactly. The other two rows are not: CopyBonesFromSkeleton and
-// bUseBuildScale both exist from 5.5 up, so nothing on a buildable engine reaches them, and
-// guarding them would add 5.3/5.4 branches no host here can compile.
-//
-// The support-matrix decision this comment asked for has since been made: 5.8 is what is built and
-// tested, 5.3-5.7 is intended and deferred, and the plugin now says so rather than advertising a
-// range it cannot build. These three symbols are rows in docs/engine-version-support.md, which
-// collects every known blocker across the plugin; docs/rpc-design.md section 14 is the rule, and
-// this comment is the per-call-site half it points at as the model.
+// One symbol is version-split, guarded in SkeletalIOApplyMismatchHandling below:
+// EGeometryScriptBoneHierarchyMismatchHandling and the matching
+// FGeometryScriptCopyMeshToAssetOptions::BoneHierarchyMismatchHandling field are 5.6+
+// (MeshAssetFunctions.h:21 / :117). On 5.5 the predecessor is the single bool
+// bRemapBoneIndicesToMatchAsset (:79), which covers only the remap mode and has no
+// CreateNewReferenceSkeleton equivalent. Its row is in docs/engine-version-support.md.
 //
 // ---------------------------------------------------------------------------
 // THE ORDERING TRAP - the reason bind_skin_weights is one verb and not three
@@ -248,7 +222,7 @@ namespace
 
     // The published `boneMismatchHandling` vocabulary, spelled plugin-side rather than as the
     // engine enum: EGeometryScriptBoneHierarchyMismatchHandling is 5.6+ only (see the survey at
-    // the top of this file), so parsing straight into it would not compile on 5.3-5.5. The
+    // the top of this file), so parsing straight into it would not compile on 5.5. The
     // token set is identical on every engine; what differs is which tokens the engine can
     // HONOUR, and that is decided once at the write site below.
     enum class ESkeletalIOBoneMismatch : uint8
@@ -283,7 +257,6 @@ namespace
     //   5.6+  BoneHierarchyMismatchHandling, one enumerator per token - all three honoured.
     //   5.5   bRemapBoneIndicesToMatchAsset (bool). Covers DoNothing/Remap exactly; there is no
     //         CreateNewReferenceSkeleton behaviour to reach.
-    //   5.3-4 no bone-remap control at all; the engine always behaves as DoNothing.
     //
     // Returns false for a token this engine cannot honour, having filled OutUnsupportedReason.
     // REFUSED rather than downgraded: silently serving DoNothing for a requested re-bind writes
@@ -310,7 +283,7 @@ namespace
                 EGeometryScriptBoneHierarchyMismatchHandling::DoNothing;
             return true;
         }
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#else
         switch (Mode)
         {
         case ESkeletalIOBoneMismatch::RemapGeometryToReferenceSkeleton:
@@ -327,15 +300,6 @@ namespace
             Options.bRemapBoneIndicesToMatchAsset = false;
             return true;
         }
-#else
-        if (Mode != ESkeletalIOBoneMismatch::DoNothing)
-        {
-            OutUnsupportedReason = TEXT("boneMismatchHandling other than 'DoNothing' needs a "
-                "bone-remap control on FGeometryScriptCopyMeshToAssetOptions; this engine carries "
-                "none and always behaves as DoNothing.");
-            return false;
-        }
-        return true;
 #endif
     }
 
@@ -391,7 +355,7 @@ namespace
     }
 
     // Echo the SkeletalMesh's material slots. Read off USkeletalMesh::GetMaterials(), the same
-    // accessor SkeletalMeshDumpBuilder.cpp:34-40 uses, which is stable across UE 5.3-5.8.
+    // accessor SkeletalMeshDumpBuilder.cpp:34-40 uses, which is stable across the supported engines.
     void SkeletalIOAddMaterialFields(const USkeletalMesh* Mesh, const TSharedPtr<FJsonObject>& Result)
     {
         if (!Mesh || !Result.IsValid())
@@ -594,23 +558,7 @@ REGISTER_RPC_HANDLER("geometry.create_from_skeletal_mesh", "geometry",
 
     FGeometryScriptCopyMeshFromAssetOptions CopyOptions;
     CopyOptions.bApplyBuildSettings = Ctx.GetBool(TEXT("applyBuildSettings"), true);
-    // FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale arrived in UE 5.4. On 5.3 the
-    // converter applies the LOD's BuildScale3D unconditionally (GeometryScriptingCore
-    // MeshAssetFunctions.cpp:156-159), i.e. it behaves exactly as bUseBuildScale=true, which is
-    // the default here. A caller who asked for false is refused by name rather than silently
-    // served a build-scaled mesh under a success.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     CopyOptions.bUseBuildScale = Ctx.GetBool(TEXT("useBuildScale"), true);
-#else
-    if (!Ctx.GetBool(TEXT("useBuildScale"), true))
-    {
-        Ctx.SendError(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION, TEXT(
-            "useBuildScale=false needs FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale, "
-            "added in UE 5.4. This engine always applies the LOD's build scale; omit the "
-            "parameter or pass true."));
-        return true;
-    }
-#endif
     CopyOptions.bRequestTangents = Ctx.GetBool(TEXT("requestTangents"), true);
 
     FGeometryScriptMeshReadLOD ReadLOD;

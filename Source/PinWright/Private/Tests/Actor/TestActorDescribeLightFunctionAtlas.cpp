@@ -152,13 +152,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FActorDescribeLightFunctionAtlasTest,
 bool FActorDescribeLightFunctionAtlasTest::RunTest(const FString& Parameters)
 {
     if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
-    if constexpr (!PinWright::LightFunctionAtlas::bSupportedOnThisEngine)
-    {
-        PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-has-no-atlas-override"),
-            TEXT("UMaterial::bForceCompatibleWithLightFunctionAtlas and ")
-            TEXT("FMaterial::MaterialIsLightFunctionAtlasCompatible_GameThread are both 5.5+."));
-        return true;
-    }
 
     UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
     if (!World)

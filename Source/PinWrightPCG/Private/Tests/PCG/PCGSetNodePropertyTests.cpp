@@ -17,7 +17,6 @@
 #include "UObject/UObjectGlobals.h"
 #include "UObject/Package.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "PCGGraph.h"
 #include "PCGNode.h"
 #include "PCGSettings.h"
@@ -25,15 +24,9 @@
 
 namespace PinWrightPCGSetNodePropertyTests
 {
-    // UE 5.4 moved the self-pruning knobs into a nested FPCGSelfPruningParameters `Parameters`
-    // member; on 5.3 they sit flat on the settings object. Same split PCGSetSelfPruningSettings.cpp
-    // handles, expressed here as the property PATH the verb is handed — which is also what makes
-    // this a dotted-path test on 5.4+.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+    // The self-pruning knobs sit in the nested FPCGSelfPruningParameters `Parameters` member,
+    // which is what makes this a dotted-path test.
     const TCHAR* const PruningTypePath = TEXT("Parameters.PruningType");
-#else
-    const TCHAR* const PruningTypePath = TEXT("PruningType");
-#endif
 
     // Add a self-pruning node through the real pcg.add_node handler and hand back the node id the
     // caller would use. Returns an empty string (and reports the failure) when the add did not
@@ -207,11 +200,7 @@ bool FPCGSetNodePropertyNestedEnumTest::RunTest(const FString& Parameters)
         return true;
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     const EPCGSelfPruningType WrittenType = Settings->Parameters.PruningType;
-#else
-    const EPCGSelfPruningType WrittenType = Settings->PruningType;
-#endif
     TestEqual(TEXT("nested enum member written in the settings object"),
         static_cast<int32>(WrittenType), static_cast<int32>(EPCGSelfPruningType::SmallToLarge));
 

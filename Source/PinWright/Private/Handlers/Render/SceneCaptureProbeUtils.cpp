@@ -31,11 +31,7 @@ namespace PinWrightSceneCaptureProbe
 
     EPixelFormat AnalysisTargetFormat(bool bSingleChannelDepth)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         return bSingleChannelDepth ? PF_A32B32G32R32F : PF_FloatRGBA;
-#else
-        return PF_FloatRGBA;
-#endif
     }
 
     FSceneCaptureProbe::FSceneCaptureProbe(UWorld* InWorld)
@@ -149,13 +145,6 @@ namespace PinWrightSceneCaptureProbe
         // the G-buffer sources: half floats carry the channel exactly enough that two renders
         // of an unchanged surface come back bit-identical, which is the whole basis of the
         // comparison built on top of this.
-        // UE 5.3's FTextureRenderTargetResource::IsSupportedFormat list (TextureRenderTarget.cpp:73-90;
-        // 5.4 widened it) is not verified to include PF_A32B32G32R32F, and InitCustomFormat check()s
-        // it, so asking there risks a hard assert rather than a soft rejection. PF_FloatRGBA is
-        // supported on every supported engine and is still a float format, so depth stays linear
-        // and unclamped instead of saturating the way an 8-bit UNORM target would. The cost on 5.3
-        // is half-float precision (~11-bit mantissa, finite up to 65504 cm) in the R channel, which
-        // is the only channel the depth consumer reads (ZFightingHandler.cpp:492).
         Target->ClearColor = FLinearColor::Black;
         Target->bAutoGenerateMips = false;
         if (bEightBitColor)

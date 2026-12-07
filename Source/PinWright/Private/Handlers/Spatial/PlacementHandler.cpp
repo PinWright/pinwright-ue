@@ -19,14 +19,7 @@
 #include "Dom/JsonValue.h"
 
 #include "Compat/EngineVersionCompat.h"
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-// UE 5.3: Editor/ActorPositioning.h is a private UnrealEd header (made public in 5.4), so the
-// surface-aligned transform's no-ActorFactory path is replicated inline below from the viewport
-// snap settings it reads.
-#include "Settings/LevelEditorViewportSettings.h"
-#else
 #include "Editor/ActorPositioning.h"
-#endif
 
 #include "Editor.h"
 #include "Engine/World.h"
@@ -396,25 +389,11 @@ REGISTER_RPC_HANDLER("spatial.place_on_surface", "spatial",
     // Engine solve: lifts the pivot off the surface along the normal by the bounds
     // half-extent projected onto the normal (BoxPushOut), so a centered-pivot actor rests
     // exactly ON the surface instead of half-buried.
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UE 5.3: FActorPositioning::GetSurfaceAlignedTransform's header is private; replicate its
-    // no-ActorFactory path verbatim: offset = normal * max(viewport snap offset, bounds push-out),
-    // rotation = the start transform's (already RestQuat via StartTransform above).
-    const ULevelEditorViewportSettings* ViewportSettings = GetDefault<ULevelEditorViewportSettings>();
-    const double SnapOffsetExtent = ViewportSettings->SnapToSurface.bEnabled
-        ? static_cast<double>(ViewportSettings->SnapToSurface.SnapOffsetExtent)
-        : 0.0;
-    const double CollisionOffsetExtent = FVector::BoxPushOut(SurfaceNormal, Extent);
-    const FTransform Rest(
-        StartTransform.GetRotation(),
-        SurfaceLocation + SurfaceNormal * FMath::Max(SnapOffsetExtent, CollisionOffsetExtent));
-#else
     FPositioningData PositioningData(SurfaceLocation, SurfaceNormal);
     PositioningData.UsePlacementExtent(Extent);
     PositioningData.AlignToSurfaceRotation(bAlignToNormal);
     PositioningData.UseStartTransform(StartTransform);
     const FTransform Rest = FActorPositioning::GetSurfaceAlignedTransform(PositioningData);
-#endif
 
     FVector FinalLocation = Rest.GetLocation();
 

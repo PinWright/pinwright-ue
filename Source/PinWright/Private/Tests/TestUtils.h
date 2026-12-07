@@ -626,7 +626,7 @@ inline bool HasOverrideEventByName(
 // for unmounted names, which becomes a test failure when warnings are elevated to errors.
 // Saved/on-disk fixtures must release their package linker before file deletion or a same-path
 // save can hit ERROR_SHARING_VIOLATION.
-// On UE 5.4, both UEditorAssetLibrary::DeleteAsset and DeleteLoadedAsset route through
+// UEditorAssetLibrary::DeleteAsset and DeleteLoadedAsset both route through
 // ObjectTools::ForceDeleteObjects. Its GatherObjectReferencersForDeletion archive serializes
 // freshly-created, never-reloaded assets and can dereference null for a UHLODLayer with a null
 // NoClear HLODBuilderSettings export or for a ULandscapeLayerInfoObject (EXCEPTION_ACCESS_VIOLATION).

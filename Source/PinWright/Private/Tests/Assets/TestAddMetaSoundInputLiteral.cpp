@@ -74,8 +74,8 @@ bool FAddMetaSoundInputLiteralPopulatesDefaultsTest::RunTest(const FString& Para
     bool bLiteralOk = PinWright::MetaSound::MakeDefaultLiteralForMetaSoundType(
         TEXT("Float"), FloatLiteral);
     TestTrue(TEXT("Float literal prepared for ClassInput"), bLiteralOk);
-    // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.4/5.5.
-    PinWright::MetaSound::SetClassInputDefault(ClassInput, FloatLiteral);
+    // 5.6 paged input defaults: InitDefault() on 5.6+, DefaultLiteral on 5.5.
+    ClassInput.InitDefault(FloatLiteral);
 
     // --- 5. Run the builder and assert AddGraphInput succeeds without crashing ---
     TScriptInterface<IMetaSoundDocumentInterface> ScriptInterface(Source);

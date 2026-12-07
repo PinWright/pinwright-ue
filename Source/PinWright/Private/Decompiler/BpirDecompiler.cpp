@@ -2322,12 +2322,12 @@ void FBpirDecompiler::WalkExecChain(UEdGraphPin* ExecPin, FEntryState& State)
             // Determine exec output structure
             TArray<UEdGraphPin*> ExecOuts = GraphWalker->GetAllExecOutputPins(Node);
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-            // GetFactoryFunction() was made public in UE 5.6; on 5.4/5.5 it is protected
+            // GetFactoryFunction() was made public in UE 5.6; on 5.5 it is protected
             const bool bIsConfiguredAsyncAction =
                 Node->IsA<UK2Node_AsyncAction>()
                 && Cast<UK2Node_AsyncAction>(Node)->GetFactoryFunction() != nullptr;
 #else
-            // On UE 5.4/5.5 GetFactoryFunction() is protected; use UObject reflection to read
+            // On UE 5.5 GetFactoryFunction() is protected; use UObject reflection to read
             // ProxyFactoryFunctionName (also protected UPROPERTY) without subclassing.
             // A non-None name means the node was initialized with a factory function.
             bool bIsConfiguredAsyncAction = false;

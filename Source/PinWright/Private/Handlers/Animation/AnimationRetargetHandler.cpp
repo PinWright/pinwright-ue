@@ -6,7 +6,7 @@
 // main module, which already links IKRig + IKRigEditor (PinWright.Build.cs).
 //
 // Engine range: RunRetarget(FIKRetargetBatchOperationContext&) is the one entry point present
-// 5.3-5.8 (RunBatchRetarget is 5.8-only and only wraps it; DuplicateAndRetarget is deprecated in
+// 5.5-5.9 (RunBatchRetarget is 5.8-only and only wraps it; DuplicateAndRetarget is deprecated in
 // 5.8), so the export itself needs no version guard. The op stack (GetNumRetargetOps /
 // AddDefaultOps) is 5.6+ and is guarded below; see docs/engine-version-support.md.
 

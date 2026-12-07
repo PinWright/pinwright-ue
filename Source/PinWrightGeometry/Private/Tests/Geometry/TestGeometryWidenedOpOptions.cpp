@@ -209,7 +209,7 @@ bool FGeometryOpsWidenedDefaultsMatchEngineTest::RunTest(const FString& Paramete
         TestEqual(TEXT("simplify retain_quadric_memory"), Params.bRetainQuadricMemory, Engine.bRetainQuadricMemory);
         TestEqual(TEXT("simplify auto_compact"), Params.bAutoCompact, Engine.bAutoCompact);
         // The seven below joined FGeometryScriptSimplifyMeshOptions in UE 5.8, together with
-        // EGeometryScriptMeshSimplificationQuadricVariant. On 5.3-5.7 the engine struct is exactly
+        // EGeometryScriptMeshSimplificationQuadricVariant. On 5.5-5.7 the engine struct is exactly
         // the six fields asserted above plus Method, so there is no engine default to compare
         // these local ones against - and SimplifyMesh warns rather than writing them there.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
@@ -262,11 +262,6 @@ bool FGeometryOpsWidenedDefaultsMatchEngineTest::RunTest(const FString& Paramete
     }
 
     // uv mode=layout ------------------------------------------------------------
-    // FGeometryScriptLayoutUVsOptions (and LayoutMeshUVs with it) arrived in UE 5.5. On 5.4 the
-    // engine publishes only FGeometryScriptRepackUVsOptions, whose two fields are a resolution
-    // and an island-rotation switch, so there is no per-field engine default to compare
-    // FLayoutUVParams against and GeometryOps::LayoutUV takes its RepackMeshUVs branch.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     {
         const GeometryOps::FLayoutUVParams Params;
         const FGeometryScriptLayoutUVsOptions Engine;
@@ -283,21 +278,6 @@ bool FGeometryOpsWidenedDefaultsMatchEngineTest::RunTest(const FString& Paramete
         TestEqual(TEXT("layout allow_flips"), Params.bAllowFlips, Engine.bAllowFlips);
         TestEqual(TEXT("layout enable_udim_layout"), Params.bEnableUDIMLayout, Engine.bEnableUDIMLayout);
     }
-#else
-    {
-        const GeometryOps::FLayoutUVParams Params;
-        const FGeometryScriptRepackUVsOptions Engine;
-
-        TestTrue(TEXT("layout layout_type defaults to the only mode 5.4 can run"),
-            Params.LayoutType == GeometryOps::EUVLayoutType::Repack);
-        // The one field that is read inverted, so an untouched call is the engine's own default.
-        TestEqual(TEXT("layout preserve_rotation"), !Params.bPreserveRotation, Engine.bOptimizeIslandRotation);
-        // TextureResolution is deliberately NOT the repack struct's default: FLayoutUVParams
-        // carries 1024, the value `uv mode=layout` has always sent, while
-        // FGeometryScriptRepackUVsOptions defaults to 512. The op writes ours over it.
-        TestEqual(TEXT("layout texture_resolution is the op's 1024"), Params.TextureResolution, 1024);
-    }
-#endif
 
     // uv mode=patch_builder -----------------------------------------------------
     {
@@ -334,11 +314,7 @@ bool FGeometryOpsWidenedDefaultsMatchEngineTest::RunTest(const FString& Paramete
         const FGeometryScriptMeshBooleanOptions Engine;
 
         TestEqual(TEXT("boolean fill_holes"), BoolParams.bFillHoles, Engine.bFillHoles);
-        // bAllowEmptyResult exists on the engine struct only from UE 5.4; before that the engine
-        // always refuses an empty result, which is what the op's default false already means.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         TestEqual(TEXT("boolean allow_empty_result"), BoolParams.bAllowEmptyResult, Engine.bAllowEmptyResult);
-#endif
         // OutputTransformSpace exists on both structs only from UE 5.6; before that the engine
         // has no selector and GeometryOps::FBooleanParams compiles the field out to match.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
@@ -355,9 +331,7 @@ bool FGeometryOpsWidenedDefaultsMatchEngineTest::RunTest(const FString& Paramete
         TestTrue(TEXT("and the engine's own default really is ON, which is what the two are following"),
             Engine.bSimplifyOutput);
         TestEqual(TEXT("trim fill_holes"), TrimParams.bFillHoles, Engine.bFillHoles);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         TestEqual(TEXT("trim allow_empty_result"), TrimParams.bAllowEmptyResult, Engine.bAllowEmptyResult);
-#endif
     }
 
     return true;
@@ -568,11 +542,6 @@ bool FGeometryOpsWidenedLayoutUVScaleTest::RunTest(const FString& Parameters)
             && DefaultBounds.Max.Y <= 1.0 + KINDA_SMALL_NUMBER);
     }
 
-    // The post-pack scale and the layout MODE are both LayoutMeshUVs vocabulary, added in UE 5.5.
-    // On 5.4 GeometryOps::LayoutUV runs RepackMeshUVs, which has neither: the scale is reported as
-    // a warning and a non-repack mode is refused by name. Those are the assertions below the #else,
-    // and they are the same contract stated for the engine that cannot honour it.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     {
         TStrongObjectPtr<UDynamicMesh> Mesh(WidenedOpsTest_NewSphereMesh());
 
@@ -626,29 +595,6 @@ bool FGeometryOpsWidenedLayoutUVScaleTest::RunTest(const FString& Parameters)
                 WidenedOpsTest_UVDigest(Repacked.Get(), 0),
                 WidenedOpsTest_UVDigest(Stacked.Get(), 0), 1e-6));
     }
-#else
-    {
-        TStrongObjectPtr<UDynamicMesh> Mesh(WidenedOpsTest_NewSphereMesh());
-
-        GeometryOps::FLayoutUVParams Params;
-        Params.Scale = 0.5;
-        const GeometryOps::FOpResult Op = GeometryOps::LayoutUV(Mesh.Get(), Params);
-        TestTrue(TEXT("layout still repacks on an engine with no post-pack scale"), Op.bSuccess);
-        TestTrue(TEXT("and says so, rather than dropping layout_scale silently"),
-            Op.Warnings.Num() > 0);
-    }
-
-    {
-        TStrongObjectPtr<UDynamicMesh> Mesh(WidenedOpsTest_NewSphereMesh());
-
-        GeometryOps::FLayoutUVParams StackParams;
-        StackParams.LayoutType = GeometryOps::EUVLayoutType::Stack;
-        const GeometryOps::FOpResult Op = GeometryOps::LayoutUV(Mesh.Get(), StackParams);
-        TestFalse(TEXT("layout_type=stack is refused rather than silently repacked"), Op.bSuccess);
-        TestEqual(TEXT("and is refused as an engine-version limit"),
-            Op.ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-    }
-#endif
 
     return true;
 }
@@ -771,7 +717,6 @@ bool FGeometryOpsWidenedBooleanAllowEmptyResultTest::RunTest(const FString& Para
     // sink is passed, and Boolean() then logs a Warning quoting the same sentence. Error and
     // Warning lines are matched against the bare message by the automation message filter on
     // GWarn, independent of bSuppressLogWarnings, so the provoked refusal is exactly 2 matches.
-    // The substring is the part both engine wordings (5.3 bare, 5.4+ with the remedy) share.
     AddExpectedErrorPlain(TEXT("BooleanUnion: Boolean operation failed"),
         EAutomationExpectedErrorFlags::Contains, 2);
     const TTuple<GeometryOps::FOpResult, int32> Refused = SubtractEverything(false);
@@ -781,15 +726,8 @@ bool FGeometryOpsWidenedBooleanAllowEmptyResultTest::RunTest(const FString& Para
         Refused.Get<0>().ErrorCode, FString(ErrorCodes::ERR_BOOLEAN_FAILED));
     // The engine's sentence is forwarded verbatim because it names the option the caller has to
     // turn on. A paraphrase would lose the only actionable half of the message.
-    // 5.3's message names no remedy: the Allow Empty Result option it would point at only exists
-    // from UE 5.4, and 5.3's engine text is the bare "BooleanUnion: Boolean operation failed".
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("and forwards the engine's own remedy, which names this very option"),
         Refused.Get<0>().ErrorMessage.Contains(TEXT("Allow Empty Result")));
-#else
-    TestTrue(TEXT("and still forwards the engine's own sentence"),
-        Refused.Get<0>().ErrorMessage.Contains(TEXT("Boolean operation failed")));
-#endif
     // The refusal is in-place: ApplyMeshBoolean returns before its SetMesh, so the caller keeps
     // exactly the geometry it had. FailIn keeps the before-count that proves it.
     TestEqual(TEXT("the target still has its 12 triangles"), Refused.Get<1>(), 12);
@@ -797,22 +735,12 @@ bool FGeometryOpsWidenedBooleanAllowEmptyResultTest::RunTest(const FString& Para
         Refused.Get<0>().TrianglesBefore, 12);
 
     const TTuple<GeometryOps::FOpResult, int32> Allowed = SubtractEverything(true);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("allow_empty_result=true succeeds where the default refused"),
         Allowed.Get<0>().bSuccess);
     TestEqual(TEXT("and empties the target, so the flag reaches the engine"),
         Allowed.Get<0>().TrianglesAfter, 0);
     TestEqual(TEXT("which the mesh itself agrees with"), Allowed.Get<1>(), 0);
     TestTrue(TEXT("and reports the change"), Allowed.Get<0>().bChanged);
-#else
-    // There is no engine flag to reach on 5.3, so the op refuses the request by name rather than
-    // running the boolean and reporting a result the caller did not ask for.
-    TestFalse(TEXT("allow_empty_result=true is refused on an engine without the option"),
-        Allowed.Get<0>().bSuccess);
-    TestEqual(TEXT("with UNSUPPORTED_ENGINE_VERSION"),
-        Allowed.Get<0>().ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-    TestEqual(TEXT("and the target keeps its 12 triangles"), Allowed.Get<1>(), 12);
-#endif
 
     return true;
 }
@@ -939,15 +867,8 @@ bool FGeometryOpsWidenedTrimOptionsTest::RunTest(const FString& Parameters)
     const GeometryOps::FOpResult EmptyOp = GeometryOps::Trim(
         Target.Get(), FTransform::Identity, Tool.Get(), FTransform::Identity, EmptyParams);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("trim with allow_empty_result succeeds"), EmptyOp.bSuccess);
     TestEqual(TEXT("and empties the target, so the flag reaches the engine"), EmptyOp.TrianglesAfter, 0);
-#else
-    // Same contract as the boolean above on an engine with no bAllowEmptyResult.
-    TestFalse(TEXT("trim with allow_empty_result is refused"), EmptyOp.bSuccess);
-    TestEqual(TEXT("with UNSUPPORTED_ENGINE_VERSION"),
-        EmptyOp.ErrorCode, FString(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION));
-#endif
 
     return true;
 }

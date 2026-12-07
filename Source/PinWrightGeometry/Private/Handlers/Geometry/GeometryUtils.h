@@ -74,12 +74,6 @@ double GetMemoryUsagePercent();
 
 // Give a dynamic mesh the skeleton's bone attributes (names, parent indices, reference pose), at
 // the defaults of FGeometryScriptCopyBonesFromMeshOptions. A no-op on a null skeleton or mesh.
-//
-// UGeometryScriptLibrary_MeshBoneWeightFunctions::CopyBonesFromSkeleton and that options struct
-// both arrived in UE 5.5; 5.4 has only CopyBonesFromMesh, which takes a source UDynamicMesh. On
-// 5.4 this writes the same three attribute arrays directly through
-// FDynamicMeshAttributeSet::EnableBones, which is what the 5.5 function does under its default
-// options (no re-index, all bones, so the bone list is the raw reference skeleton in order).
 void CopySkeletonBonesToMesh(USkeleton* Skeleton, UDynamicMesh* Mesh);
 
 // Clamp segment count to safe range
@@ -662,7 +656,7 @@ void MarkGeometryActorModified(UDynamicMeshComponent* Component, bool bNotifyMes
 
 // Commits a freshly spawned DynamicMeshActor. UWorld::SpawnActor only dirties the
 // level when a transaction is open (`if (GUndo) ModifyLevel(LevelToSpawnIn);`,
-// LevelActor.cpp:735-739 on 5.8 / :706-709 on 5.3) and these handlers open none, so
+// LevelActor.cpp:735-739 on 5.8) and these handlers open none, so
 // a spawned actor otherwise leaves the level clean and vanishes on close. Dirties
 // BOTH the actor's package and its level's: a spawn changes the level's actor list
 // too, which under OFPA is a different package from the actor's own. On a non-WP map

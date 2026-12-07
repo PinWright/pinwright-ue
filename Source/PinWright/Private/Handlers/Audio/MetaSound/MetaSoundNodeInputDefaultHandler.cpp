@@ -39,7 +39,7 @@
 #define MCP_HAS_METASOUND 0
 #endif
 
-// MetaSound Frontend Document Builder (UE 5.3+)
+// MetaSound Frontend Document Builder
 #if __has_include("MetasoundFrontendDocumentBuilder.h")
 #include "MetasoundFrontendDocumentBuilder.h"
 #include "MetasoundFrontendDocument.h"
@@ -175,8 +175,8 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_node_input_default", "audio.
     bool bReadBack = false;
     if (const IMetaSoundDocumentInterface* DocInterface = Cast<IMetaSoundDocumentInterface>(MetaSound))
     {
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
-        const FMetasoundFrontendGraph& Graph = PinWright::MetaSound::GetGraphClassConstGraph(Doc.RootGraph);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
+        const FMetasoundFrontendGraph& Graph = Doc.RootGraph.FindConstGraphChecked(Metasound::Frontend::DefaultPageID);
         for (const FMetasoundFrontendNode& DocNode : Graph.Nodes)
         {
             if (DocNode.GetID() != NodeGuid)
@@ -231,7 +231,7 @@ REGISTER_RPC_HANDLER("audio.authoring.set_metasound_node_input_default", "audio.
     return true;
 #elif MCP_HAS_METASOUND
     Ctx.SendError(ErrorCodes::ERR_METASOUND_FRONTEND_NOT_SUPPORTED,
-        TEXT("Cannot set a MetaSound node input default - Frontend Builder not available. Requires UE 5.3+"));
+        TEXT("Cannot set a MetaSound node input default - Frontend Builder not available."));
     return true;
 #else
     Ctx.SendError(ErrorCodes::ERR_METASOUND_NOT_AVAILABLE, TEXT("MetaSound support not available"));

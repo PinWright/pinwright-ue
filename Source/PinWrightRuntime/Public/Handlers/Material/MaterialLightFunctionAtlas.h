@@ -57,10 +57,6 @@
 // other. The per-consumer sampling switches (r.VolumetricFog.UsesLightFunctionAtlas and its
 // translucency / single-layer-water siblings) are NOT measured here — they belong to the consumer,
 // not to the material, and lighting.setup_volumetric_fog owns the fog side.
-//
-// ENGINE RANGE. Both the override flag and the game-thread accessor are 5.5+. On 5.3/5.4 the block
-// is not emitted at all - 5.4 ships the atlas but neither the override nor a game-thread accessor
-// for the bit, so there is nothing honest to report there.
 
 #include "CoreMinimal.h"
 #include "Compat/EngineVersionCompat.h"
@@ -76,16 +72,6 @@
 
 namespace PinWright::LightFunctionAtlas
 {
-    // Whether this engine carries both halves of the read: the override flag
-    // UMaterial::bForceCompatibleWithLightFunctionAtlas and the game-thread accessor
-    // FMaterial::MaterialIsLightFunctionAtlasCompatible_GameThread. Both arrive in 5.5.
-    inline constexpr bool bSupportedOnThisEngine =
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-        true;
-#else
-        false;
-#endif
-
     // The verb that flips bForceCompatibleWithLightFunctionAtlas. The incompatible warning below
     // spells it inline (it is one compile-time-concatenated literal and cannot interpolate), so
     // this is the single value the regression test asserts the warning still contains — the drift
@@ -109,7 +95,6 @@ namespace PinWright::LightFunctionAtlas
     inline FCompatibility Measure(const UMaterial* Material)
     {
         FCompatibility Out;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         if (!Material)
         {
             return Out;
@@ -135,23 +120,14 @@ namespace PinWright::LightFunctionAtlas
 
         Out.bShaderMapReady = true;
         Out.bCompatible = Resource->MaterialIsLightFunctionAtlasCompatible_GameThread();
-#else
-        (void)Material;
-#endif
         return Out;
     }
 
     // Build the `lightFunctionAtlas` response block. Always emits forceCompatible (requested) and
     // shaderMapReady (whether anything was measured); emits compatible (measured) only when there
     // was a shader map; emits warning only in the three states a caller cannot otherwise detect.
-    // Returns null on an engine with no atlas override, where there is nothing honest to report.
     inline TSharedPtr<FJsonObject> MakeReport(const UMaterial* Material)
     {
-        if constexpr (!bSupportedOnThisEngine)
-        {
-            return nullptr;
-        }
-
         TSharedPtr<FJsonObject> Block = MakeShared<FJsonObject>();
         const FCompatibility Compat = Measure(Material);
 

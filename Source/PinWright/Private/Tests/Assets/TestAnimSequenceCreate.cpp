@@ -17,16 +17,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimSequenceCreateKeyCountMismatchTest,
 
 bool FAnimSequenceCreateKeyCountMismatchTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // Closing a controller bracket on a hand-authored transient AnimSequence can trigger the
-    // engine's anim-compression DDC hard assert on UE 5.3/5.4.  Keep this guard on the direct
-    // seam test as well as the existing dump-builder test; it is an engine limitation, not a
-    // reason to weaken the production count check.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping AnimSequenceCreate.KeyCountMismatchIsRefused on UE 5.3/5.4: "
-             "engine anim compression asserts while closing a transient authoring bracket."));
-    return true;
-#else
     FString ObjectPath;
     UAnimSequence* Sequence = AnimAuthoringTestFixtures::NewTransientAnimSequence(ObjectPath);
     AnimAuthoringTestFixtures::FScopedAnimAssetRoot SequenceRoot(Sequence);
@@ -86,5 +76,4 @@ bool FAnimSequenceCreateKeyCountMismatchTest::RunTest(const FString& Parameters)
             AfterModel->GetNumberOfKeys(), BeforeKeyCount);
     }
     return true;
-#endif
 }

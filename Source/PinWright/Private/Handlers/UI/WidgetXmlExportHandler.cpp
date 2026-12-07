@@ -250,7 +250,7 @@ REGISTER_RPC_HANDLER("widget.export_xml", "widget",
         WidgetXmlExporter::BuildBindingMap(WidgetBP);
 
     // Resolve variable map (editor-only data).
-    // UE 5.4/5.5 has no WidgetVariableNameToGuidMap; pass nullptr so BuildXmlString
+    // UE 5.5 has no WidgetVariableNameToGuidMap; pass nullptr so BuildXmlString
     // falls back to UWidget::bIsVariable for the IsVariable attribute.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     const TMap<FName, FGuid>* VariableGuidMap = nullptr;

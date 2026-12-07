@@ -6,7 +6,7 @@
 // USequencerToolsFunctionLibrary::ExportLevelSequenceFBX(FSequencerExportFBXParams) and
 // ImportLevelSequenceFBX(World, Sequence, Bindings[], Settings, Filename) in the
 // SequencerScriptingEditor module (SequencerTools.h) — the same path Epic's Python FBX
-// round-trip uses. Both signatures are stable across UE 5.3-5.7 (the struct-based export
+// round-trip uses. Both signatures are stable across UE 5.5-5.7 (the struct-based export
 // and the bindings-array import exist in every install; the 5.6+ ImportLevelSequenceFBX
 // ActorContext arg is defaulted, so the 5-arg call is portable), so no version gate is
 // needed. The engine exporter has NO sub-range parameter — export always covers the full

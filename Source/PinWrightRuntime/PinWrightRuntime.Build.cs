@@ -57,14 +57,6 @@ public class PinWrightRuntime : ModuleRules
             {
                 PrivateDependencyModuleNames.Add("GameFeatures");
             }
-
-            // Utils/PropertyExport: FInstancedStruct is the StructUtils plugin module on 5.4 and earlier
-            // (CoreUObject from 5.5), mirroring PinWright.Build.cs. Game builds there compile it out
-            // through Compat/InstancedStructCompat.h.
-            if (Target.Version.MajorVersion == 5 && Target.Version.MinorVersion <= 4)
-            {
-                PrivateDependencyModuleNames.Add("StructUtils");
-            }
         }
 
         // OpenSSL RAND_bytes backs the gateway and instance auth tokens; CreateGuid is not a CSPRNG everywhere.

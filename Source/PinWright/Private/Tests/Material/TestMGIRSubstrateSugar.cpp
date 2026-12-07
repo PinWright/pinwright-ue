@@ -2,10 +2,6 @@
 
 #include "Misc/AutomationTest.h"
 
-// UMaterialExpressionSubstrateSlabBSDF (and Materials/MaterialExpressionSubstrate.h) are UE 5.4+;
-// Substrate material expressions do not exist on 5.3. The whole test is compiled out there.
-#if __has_include("Materials/MaterialExpressionSubstrate.h")
-
 #include "MGIR/MGIRCompiler.h"
 #include "MGIR/MGIRDecompiler.h"
 #include "MGIR/MGIRParser.h"
@@ -228,4 +224,3 @@ bool FMGIRSubstrateSugar_DisabledCVarWarning::RunTest(const FString& Parameters)
     return Result.bSuccess && bFoundWarning;
 }
 
-#endif // __has_include("Materials/MaterialExpressionSubstrate.h")

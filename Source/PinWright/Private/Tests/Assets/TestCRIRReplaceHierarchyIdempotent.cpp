@@ -56,7 +56,7 @@ bool FCRIRReplaceHierarchyIdempotentTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("hierarchy controller"), HierarchyController);
     if (!HierarchyController) { return false; }
 
-    URigHierarchy* Hierarchy = GetControlRigHierarchy(BP);
+    URigHierarchy* Hierarchy = BP->GetHierarchy();
     TestNotNull(TEXT("hierarchy"), Hierarchy);
     if (!Hierarchy) { return false; }
 

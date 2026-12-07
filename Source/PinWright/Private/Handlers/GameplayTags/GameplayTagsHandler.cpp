@@ -261,10 +261,8 @@ TArray<TSharedPtr<FJsonValue>> ReferencersToJson(const TArray<FAssetIdentifier>&
     return Rows;
 }
 
-// Mirrors DeleteTagFromINIInternal (UE 5.4+): deleting an explicit tag also deletes every
-// implicit parent left childless by it, and the engine refuses when any of those names has a
-// referencer. UE 5.3's engine loop checks the leaf name for every entry, so on 5.3 this
-// pre-check is stricter than the engine (it also blocks on a referenced implicit parent).
+// Mirrors DeleteTagFromINIInternal: deleting an explicit tag also deletes every implicit parent
+// left childless by it, and the engine refuses when any of those names has a referencer.
 TArray<FName> TagsDeletedWith(UGameplayTagsManager& Manager, const FName TagName)
 {
     TArray<FName> Deleted;

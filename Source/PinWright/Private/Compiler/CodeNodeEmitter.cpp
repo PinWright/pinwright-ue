@@ -1136,7 +1136,7 @@ UEdGraphNode* FCodeNodeEmitter::CreateGenericK2Node(const FString& NodeClassName
     // Reject nodes that the engine itself considers incompatible with the target graph
     // (e.g. macro-only nodes such as UK2Node_AssignmentStatement placed into an event/
     // function ubergraph). Placing them is graph-illegal: the node is left half-typed and
-    // un-reconstructed, and on UE 5.4 it becomes a GC-traversal hazard — a later full GC
+    // un-reconstructed, and it can become a GC-traversal hazard — a later full GC
     // (e.g. from `memreport`) dereferences its inconsistent pins and hard-crashes the
     // editor, while a full compile drives it through its macro-only compiler handler and
     // also crashes. Refusing placement here keeps the graph valid and GC-safe on every
@@ -1460,7 +1460,7 @@ UK2Node_AsyncAction* FCodeNodeEmitter::CreateAsyncActionNode(UFunction* FactoryF
     // ProxyFactoryClass, and ProxyClass. Must run BEFORE AllocateDefaultPins.
     Node->InitializeProxyFromFunction(FactoryFunc);
 #else
-    // UE 5.4/5.5 fallback: set the proxy fields directly, mirroring what InitializeProxyFromFunction
+    // UE 5.5 fallback: set the proxy fields directly, mirroring what InitializeProxyFromFunction
     // does internally (see K2Node_AsyncAction.cpp GetMenuActions SetNodeFunc lambda).
     if (FactoryFunc)
     {

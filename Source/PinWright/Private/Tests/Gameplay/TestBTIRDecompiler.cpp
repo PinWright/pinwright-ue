@@ -18,7 +18,6 @@
 #include "BehaviorTreeGraphNode_Composite.h"
 #include "BehaviorTreeGraphNode_CompositeDecorator.h"
 #include "BehaviorTreeGraphNode_Decorator.h"
-#include "Handlers/AI/BehaviorTreeGraphNodeCompat.h"
 #include "BehaviorTreeGraphNode_Root.h"
 #include "BehaviorTreeGraphNode_Task.h"
 #include "BehaviorTreeDecoratorGraph.h"
@@ -97,7 +96,7 @@ namespace
     template<typename GraphNodeT, typename NodeInstanceT>
     GraphNodeT* AddBtirTestNode(UBehaviorTree* BehaviorTree, UBehaviorTreeGraph* Graph, const TCHAR* Name, int32 X, int32 Y)
     {
-        GraphNodeT* GraphNode = PinWright::BehaviorTree::NewNode<GraphNodeT>(Graph);
+        GraphNodeT* GraphNode = NewObject<GraphNodeT>(Graph, NAME_None, RF_Transactional);
         if (!GraphNode)
         {
             return nullptr;
@@ -119,7 +118,7 @@ namespace
         const TCHAR* Name)
     {
         UBehaviorTreeGraphNode* GraphNode =
-            PinWright::BehaviorTree::NewDecorator(Graph);
+            NewObject<UBehaviorTreeGraphNode_Decorator>(Graph, NAME_None, RF_Transactional);
         if (!GraphNode)
         {
             return nullptr;

@@ -12,19 +12,16 @@
 // or any pre-existing project mesh, was permanently out of reach of every geometry op.
 //
 // Engine call: UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshFromStaticMesh
-// (GeometryScriptingCore, MeshAssetFunctions.h). The 6-arg overload is deliberate: on UE
-// 5.5+ it is a non-deprecated header-inline forwarder to the exported
-// CopyMeshFromStaticMeshV2 with bUseSectionMaterials=true, and on 5.3/5.4 it IS the exported
-// function - so it needs no UE_VERSION_* guard, unlike the write direction (see
-// MeshOpsHandler.cpp's convert_to_static_mesh, where the 6-arg CopyMeshToStaticMesh is
-// UE_DEPRECATED(5.5)).
+// (GeometryScriptingCore, MeshAssetFunctions.h). The 6-arg overload is deliberate: it is a
+// non-deprecated header-inline forwarder to the exported CopyMeshFromStaticMeshV2 with
+// bUseSectionMaterials=true, unlike the write direction (see MeshOpsHandler.cpp's
+// convert_to_static_mesh, where the 6-arg CopyMeshToStaticMesh is UE_DEPRECATED(5.5)).
 //
 // The copy REPLACES the destination UDynamicMesh's contents (ToDynamicMesh->SetMesh(
 // MoveTemp(NewMesh)) at MeshAssetFunctions.cpp:118), which is what makes reuseExisting
 // correct by construction rather than by an extra clear step.
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/Actor/ActorNameParamUtils.h"
-#include "Compat/EngineVersionCompat.h"
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/ParamAliasUtils.h"
@@ -158,9 +155,9 @@ namespace
     // Echo the source asset's material slots so the caller can restore them after a
     // create-new bake (convert_to_static_mesh without overwrite drops materials -
     // StaticMeshSetMaterialHandler.cpp:5-11). Read off UStaticMesh::GetStaticMaterials(),
-    // which is stable across UE 5.3-5.8, rather than
+    // which is stable across the supported engines, rather than
     // GetSectionMaterialListFromStaticMesh: see the section-vs-slot caveat in the wiki -
-    // on UE 5.5+ the copied dynamic mesh's MaterialIDs are LOD SECTION indices, which
+    // the copied dynamic mesh's MaterialIDs are LOD SECTION indices, which
     // coincide with slot indices only for the common one-section-per-slot asset.
     void MeshAssetIOAddMaterialFields(const UStaticMesh* Mesh, const TSharedPtr<FJsonObject>& Result)
     {
@@ -360,23 +357,7 @@ REGISTER_RPC_HANDLER("geometry.create_from_static_mesh", "geometry",
 
     FGeometryScriptCopyMeshFromAssetOptions CopyOptions;
     CopyOptions.bApplyBuildSettings = Ctx.GetBool(TEXT("applyBuildSettings"), true);
-    // FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale arrived in UE 5.4. On 5.3 the
-    // converter applies the LOD's BuildScale3D unconditionally (GeometryScriptingCore
-    // MeshAssetFunctions.cpp:156-159), i.e. it behaves exactly as bUseBuildScale=true, which is
-    // the default here. A caller who asked for false is refused by name rather than silently
-    // served a build-scaled mesh under a success.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     CopyOptions.bUseBuildScale = Ctx.GetBool(TEXT("useBuildScale"), true);
-#else
-    if (!Ctx.GetBool(TEXT("useBuildScale"), true))
-    {
-        Ctx.SendError(TEXT("UNSUPPORTED_ENGINE_VERSION"), TEXT(
-            "useBuildScale=false needs FGeometryScriptCopyMeshFromAssetOptions::bUseBuildScale, "
-            "added in UE 5.4. This engine always applies the LOD's build scale; omit the "
-            "parameter or pass true."));
-        return true;
-    }
-#endif
     CopyOptions.bRequestTangents = Ctx.GetBool(TEXT("requestTangents"), true);
 
     FGeometryScriptMeshReadLOD ReadLOD;
@@ -385,7 +366,7 @@ REGISTER_RPC_HANDLER("geometry.create_from_static_mesh", "geometry",
 
     EGeometryScriptOutcomePins Outcome = EGeometryScriptOutcomePins::Failure;
 
-    // The 6-arg overload on purpose - version-stable across 5.3-5.8, see the file header.
+    // The 6-arg overload on purpose, see the file header.
     // Debug is nullptr to match every other geometry callsite; the cost is that the
     // engine's FText reason is discarded and we report a generic CONVERSION_FAILED.
     UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshFromStaticMesh(

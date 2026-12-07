@@ -421,13 +421,8 @@ REGISTER_RPC_HANDLER("networking.configure_net_update_frequency", "networking", 
     AActor* CDO = Cast<AActor>(Blueprint->GeneratedClass->GetDefaultObject());
     if (CDO)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         CDO->SetNetUpdateFrequency(static_cast<float>(NetUpdateFrequency));
         CDO->SetMinNetUpdateFrequency(static_cast<float>(MinNetUpdateFrequency));
-#else
-        CDO->NetUpdateFrequency = static_cast<float>(NetUpdateFrequency);
-        CDO->MinNetUpdateFrequency = static_cast<float>(MinNetUpdateFrequency);
-#endif
     }
 
     Blueprint->Modify();
@@ -854,11 +849,7 @@ REGISTER_RPC_HANDLER("networking.configure_net_cull_distance", "networking", "Co
     AActor* CDO = Cast<AActor>(Blueprint->GeneratedClass->GetDefaultObject());
     if (CDO)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         CDO->SetNetCullDistanceSquared(static_cast<float>(NetCullDistanceSquared));
-#else
-        CDO->NetCullDistanceSquared = static_cast<float>(NetCullDistanceSquared);
-#endif
         CDO->bNetUseOwnerRelevancy = bUseOwnerNetRelevancy;
     }
 
@@ -1245,15 +1236,9 @@ REGISTER_RPC_HANDLER("networking.get_networking_info", "networking", "Get networ
             NetworkingInfo->SetBoolField(TEXT("bReplicates"), CDO->GetIsReplicated());
             NetworkingInfo->SetBoolField(TEXT("bAlwaysRelevant"), CDO->bAlwaysRelevant);
             NetworkingInfo->SetBoolField(TEXT("bOnlyRelevantToOwner"), CDO->bOnlyRelevantToOwner);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             NetworkingInfo->SetNumberField(TEXT("netUpdateFrequency"), CDO->GetNetUpdateFrequency());
             NetworkingInfo->SetNumberField(TEXT("minNetUpdateFrequency"), CDO->GetMinNetUpdateFrequency());
             NetworkingInfo->SetNumberField(TEXT("netCullDistanceSquared"), CDO->GetNetCullDistanceSquared());
-#else
-            NetworkingInfo->SetNumberField(TEXT("netUpdateFrequency"), CDO->NetUpdateFrequency);
-            NetworkingInfo->SetNumberField(TEXT("minNetUpdateFrequency"), CDO->MinNetUpdateFrequency);
-            NetworkingInfo->SetNumberField(TEXT("netCullDistanceSquared"), CDO->NetCullDistanceSquared);
-#endif
             NetworkingInfo->SetNumberField(TEXT("netPriority"), CDO->NetPriority);
             NetworkingInfo->SetStringField(TEXT("netDormancy"), NetDormancyToString(CDO->NetDormancy));
         }
@@ -1277,15 +1262,9 @@ REGISTER_RPC_HANDLER("networking.get_networking_info", "networking", "Get networ
         NetworkingInfo->SetBoolField(TEXT("bReplicates"), Actor->GetIsReplicated());
         NetworkingInfo->SetBoolField(TEXT("bAlwaysRelevant"), Actor->bAlwaysRelevant);
         NetworkingInfo->SetBoolField(TEXT("bOnlyRelevantToOwner"), Actor->bOnlyRelevantToOwner);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         NetworkingInfo->SetNumberField(TEXT("netUpdateFrequency"), Actor->GetNetUpdateFrequency());
         NetworkingInfo->SetNumberField(TEXT("minNetUpdateFrequency"), Actor->GetMinNetUpdateFrequency());
         NetworkingInfo->SetNumberField(TEXT("netCullDistanceSquared"), Actor->GetNetCullDistanceSquared());
-#else
-        NetworkingInfo->SetNumberField(TEXT("netUpdateFrequency"), Actor->NetUpdateFrequency);
-        NetworkingInfo->SetNumberField(TEXT("minNetUpdateFrequency"), Actor->MinNetUpdateFrequency);
-        NetworkingInfo->SetNumberField(TEXT("netCullDistanceSquared"), Actor->NetCullDistanceSquared);
-#endif
         NetworkingInfo->SetNumberField(TEXT("netPriority"), Actor->NetPriority);
         NetworkingInfo->SetStringField(TEXT("netDormancy"), NetDormancyToString(Actor->NetDormancy));
         NetworkingInfo->SetStringField(TEXT("role"), NetRoleToString(Actor->GetLocalRole()));

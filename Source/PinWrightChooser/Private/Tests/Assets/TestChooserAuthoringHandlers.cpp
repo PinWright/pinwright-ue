@@ -61,9 +61,8 @@ bool FChooserAuthoringBoolClassRoundTripTest::RunTest(const FString& Parameters)
     // once for chooser.compile (same gating as AddColumnUnboundEmitsHint).
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     AddExpectedErrorPlain(TEXT("Missing property binding."), EAutomationExpectedErrorFlags::Contains, 2);
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // Pre-5.6 add_column builds no binding hint, so only chooser.compile logs it. The engine log
-    // itself first appears in 5.5 (ChooserPropertyAccess.cpp); 5.3/5.4 compile it silently.
+#else
+    // Pre-5.6 add_column builds no binding hint, so only chooser.compile logs it.
     AddExpectedErrorPlain(TEXT("Missing property binding."), EAutomationExpectedErrorFlags::Contains, 1);
 #endif
 
@@ -156,20 +155,7 @@ bool FChooserAuthoringBoolClassRoundTripTest::RunTest(const FString& Parameters)
         CleanupTestAsset(PackagePath);
         return false;
     }
-    // UChooserTable::Compile arrived in UE 5.4. On 5.3 the table is evaluated straight from its
-    // data, so HandleCompile deliberately reports compiled:false plus a compileSkippedReason
-    // (ChooserAuthoringHandler.cpp) rather than claiming a step that never ran. Assert the
-    // contract this engine actually publishes instead of skipping the check.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("compile reports compiled"), Capture.Result->GetBoolField(TEXT("compiled")));
-#else
-    TestFalse(TEXT("compile reports not compiled on an engine with no compile step"),
-        Capture.Result->GetBoolField(TEXT("compiled")));
-    TestFalse(TEXT("and does not claim a clean compile either"),
-        Capture.Result->GetBoolField(TEXT("compileClean")));
-    TestTrue(TEXT("and names why the step was skipped"),
-        Capture.Result->HasTypedField<EJson::String>(TEXT("compileSkippedReason")));
-#endif
 
     CleanupTestAsset(PackagePath);
     return true;

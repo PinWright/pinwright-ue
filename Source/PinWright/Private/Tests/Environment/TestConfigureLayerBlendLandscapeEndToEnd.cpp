@@ -218,14 +218,7 @@ bool FMaterialAuthoringConfigureLayerBlendLandscapeEndToEndTest::RunTest(const F
     // Core end-to-end assertion 1: the LANDSCAPE — not the material, and not the verb's own
     // response — reports the requested names as its target layers. Pre-fix this list was
     // empty for a material configure_layer_blend had just reported success on.
-    // RetrieveTargetLayerNamesFromMaterials arrived in UE 5.5. GetLayersFromMaterial is the
-    // same list on 5.4 (it is the accessor 5.5 renamed and kept deprecated alongside it), so
-    // the assertion below is the same assertion on both engines.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     const TArray<FName> LandscapeTargetLayers = Landscape->RetrieveTargetLayerNamesFromMaterials();
-#else
-    const TArray<FName> LandscapeTargetLayers = Landscape->GetLayersFromMaterial();
-#endif
     TestTrue(
         *FString::Printf(TEXT("landscape declares target layer '%s' (declares: %d)"),
             *PaintedLayer, LandscapeTargetLayers.Num()),

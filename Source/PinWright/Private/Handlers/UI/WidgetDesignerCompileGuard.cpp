@@ -77,17 +77,7 @@ bool JettisonDesignerPreview(FWidgetBlueprintEditor* WidgetEditor)
     //    IsStale(true), which is exactly what FWidgetBlueprintEditor::Tick reads to rebuild the
     //    preview (WidgetBlueprintEditor.cpp:1047-1051). So the Designer heals itself even if the
     //    compile that follows never reaches its own post-compile broadcast.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     FWidgetBlueprintEditorUtils::DestroyUserWidget(Preview);
-#else
-    // FWidgetBlueprintEditorUtils::DestroyUserWidget arrived in UE 5.5, factored out of
-    // FWidgetBlueprintEditor::DestroyPreview. On 5.4 the same three steps are still inline there
-    // (WidgetBlueprintEditor.cpp:1654-1659) and are reproduced verbatim.
-    const TWeakPtr<SWidget> PreviewSlateWidgetWeak = Preview->GetCachedWidget();
-    Preview->MarkAsGarbage();
-    Preview->ReleaseSlateResources(true);
-    ensure(!PreviewSlateWidgetWeak.IsValid());
-#endif
     return true;
 }
 

@@ -341,18 +341,6 @@ bool FEffectSpawnNiagaraDrainsQueuedCompileTest::RunTest(const FString& Paramete
     if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
     using namespace PinWrightEffectSpawnStateTest;
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // UNiagaraSystem::SetCompileForEdit / GetCompileForEdit arrived in UE 5.4; on 5.3
-    // bCompileForEdit is a private bitfield with no accessor, so the one public lever that parks a
-    // compile request without launching it does not exist. Every other route into that state
-    // (RequestCompile, PollForCompilationComplete) either starts the compile or flushes it, which
-    // is exactly the condition this test needs to observe unstarted. Marked rather than silently
-    // green: a skipped assertion and a passed one are otherwise indistinguishable in the totals.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("queued-compile-lever-requires-5.4"),
-        TEXT("UNiagaraSystem::SetCompileForEdit arrived in UE 5.4; on 5.3 a queued-but-unstarted "
-             "compile request cannot be parked, so the drain cannot be asserted."));
-    return true;
-#else
     UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
     if (!World)
     {
@@ -438,7 +426,6 @@ bool FEffectSpawnNiagaraDrainsQueuedCompileTest::RunTest(const FString& Paramete
     }
 
     return true;
-#endif // UE_VERSION_OLDER_THAN(5, 4, 0)
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS

@@ -22,7 +22,7 @@
 #include "MetasoundSource.h"
 #include "Metasound.h"
 #include "UObject/Package.h"
-// Shared 5.4+/5.6 builder-lifecycle compat (PW_METASOUND_MAKE_BUILDER / PW_METASOUND_FINISH_BUILDING)
+// Shared 5.5/5.6 builder-lifecycle compat (PW_METASOUND_MAKE_BUILDER / PW_METASOUND_FINISH_BUILDING)
 // and the PW_METASOUND_HAS_SEARCH_ENGINE availability predicate.
 #include "Handlers/Audio/MetaSound/MetaSoundPathUtils.h"
 
@@ -214,11 +214,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMetaSoundDumpBuilderMissingGraphTest,
 
 bool FMetaSoundDumpBuilderMissingGraphTest::RunTest(const FString& Parameters)
 {
-#if !UE_VERSION_OLDER_THAN(5, 5, 0)
     // The builder logs exactly once when it emits the stub.
     AddExpectedMessagePlain(TEXT("has no default-page graph after versioning"),
         ELogVerbosity::Warning, EAutomationExpectedMessageFlags::Contains, 1);
-#endif
 
     UMetaSoundSource* Source = NewEmptyTransientSource(TEXT("MS_NoGraphDump"));
     TestNotNull(TEXT("Transient MetaSoundSource created"), Source);
@@ -239,11 +237,6 @@ bool FMetaSoundDumpBuilderMissingGraphTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("assetKind"), Json->GetStringField(TEXT("assetKind")), FString(TEXT("MetaSoundSource")));
     TestEqual(TEXT("assetPath"), Json->GetStringField(TEXT("assetPath")), Source->GetPathName());
 
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // Pre-paged-graphs engines keep the graph in the single FMetasoundFrontendGraphClass::Graph
-    // member, which always exists — there is no missing-graph state to report there.
-    TestTrue(TEXT("nodes array exists"), Json->HasTypedField<EJson::Array>(TEXT("nodes")));
-#else
     bool bSkipped = false;
     TestTrue(TEXT("skipped flag is set"),
         Json->TryGetBoolField(TEXT("skipped"), bSkipped) && bSkipped);
@@ -255,7 +248,6 @@ bool FMetaSoundDumpBuilderMissingGraphTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("nodes array omitted"), Json->HasField(TEXT("nodes")));
     TestFalse(TEXT("edges array omitted"), Json->HasField(TEXT("edges")));
     TestFalse(TEXT("variables array omitted"), Json->HasField(TEXT("variables")));
-#endif
 
     Source->RemoveFromRoot();
     return true;

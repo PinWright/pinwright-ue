@@ -443,7 +443,7 @@ REGISTER_RPC_HANDLER("widget.describe", "widget",
         TSharedPtr<FJsonObject> Node = MakeShared<FJsonObject>();
         Node->SetStringField(TEXT("type"), StripClassPrefix(Widget->GetClass()->GetName()));
         Node->SetStringField(TEXT("name"), WidgetName);
-        // UWidget::bIsVariable is the variable test on every supported engine (5.3-5.8), and it is
+        // UWidget::bIsVariable is the variable test on every supported engine (5.5-5.9), and it is
         // the one FWidgetBlueprintCompilerContext itself uses for bShouldGenerateVariable and
         // CPF_BlueprintVisible. WidgetVariableNameToGuidMap (5.6+) is NOT that set: the compiler
         // populates it from ForEachSourceWidget with no bIsVariable test, so after any compile it

@@ -6,7 +6,7 @@
 // system.job_cancel returned {cancelled:true} for any ticket that happened to be in "running",
 // regardless of whether anything could stop the work. Only 4 of the 18 ticketed verbs register a
 // cancel hook (asset.dump, asset.dump_folder, localization.gather, localization.compile, plus
-// pcg.generate on 5.4+); the other fourteen — level.build_lighting, level.build_all,
+// pcg.generate); the other fourteen — level.build_lighting, level.build_all,
 // level.build_navigation, level.save, level.save_as, lighting.build_lighting,
 // navigation.rebuild_navigation, system.run_tests, editor.screenshot,
 // blueprint.build_api_index, performance.run_benchmark, performance.optimize_shaders,

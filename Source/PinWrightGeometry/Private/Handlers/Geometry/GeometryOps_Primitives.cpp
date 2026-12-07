@@ -395,20 +395,11 @@ FOpResult GenerateCapsule(UDynamicMesh* TargetMesh, FCapsuleParams& Params, cons
 
     FGeometryScriptPrimitiveOptions Options;
 
-#if UE_VERSION_OLDER_THAN(5,5,0)
-    // UE 5.4: AppendCapsule does not have the SegmentSteps parameter
-    UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendCapsule(
-        TargetMesh, Options, LocalTransform, Params.Radius, Params.Length,
-        Params.HemisphereSteps, Params.RadialSteps,
-        EGeometryScriptPrimitiveOriginMode::Center, nullptr);
-#else
-    // UE 5.5+: AppendCapsule gains SegmentSteps parameter before Origin
     UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendCapsule(
         TargetMesh, Options, LocalTransform, Params.Radius, Params.Length,
         Params.HemisphereSteps, Params.RadialSteps,
         1,  // SegmentSteps
         EGeometryScriptPrimitiveOriginMode::Center, nullptr);
-#endif
 
     FinishOp(TargetMesh, Result);
     return Result;

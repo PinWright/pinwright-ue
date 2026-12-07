@@ -36,8 +36,8 @@ namespace
             return nullptr;
         }
         Parent->AddChild(Img);
-        // Routes through the shared fixture helper: no-op on UE 5.4 (no OnVariableAdded /
-        // GUID map), registers on 5.5+. Keeps the version split centralized.
+        // Routes through the shared fixture helper: no-op on UE 5.5 (no OnVariableAdded /
+        // GUID map), registers on 5.6+. Keeps the version split centralized.
         WidgetTestFixtures::RegisterWidgetVariable(WBP, Img->GetFName());
         return Img;
     }

@@ -22,7 +22,7 @@
 #include "StateTreeEditorNode.h"
 #include "StateTreeState.h"
 #include "StateTreeTypes.h"
-#include "Compat/InstancedStructCompat.h"
+#include "StructUtils/InstancedStruct.h"
 #define MCP_STATE_TREE_DUMP_AVAILABLE 1
 #else
 #define MCP_STATE_TREE_DUMP_AVAILABLE 0
@@ -97,14 +97,7 @@ namespace
         Target->SetStringField(TEXT("linkType"), EnumMemberName(StaticEnum<EStateTreeTransitionType>(), static_cast<int64>(Transition.State.LinkType)));
         Obj->SetObjectField(TEXT("target"), Target);
 
-        // OnEvent required tag: FStateTreeEventDesc::Tag was introduced in UE 5.5; on 5.4
-        // the transition carries a bare FGameplayTag EventTag.
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-        if (Transition.EventTag.IsValid())
-        {
-            Obj->SetStringField(TEXT("requiredEventTag"), Transition.EventTag.ToString());
-        }
-#else
+        // OnEvent required tag and payload struct (FStateTreeEventDesc).
         if (Transition.RequiredEvent.Tag.IsValid())
         {
             Obj->SetStringField(TEXT("requiredEventTag"), Transition.RequiredEvent.Tag.ToString());
@@ -113,7 +106,6 @@ namespace
         {
             Obj->SetStringField(TEXT("requiredEventPayloadStruct"), PayloadStruct->GetPathName());
         }
-#endif
 
         AppendNodeArray(Obj, TEXT("conditions"), Transition.Conditions);
         return Obj;
@@ -131,13 +123,10 @@ namespace
         Obj->SetStringField(TEXT("id"), State->ID.ToString(EGuidFormats::DigitsWithHyphens));
         Obj->SetStringField(TEXT("type"), EnumMemberName(StaticEnum<EStateTreeStateType>(), static_cast<int64>(State->Type)));
         Obj->SetStringField(TEXT("selectionBehavior"), EnumMemberName(StaticEnum<EStateTreeStateSelectionBehavior>(), static_cast<int64>(State->SelectionBehavior)));
-        // UStateTreeState::Tag was added in UE 5.5; pre-5.5 states have no gameplay tag.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         if (State->Tag.IsValid())
         {
             Obj->SetStringField(TEXT("tag"), State->Tag.ToString());
         }
-#endif
 
         AppendNodeArray(Obj, TEXT("enterConditions"), State->EnterConditions);
         AppendNodeArray(Obj, TEXT("tasks"), State->Tasks);

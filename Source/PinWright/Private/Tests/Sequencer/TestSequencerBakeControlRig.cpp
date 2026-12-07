@@ -535,13 +535,8 @@ bool FSequencerBakeControlSpaceRequiresOpenEditorTest::RunTest(const FString& Pa
     {
         return false;
     }
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    TestFalse(TEXT("UE 5.3 schema does not advertise unavailable Socket elements"),
+    TestTrue(TEXT("schema advertises supported Socket elements"),
         TargetTypeSpec->Description.Contains(TEXT("Socket")));
-#else
-    TestTrue(TEXT("UE 5.4+ schema advertises supported Socket elements"),
-        TargetTypeSpec->Description.Contains(TEXT("Socket")));
-#endif
     const FParamSpec* FocusOptInSpec = GetRegisteredParamSpec(
         TEXT("sequencer.bake_control_space"), TEXT("allowFocusedSequenceMismatch"));
     if (!TestNotNull(TEXT("space bake declares focused-sequence opt-in"), FocusOptInSpec))

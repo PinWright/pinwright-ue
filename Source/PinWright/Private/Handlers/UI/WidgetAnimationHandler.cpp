@@ -45,8 +45,8 @@ namespace
     void EnsureAnimationVariableGuid(UWidgetBlueprint* WidgetBP, const FName& AnimationName)
     {
         // An animation name is just another widget-blueprint variable, so route through
-        // the shared helper that owns the version split (no-op on UE 5.4, which has no
-        // WidgetVariableNameToGuidMap / OnVariableAdded; registers on 5.5+).
+        // the shared helper that owns the version split (no-op on UE 5.5, which has no
+        // WidgetVariableNameToGuidMap / OnVariableAdded; registers on 5.6+).
         WidgetAuthoringHelpers::EnsureWidgetVariableGuid(WidgetBP, AnimationName);
     }
 
@@ -205,9 +205,8 @@ namespace
             return FGuid();
         }
 
-        // Searched through the const GetBindings() accessor rather than FindBinding(), which is
-        // non-const through UE 5.3 and so unreachable from this const pointer there. Same answer:
-        // FindBinding is a linear search of the same array on every supported engine.
+        // Searched through the const GetBindings() accessor; FindBinding is a linear search of
+        // the same array.
         auto BindingExists = [MovieScene](const FGuid& Guid)
         {
             for (const FMovieSceneBinding& Binding : MovieScene->GetBindings())
@@ -1487,8 +1486,8 @@ REGISTER_RPC_HANDLER("widget.delete_animation", "widget", "Delete a widget anima
     // Remove animation variable mapping (reverse of EnsureAnimationVariableGuid)
     FScopedTransaction Transaction(FText::FromString(TEXT("MCP: widget.delete_animation")));
     FName AnimFName = WidgetBP->Animations[FoundIndex]->GetFName();
-    // Routes through the version-guarded helper: a no-op on UE 5.4 (no GUID map),
-    // a map prune on 5.5+. Reverse of EnsureAnimationVariableGuid.
+    // Routes through the version-guarded helper: a no-op on UE 5.5 (no GUID map),
+    // a map prune on 5.6+. Reverse of EnsureAnimationVariableGuid.
     RemoveWidgetVariableGuid(WidgetBP, AnimFName);
 
     WidgetBP->Animations.RemoveAt(FoundIndex);

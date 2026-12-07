@@ -90,7 +90,7 @@
 
 #if defined(__has_include) && __has_include("PCGData.h")
 
-// Compat header, not the raw engine one: UE 5.3 lacks UE_VERSION_NEWER_THAN_OR_EQUAL.
+// Compat header, not the raw engine one: UE 5.5 lacks UE_VERSION_NEWER_THAN_OR_EQUAL.
 #include "Compat/EngineVersionCompat.h"
 #include "PCGData.h"
 #include "PCGComponent.h"
@@ -108,7 +108,7 @@
 #include "UObject/ReflectedTypeAccessors.h"
 
 // UPCGSubsystem::ForAllRegisteredLocalComponents is the 5.7+ seam for walking a
-// partitioned component's local components; verified absent on 5.3-5.6.
+// partitioned component's local components; verified absent on 5.5-5.6.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
 #include "Subsystems/PCGSubsystem.h"
 #endif
@@ -275,7 +275,7 @@ namespace PinWrightPCG
         TMap<FString, FOutputDataTypeTally> DataTypeCounts;
 
         // Managed-resource readback — what PCG actually spawned and still owns.
-        // Available on every supported engine (5.3+).
+        // Available on every supported engine.
         bool bResourceCountsAvailable = false;
         int64 InstanceCount = 0;
         int32 InstancedComponentCount = 0;
@@ -299,7 +299,7 @@ namespace PinWrightPCG
     // Mirrors the engine's own idiom (UE 5.8
     // PCG/Private/Tests/Elements/PCGStaticMeshSpawnerTest.cpp:183) — ForEachManagedResource
     // + Cast<UPCGManagedISMComponent> + GetComponent()->GetInstanceCount(). Both of those
-    // symbols are present on every supported engine (verified 5.3-5.8), so this route
+    // symbols are present on every supported engine, so this route
     // needs no version gate.
     inline void AccumulateManagedResourceCounts(UPCGComponent* Comp, FGenerationReadback& Out)
     {

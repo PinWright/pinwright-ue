@@ -42,7 +42,7 @@ namespace SequencerSectionHelpers
     // Parse an optional cubic tangent-mode string (auto|user|break|none). Empty defaults to
     // auto — AddCubicKey's own default — and the mode only affects cubic keys
     // (constant/linear ignore tangents). The four values are the version-safe
-    // ERichCurveTangentMode members present on every UE the plugin builds on (5.3-5.8);
+    // ERichCurveTangentMode members present on every UE the plugin builds on (5.5-5.9);
     // RCTM_SmartAuto is intentionally not exposed for that reason.
     inline bool ParseKeyTangentMode(const FString& Text, ERichCurveTangentMode& OutMode)
     {

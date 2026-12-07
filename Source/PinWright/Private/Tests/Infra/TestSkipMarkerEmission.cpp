@@ -24,7 +24,6 @@
 #include "Misc/AutomationTest.h"
 #include "Tests/TestSkipReporting.h"
 
-#include "Compat/EngineVersionCompat.h"
 
 namespace
 {
@@ -39,7 +38,7 @@ namespace
     public:
         FPWSkipProbe() : FAutomationTestBase(PWSkipProbeName, /*bInComplexTask=*/false) {}
 
-        virtual MCP_AUTOMATION_TEST_FLAGS GetTestFlags() const override
+        virtual EAutomationTestFlags GetTestFlags() const override
         {
             return EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter;
         }

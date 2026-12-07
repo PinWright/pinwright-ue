@@ -23,7 +23,7 @@
 // agent can build a parameterized/overridable PCG graph without python.execute.
 // FInstancedPropertyBag / FPropertyBagPropertyDesc / the EPropertyBag* enums come
 // transitively from PCGGraph.h (which includes StructUtils/PropertyBag.h), so no
-// version-fragile direct include of PropertyBag.h is needed across UE 5.3-5.7.
+// version-fragile direct include of PropertyBag.h is needed.
 
 namespace
 {
@@ -55,11 +55,8 @@ namespace
             case EPropertyBagPropertyType::Byte:       return TEXT("byte");
             case EPropertyBagPropertyType::Int32:      return TEXT("int");
             case EPropertyBagPropertyType::Int64:      return TEXT("int64");
-            // The unsigned bag types were added to EPropertyBagPropertyType in UE 5.4.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
             case EPropertyBagPropertyType::UInt32:     return TEXT("uint32");
             case EPropertyBagPropertyType::UInt64:     return TEXT("uint64");
-#endif
             case EPropertyBagPropertyType::Float:      return TEXT("float");
             case EPropertyBagPropertyType::Double:     return TEXT("double");
             case EPropertyBagPropertyType::Name:       return TEXT("name");
@@ -223,11 +220,10 @@ namespace
         }
     }
 
-    // ---- Property-bag / graph-parameter API compat (UE 5.3-5.8) --------------------
+    // ---- Property-bag / graph-parameter API compat --------------------------------
     // UE 5.6 reshaped this surface: FInstancedPropertyBag::AddProperty and
     // RemovePropertyByName started returning EPropertyBagAlterationResult (both were void
-    // before) and SanitizePropertyName was introduced; UPCGGraph::UpdateUserParametersStruct
-    // only exists on 5.5+. The three helpers below give the handlers one vocabulary so the
+    // before) and SanitizePropertyName was introduced. The three helpers below give the handlers one vocabulary so the
     // observable behaviour — sanitized storage name, loud failure when a mutation did not
     // take — is identical on every supported engine.
 
@@ -255,24 +251,13 @@ namespace
 #endif
     }
 
-    // Applies a mutation to the graph's user-parameter bag. 5.5+ routes through
-    // UpdateUserParametersStruct (which propagates the change to graph instances and fires
-    // OnGraphParametersChanged when the callback returns); older engines only expose the raw
-    // bag, so the mutation is applied directly to it.
+    // Applies a mutation to the graph's user-parameter bag through UpdateUserParametersStruct
+    // (which propagates the change to graph instances and fires OnGraphParametersChanged when
+    // the callback returns).
     bool MutateUserParameters(UPCGGraph* Graph, TFunctionRef<void(FInstancedPropertyBag&)> Fn)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         Graph->UpdateUserParametersStruct(Fn);
         return true;
-#else
-        FInstancedPropertyBag* Bag = Graph->GetMutableUserParametersStruct_Unsafe();
-        if (!Bag)
-        {
-            return false;
-        }
-        Fn(*Bag);
-        return true;
-#endif
     }
 
     // Adds (upserts) a scalar property. Pre-5.6 AddProperty returns void and cannot report

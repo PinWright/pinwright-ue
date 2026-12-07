@@ -1008,8 +1008,8 @@ bool FGuidConsistencyCreateAndAddWidgetTest::RunTest(const FString& Parameters)
     if (TestNotNull(TEXT("widget blueprint loaded"), WBP))
     {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-        // UE 5.4/5.5 has no WidgetVariableNameToGuidMap; this GUID-map invariant only
-        // applies on 5.6+. The handler-success checks above still run on 5.4/5.5.
+        // UE 5.5 has no WidgetVariableNameToGuidMap; this GUID-map invariant only
+        // applies on 5.6+. The handler-success checks above still run on 5.5.
         TestTrue(TEXT("TestCanvas has GUID entry"),
             WBP->WidgetVariableNameToGuidMap.Contains(FName(TEXT("TestCanvas"))));
 #endif
@@ -1052,7 +1052,7 @@ bool FGuidConsistencyRemoveWidgetTest::RunTest(const FString& Parameters)
     if (TestNotNull(TEXT("widget blueprint loaded"), WBP))
     {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-        // GUID map is a UE 5.6+ feature; skip the invariant on 5.4/5.5.
+        // GUID map is a UE 5.6+ feature; skip the invariant on 5.5.
         TestTrue(TEXT("MyText has GUID before removal"),
             WBP->WidgetVariableNameToGuidMap.Contains(FName(TEXT("MyText"))));
 #endif
@@ -1070,7 +1070,7 @@ bool FGuidConsistencyRemoveWidgetTest::RunTest(const FString& Parameters)
     if (TestNotNull(TEXT("widget blueprint still loaded"), WBP))
     {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-        // GUID map is a UE 5.6+ feature; skip the invariant on 5.4/5.5.
+        // GUID map is a UE 5.6+ feature; skip the invariant on 5.5.
         TestFalse(TEXT("MyText GUID removed after widget removal"),
             WBP->WidgetVariableNameToGuidMap.Contains(FName(TEXT("MyText"))));
 #endif
@@ -1121,7 +1121,7 @@ bool FGuidConsistencyRenameWidgetTest::RunTest(const FString& Parameters)
     if (TestNotNull(TEXT("widget blueprint loaded"), WBP))
     {
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-        // GUID map is a UE 5.6+ feature; skip the invariant on 5.4/5.5.
+        // GUID map is a UE 5.6+ feature; skip the invariant on 5.5.
         TestFalse(TEXT("OldName GUID removed"),
             WBP->WidgetVariableNameToGuidMap.Contains(FName(TEXT("OldName"))));
         TestTrue(TEXT("NewName GUID present"),
@@ -1371,7 +1371,7 @@ bool FGuidConsistencyCompileAfterMutationsTest::RunTest(const FString& Parameter
         TestTrue(TEXT("compile completed without crash"), true);
 
         // Verify GUID map consistency after compile.
-        // GUID map is a UE 5.6+ feature; skip the invariant on 5.4/5.5 (the compile
+        // GUID map is a UE 5.6+ feature; skip the invariant on 5.5 (the compile
         // itself is still exercised on every version above).
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         TestFalse(TEXT("TextA GUID absent after remove+compile"),

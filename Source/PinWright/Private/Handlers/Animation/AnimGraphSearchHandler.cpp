@@ -13,7 +13,6 @@
 #include "Handlers/HandlerContext.h"
 
 #include "AnimGraphNode_Base.h"
-#include "Handlers/Animation/AnimGraphNodeAccessor.h"
 #include "Animation/AnimationAsset.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
@@ -53,7 +52,7 @@ namespace
             {
                 E.Description = C->GetDisplayNameText().ToString();
             }
-            if (FStructProperty* P = PinWright::Anim::GetFNodeProperty(CDO))
+            if (FStructProperty* P = CDO->GetFNodeProperty())
             {
                 E.RuntimeNode = FString::Printf(TEXT("F%s"), *P->Struct->GetName());
                 for (TFieldIterator<FObjectProperty> It(P->Struct); It; ++It)

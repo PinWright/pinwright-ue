@@ -725,17 +725,8 @@ bool FNiagaraNirRendererDefaultValuedPropertyTest::RunTest(const FString& Parame
     TestTrue(TEXT("NIR contains the sprite renderer block"),
         Result.Text.Contains(TEXT("renderer NiagaraSpriteRendererProperties @0 enabled")));
 
-    // bSubImageBlend only defaults to true from UE 5.4; on 5.3 its class default is false, which
-    // IS the type's zero value and so is correctly omitted by the rule this test asserts.
-    // bSortOnlyWhenTranslucent is the 5.3 stand-in: same type, class default true on every
-    // supported engine.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     TestTrue(TEXT("Bool at a non-zero class default prints its value with the default marker"),
         Result.Text.Contains(TEXT("bSubImageBlend: true @default")));
-#else
-    TestTrue(TEXT("Bool at a non-zero class default prints its value with the default marker"),
-        Result.Text.Contains(TEXT("bSortOnlyWhenTranslucent: true @default")));
-#endif
     TestTrue(TEXT("Struct at a non-zero class default prints its whole resolved value"),
         Result.Text.Contains(TEXT("SubImageSize: \"(X=1.000000,Y=1.000000)\" @default")));
 

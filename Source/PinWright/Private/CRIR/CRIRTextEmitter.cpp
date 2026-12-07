@@ -451,9 +451,7 @@ bool IsControlValueDefaultStorage(ERigControlType Type, const FRigControlValue& 
     case ERigControlType::Bool:
         return Value.Get<bool>() == false;
     case ERigControlType::Float:
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    case ERigControlType::ScaleFloat:  // ERigControlType::ScaleFloat is UE 5.4+
-#endif
+    case ERigControlType::ScaleFloat:
         return Value.Get<float>() == 0.f;
     case ERigControlType::Integer:
         return Value.Get<int32>() == 0;
@@ -502,9 +500,7 @@ FString FCRIRTextEmitter::FormatControlValue(ERigControlType Type, const FRigCon
     case ERigControlType::Bool:
         return FString::Printf(TEXT("%s(%s)"), Prefix, Value.Get<bool>() ? TEXT("true") : TEXT("false"));
     case ERigControlType::Float:
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-    case ERigControlType::ScaleFloat:  // ERigControlType::ScaleFloat is UE 5.4+
-#endif
+    case ERigControlType::ScaleFloat:
         return FString::Printf(TEXT("%s(%g)"), Prefix, Value.Get<float>());
     case ERigControlType::Integer:
         return FString::Printf(TEXT("%s(%d)"), Prefix, Value.Get<int32>());

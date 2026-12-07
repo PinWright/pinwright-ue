@@ -360,11 +360,6 @@ namespace
         return EGeometryScriptRemeshEdgeConstraintType::Free;
     }
 
-    // EGeometryScriptUVLayoutType, FGeometryScriptLayoutUVsOptions and LayoutMeshUVs all arrived
-    // in UE 5.5. On 5.4 the engine publishes only the repack half of that verb (RepackMeshUVs +
-    // FGeometryScriptRepackUVsOptions), so this mapping - and the LayoutUV body that uses it -
-    // exists only on 5.5+.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     EGeometryScriptUVLayoutType GeometryOpsModeling_ToEngine(GeometryOps::EUVLayoutType LayoutType)
     {
         switch (LayoutType)
@@ -376,7 +371,6 @@ namespace
         }
         return EGeometryScriptUVLayoutType::Repack;
     }
-#endif
 
     // EMeshAxis -> component index, with the same "anything else is Z" fallback every axis-
     // taking verb reproduces (no wrapper validates its `axis` string; see EMeshAxis).
@@ -844,45 +838,6 @@ FOpResult RecalculateNormals(UDynamicMesh* Mesh, const FRecalculateNormalsParams
     // comment in GeometryScriptDebugSink.h - and forwards the diagnosis ahead of it verbatim.
     FGeometryScriptDebugSink Debug;
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // The empty-overlay fallback described above is a UE 5.4 engine change
-    // (MeshNormalsFunctions.cpp:137-141). On 5.3 RecomputeNormals neither creates the elements nor
-    // warns: it calls RecomputeOverlayNormals/CopyToOverlay against an overlay holding nothing, so
-    // a mesh built from buffers carrying no normals - the ordinary case for generated geometry and
-    // for every .pwmodel part - keeps no normals at all and the caller is told nothing.
-    //
-    // Both halves of the 5.4 behaviour are reproduced here so the verb means the same thing on
-    // every supported engine: the elements are created with the engine's own predicate and
-    // initialiser, and the engine's own warning text is appended to the same sink, which is what
-    // routes it through DrainWarningsInto's remedy rewrite instead of past it.
-    // Detected through ProcessMesh rather than inside the edit, so a mesh that already carries
-    // normals is not handed a spurious change broadcast by the check itself.
-    bool bCreatedFallbackNormals = false;
-    Mesh->ProcessMesh([&bCreatedFallbackNormals](const UE::Geometry::FDynamicMesh3& ReadMesh)
-    {
-        bCreatedFallbackNormals = !ReadMesh.HasAttributes()
-            || ReadMesh.Attributes()->PrimaryNormals() == nullptr
-            || ReadMesh.Attributes()->PrimaryNormals()->ElementCount() == 0;
-    });
-    if (bCreatedFallbackNormals)
-    {
-        Mesh->EditMesh([](UE::Geometry::FDynamicMesh3& EditMesh)
-        {
-            if (!EditMesh.HasAttributes())
-            {
-                EditMesh.EnableAttributes();
-            }
-            EditMesh.Attributes()->PrimaryNormals()->CreateFromPredicate(
-                [](int, int, int) { return true; }, 0.0f);
-        });
-        UE::Geometry::AppendWarning(Debug.Get(), EGeometryScriptErrorType::InvalidInputs,
-            FText::FromString(TEXT(
-                "RecomputeNormals: TargetMesh did not have normals to recompute; falling back to "
-                "per-vertex normals. Consider using 'Set Mesh To Per Vertex Normals' or "
-                "'Compute Split Normals' instead.")));
-    }
-#endif
-
     UGeometryScriptLibrary_MeshNormalsFunctions::RecomputeNormals(Mesh, NormalOptions, false, Debug.Get());
     Debug.DrainWarningsInto(Result);
 
@@ -1030,7 +985,7 @@ FOpResult SimplifyMesh(UDynamicMesh* Mesh, const FSimplifyMeshParams& Params)
     //
     // ENGINE VERSION. FGeometryScriptSimplifyMeshOptions grew RegularizeWeight, QuadricVariant
     // and the five attribute-weight/scale fields in UE 5.8, along with the AttributeAwareV2
-    // method. On 5.3-5.7 the struct carries the seven fields written unconditionally below and
+    // method. On 5.5-5.7 the struct carries the seven fields written unconditionally below and
     // nothing else, so the 5.8-only writes are guarded out; a caller who set one of them is
     // warned rather than silently served a different simplification.
 #if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
@@ -1518,19 +1473,6 @@ FOpResult Bevel(UDynamicMesh* Mesh, const FBevelParams& Params)
 {
     FOpResult Result;
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // FGeometryScriptMeshBevelOptions::Subdivisions was added in UE 5.4; on 5.3 the field does
-    // not exist, so a requested subdivision count cannot be honored. Reject rather than
-    // silently succeed (a plain bevel with subdivisions=0 still works).
-    // The one Fail in this file that may stay a Fail: it runs before BeginOp, so there are no
-    // before-counts and no warnings on Result for a fresh struct to discard.
-    if (Params.Subdivisions > 0)
-    {
-        return FOpResult::Fail(ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION,
-            TEXT("Bevel subdivisions require Unreal Engine 5.4 or newer"));
-    }
-#endif
-
     if (!BeginOp(Mesh, Result))
     {
         return Result;
@@ -1685,10 +1627,8 @@ FOpResult Bevel(UDynamicMesh* Mesh, const FBevelParams& Params)
             ? UE::Geometry::FMeshBevel::EMaterialIDMode::InferMaterialID
             : UE::Geometry::FMeshBevel::EMaterialIDMode::ConstantMaterialID;
         Bevel.SetConstantMaterialID = Params.SetMaterialID;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         Bevel.NumSubdivisions = FMath::Clamp(Params.Subdivisions, 0, 9999);
         Bevel.RoundWeight = FMath::Clamp(Params.RoundWeight, -10.0, 10.0);
-#endif
         Bevel.InitializeFromGroupTopologyEdges(EditMesh, Topology, SafeGroupEdges);
         bAppliedBevel = Bevel.Apply(EditMesh, nullptr);
     }, EDynamicMeshChangeType::GeneralEdit,
@@ -1991,12 +1931,12 @@ FOpResult NoiseDeform(UDynamicMesh* Mesh, const FNoiseDeformParams& Params)
     // that name - so multi-octave noise is two noise_deform ops at different frequencies and
     // different seeds, not a layer list this op could grow.
     //
-    // Per-version (grepped across all six installed trees; 5.3 keeps GeometryScripting under
-    // Plugins/Experimental/ rather than Plugins/Runtime/):
-    //   - BaseLayer.RandomSeed / .FrequencyShift  MeshDeformFunctions.h:97,100 on 5.3-5.5,
-    //     :99,102 on 5.6-5.8. Present on all six; `seed` and `frequency_shift` are portable.
+    // Per-version:
+    //   - BaseLayer.RandomSeed / .FrequencyShift  MeshDeformFunctions.h:97,100 on 5.5,
+    //     :99,102 on 5.6-5.8. Present on every supported engine; `seed` and `frequency_shift`
+    //     are portable.
     //   - NormalSource + EGeometryScriptPerVertexNormalSource  :133,154, **5.8 only**. Absent
-    //     from 5.3-5.7, which behave as `Computed` unconditionally - the 5.8 default and this
+    //     from 5.5-5.7, which behave as `Computed` unconditionally - the 5.8 default and this
     //     op's default. A backport drops the assignment and rejects only `average_from_overlay`.
     //   - ApplyPerlinNoiseToMesh was deprecated at 5.7 (:330) because it *squared* the frequency
     //     parameter, so the #else branch below does not merely call an older name: one
@@ -2012,7 +1952,7 @@ FOpResult NoiseDeform(UDynamicMesh* Mesh, const FNoiseDeformParams& Params)
         ? EGeometryScriptPerVertexNormalSource::AverageFromOverlay
         : EGeometryScriptPerVertexNormalSource::Computed;
 #else
-    // The backport the comment above describes: 5.3-5.7 carry no NormalSource field and behave
+    // The backport the comment above describes: 5.5-5.7 carry no NormalSource field and behave
     // as `Computed` unconditionally, which is this op's default, so `computed` needs no
     // assignment - and `averageFromOverlay` is refused rather than quietly served as `computed`.
     if (Params.NormalSource == ENoiseNormalSource::AverageFromOverlay)
@@ -2433,11 +2373,9 @@ FOpResult Stretch(UDynamicMesh* Mesh, const FStretchParams& Params)
     FVector ScaleVec = FVector::OneVector;
     ScaleVec[GeometryOpsModeling_AxisIndex(Params.Axis)] = Params.Factor;
 
-    // The upper bound this guard used to carry (< 5.5) pinned the engine call to 5.4 ALONE, so
-    // on 5.8 - the only version this plugin builds - the hand-rolled `#else` was the branch that
-    // ran, and it is wrong in two independent ways. This is the same dead-guard defect that made
-    // `mirror` emit inside-out geometry (GeometryOps_Boolean.cpp); ScaleMesh still takes
-    // bFixOrientationForNegativeScale in 5.8 (MeshTransformFunctions.h:68-75).
+    // ScaleMesh with bFixOrientationForNegativeScale (MeshTransformFunctions.h:68-75), not a
+    // hand-rolled position loop, which is wrong in two independent ways (the same defect made
+    // `mirror` emit inside-out geometry, GeometryOps_Boolean.cpp):
     //
     //  1. A NEGATIVE factor is a reflection, determinant < 0, so it turns every triangle inside
     //     out. Nothing clamps Factor, so `stretch axis=z factor=-1` is reachable from both
@@ -2446,28 +2384,8 @@ FOpResult Stretch(UDynamicMesh* Mesh, const FStretchParams& Params)
     //     shading no longer matches the surface. MeshTransforms::Scale does that
     //     (MeshTransforms.cpp:148-177); the loop below moved positions only, so every stretch -
     //     positive ones included - left stale normals behind.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     UGeometryScriptLibrary_MeshTransformFunctions::ScaleMesh(
         Mesh, ScaleVec, FVector::ZeroVector, /*bFixOrientationForNegativeScale=*/ true, nullptr);
-#else
-    // Fallback: scale the mesh through the low-level API, then undo the inversion by hand.
-    // Positions only - see (2) above; this branch does not reach 5.8 and is not the shipped path.
-    {
-        UE::Geometry::FDynamicMesh3& EditMesh = Mesh->GetMeshRef();
-        for (int32 VID : EditMesh.VertexIndicesItr())
-        {
-            FVector3d Pos = EditMesh.GetVertex(VID);
-            Pos.X *= ScaleVec.X;
-            Pos.Y *= ScaleVec.Y;
-            Pos.Z *= ScaleVec.Z;
-            EditMesh.SetVertex(VID, Pos);
-        }
-        if (ScaleVec.X * ScaleVec.Y * ScaleVec.Z < 0.0)
-        {
-            EditMesh.ReverseOrientation(/*bFlipNormals=*/ true);
-        }
-    }
-#endif
 
     FinishOp(Mesh, Result, /*bForceChanged=*/true);
     return Result;
@@ -3145,68 +3063,6 @@ FOpResult MergeVertices(UDynamicMesh* Mesh, const FMergeVerticesParams& Params, 
     int32 NumMerged = 0;
     const double ThreshSq = Params.Tolerance * Params.Tolerance;
     UE::Geometry::FDynamicMesh3& EditMesh = Mesh->GetMeshRef();
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // FDynamicMesh3::MergeVertices arrived in UE 5.5. Of the two shapes it resolves, the
-    // edge-adjacent one is an edge collapse (below) and the other is a pair of coincident OPEN
-    // BOUNDARY vertices, which the older primitive FDynamicMesh3::MergeEdges resolves - that is
-    // what joins two separately appended surfaces along a shared seam, and without it a merge of
-    // non-edge-adjacent duplicates silently does nothing on 5.3/5.4. The edge pair is accepted
-    // only when BOTH endpoint pairs are within the caller's tolerance, so this stays a
-    // vertex-proximity merge rather than the boundary-edge weld that WeldVertices owns.
-    auto TryMergeCoincidentBoundaryPair =
-        [&EditMesh, ThreshSq](int32 KeepVID, int32 DiscardVID) -> bool
-    {
-        if (!EditMesh.IsBoundaryVertex(KeepVID) || !EditMesh.IsBoundaryVertex(DiscardVID))
-        {
-            return false;
-        }
-
-        // Collected before any merge: MergeEdges invalidates the one-ring enumerations.
-        TArray<int32> KeepBoundaryEdges;
-        for (const int32 EdgeID : EditMesh.VtxEdgesItr(KeepVID))
-        {
-            if (EditMesh.IsBoundaryEdge(EdgeID))
-            {
-                KeepBoundaryEdges.Add(EdgeID);
-            }
-        }
-        TArray<int32> DiscardBoundaryEdges;
-        for (const int32 EdgeID : EditMesh.VtxEdgesItr(DiscardVID))
-        {
-            if (EditMesh.IsBoundaryEdge(EdgeID))
-            {
-                DiscardBoundaryEdges.Add(EdgeID);
-            }
-        }
-
-        for (const int32 KeepEdgeID : KeepBoundaryEdges)
-        {
-            const UE::Geometry::FIndex2i KeepEdgeV = EditMesh.GetEdgeV(KeepEdgeID);
-            const int32 KeepOtherVID = (KeepEdgeV.A == KeepVID) ? KeepEdgeV.B : KeepEdgeV.A;
-            for (const int32 DiscardEdgeID : DiscardBoundaryEdges)
-            {
-                const UE::Geometry::FIndex2i DiscardEdgeV = EditMesh.GetEdgeV(DiscardEdgeID);
-                const int32 DiscardOtherVID =
-                    (DiscardEdgeV.A == DiscardVID) ? DiscardEdgeV.B : DiscardEdgeV.A;
-                if (DiscardOtherVID == KeepOtherVID
-                    || FVector3d::DistSquared(EditMesh.GetVertex(KeepOtherVID),
-                        EditMesh.GetVertex(DiscardOtherVID)) > ThreshSq)
-                {
-                    continue;
-                }
-
-                // Keeps the kept edge's vertices where they are, matching InterpolationT = 0.
-                UE::Geometry::FDynamicMesh3::FMergeEdgesInfo MergeInfo;
-                if (EditMesh.MergeEdges(KeepEdgeID, DiscardEdgeID, MergeInfo)
-                    == UE::Geometry::EMeshResult::Ok)
-                {
-                    return true;
-                }
-            }
-        }
-        return false;
-    };
-#endif
     {
         // Greedy single-pass clustering: for each still-live vertex, fold every other still-live
         // vertex within tolerance onto it. Merged (discarded) vertices are removed from the mesh
@@ -3232,7 +3088,6 @@ FOpResult MergeVertices(UDynamicMesh* Mesh, const FMergeVerticesParams& Params, 
                 }
                 // Keep the kept vertex's position (InterpolationT = 0): a weld of duplicates
                 // should not drift the surviving vertex.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
                 UE::Geometry::FDynamicMesh3::FMergeVerticesInfo MergeInfo;
                 const UE::Geometry::EMeshResult MergeResult =
                     EditMesh.MergeVertices(KeepVID, DiscardVID, 0.0, MergeInfo);
@@ -3240,30 +3095,6 @@ FOpResult MergeVertices(UDynamicMesh* Mesh, const FMergeVerticesParams& Params, 
                 {
                     ++NumMerged;
                 }
-#else
-                // FDynamicMesh3::MergeVertices does not exist before UE 5.5. The 5.5+ primitive
-                // resolves an edge-adjacent vertex merge as an edge collapse, so do that
-                // directly: if the two vertices share an edge, collapse it (always
-                // manifold-valid on a closed mesh, which is the case this verb must handle).
-                // Otherwise fall back to the coincident open-boundary edge merge above; anything
-                // neither shape reaches is left for a later pass / a different op, the same as a
-                // non-manifold-blocked merge on 5.5+.
-                const int32 SharedEdgeID = EditMesh.FindEdge(KeepVID, DiscardVID);
-                if (SharedEdgeID != UE::Geometry::FDynamicMesh3::InvalidID)
-                {
-                    UE::Geometry::FDynamicMesh3::FEdgeCollapseInfo CollapseInfo;
-                    const UE::Geometry::EMeshResult MergeResult =
-                        EditMesh.CollapseEdge(KeepVID, DiscardVID, 0.0, CollapseInfo);
-                    if (MergeResult == UE::Geometry::EMeshResult::Ok)
-                    {
-                        ++NumMerged;
-                    }
-                }
-                else if (TryMergeCoincidentBoundaryPair(KeepVID, DiscardVID))
-                {
-                    ++NumMerged;
-                }
-#endif
                 // On a non-manifold-blocked merge the discard vertex survives; leave it for a
                 // later keep vertex / a different op. Do not count it.
             }
@@ -3407,7 +3238,6 @@ FOpResult LayoutUV(UDynamicMesh* Mesh, const FLayoutUVParams& Params)
             FString::Printf(TEXT("uvChannel %d is out of range: the mesh supports at most 8 UV channels (0-7), so the UV layer could not be created"), Params.UVChannel));
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     FGeometryScriptLayoutUVsOptions LayoutOptions;
     LayoutOptions.LayoutType = GeometryOpsModeling_ToEngine(Params.LayoutType);
     LayoutOptions.TextureResolution = Params.TextureResolution;
@@ -3421,47 +3251,6 @@ FOpResult LayoutUV(UDynamicMesh* Mesh, const FLayoutUVParams& Params)
 
     UGeometryScriptLibrary_MeshUVFunctions::LayoutMeshUVs(
         Mesh, Params.UVChannel, LayoutOptions, FGeometryScriptMeshSelection(), nullptr);
-#else
-    // UE 5.4 publishes only the REPACK half of this verb: RepackMeshUVs plus a two-field
-    // FGeometryScriptRepackUVsOptions. LayoutMeshUVs, EGeometryScriptUVLayoutType and the
-    // post-pack scale/translation/UDIM knobs all arrived in 5.5. Repack at the defaults is
-    // bit-for-bit the call pack_uv_islands made before the widening, so the reachable half is
-    // unchanged here; everything else is refused or reported rather than silently dropped.
-    if (Params.LayoutType != EUVLayoutType::Repack)
-    {
-        return FOpResult::FailIn(Result, ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION,
-            TEXT("layoutType other than 'repack' needs UGeometryScriptLibrary_MeshUVFunctions::"
-                 "LayoutMeshUVs, added in UE 5.5. This engine can only repack."));
-    }
-
-    FGeometryScriptRepackUVsOptions RepackOptions;
-    RepackOptions.TargetImageWidth = Params.TextureResolution;
-    // The same switch, read the other way round: RepackMeshUVs auto-orients each island before
-    // packing when bOptimizeIslandRotation is set, which is exactly what NOT preserving the
-    // authored rotation means. The engine defaults (bOptimizeIslandRotation=true,
-    // bPreserveRotation=false) agree, so an untouched call is the engine's own default repack.
-    RepackOptions.bOptimizeIslandRotation = !Params.bPreserveRotation;
-
-    // The four knobs FGeometryScriptRepackUVsOptions has no field for. Reported per call so a
-    // caller who set one learns it did not reach the engine.
-    const FLayoutUVParams Defaults;
-    if (Params.Scale != Defaults.Scale || Params.Translation != Defaults.Translation)
-    {
-        Result.Warnings.Add(TEXT(
-            "layoutScale/translation are applied by LayoutMeshUVs, added in UE 5.5; this engine's "
-            "RepackMeshUVs packs into the unit square and ignores both."));
-    }
-    if (Params.bPreserveScale != Defaults.bPreserveScale || Params.bAllowFlips != Defaults.bAllowFlips
-        || Params.bEnableUDIMLayout != Defaults.bEnableUDIMLayout)
-    {
-        Result.Warnings.Add(TEXT(
-            "preserveScale/allowFlips/enableUdimLayout are LayoutMeshUVs options, added in UE 5.5; "
-            "this engine's RepackMeshUVs has no field for them and packed without them."));
-    }
-
-    UGeometryScriptLibrary_MeshUVFunctions::RepackMeshUVs(
-        Mesh, Params.UVChannel, RepackOptions, nullptr);
-#endif
 
     // Force-changed for the reason every UV op is: a repack moves UV values and moves no counts,
     // so a count-derived bChanged would report that the layout did nothing.

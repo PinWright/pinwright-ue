@@ -19,7 +19,6 @@
 #include "UObject/UnrealType.h"
 
 #include "AnimGraphNode_Base.h"
-#include "Handlers/Animation/AnimGraphNodeAccessor.h"
 #include "AnimGraphNode_StateMachineBase.h"
 #include "AnimGraphNode_BlendSpaceGraphBase.h"
 #include "AnimGraphNode_BlendSpaceSampleResult.h"
@@ -321,7 +320,7 @@ void FAGIRTextEmitter::AppendReflectedNodeFields(
         return;
     }
 
-    FStructProperty* NodeStructProp = PinWright::Anim::GetFNodeProperty(Node);
+    FStructProperty* NodeStructProp = Node->GetFNodeProperty();
     if (!NodeStructProp || !NodeStructProp->Struct)
     {
         return;
@@ -367,7 +366,7 @@ void FAGIRTextEmitter::AppendPoseLinkFields(UAnimGraphNode_Base* Node, TArray<FS
         return;
     }
 
-    FStructProperty* NodeStructProp = PinWright::Anim::GetFNodeProperty(Node);
+    FStructProperty* NodeStructProp = Node->GetFNodeProperty();
     if (!NodeStructProp || !NodeStructProp->Struct)
     {
         return;
@@ -940,7 +939,7 @@ FString FAGIRTextEmitter::EmitTransition(UAnimStateTransitionNode* TransitionNod
         Attributes.Add(TEXT("bidirectional=true"));
     }
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
-    // UAnimStateTransitionNode::bDisabled was added in UE 5.6; on 5.4 use the
+    // UAnimStateTransitionNode::bDisabled was added in UE 5.6; on 5.5 use the
     // base-class ENodeEnabledState to determine whether the transition is disabled.
     if (TransitionNode->bDisabled)
     {

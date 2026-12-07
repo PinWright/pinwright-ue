@@ -27,14 +27,9 @@
 
 #pragma once
 
-// Compat/EngineVersionCompat.h (not the raw engine header): UE 5.3's
-// Misc/EngineVersionComparison.h defines only UE_VERSION_NEWER_THAN / _OLDER_THAN, so the
-// _OR_EQUAL spelling used below is undefined there and the #if below mis-parses.
-#include "Compat/EngineVersionCompat.h"
-
 // Mirror the production handler's gate (Handlers/Systems/GameFeaturesHandler.cpp): the
-// FGameFeatureInfo enumerator + this fixture's APIs exist only on 5.4+ with the module linked.
-#if __has_include("GameFeaturesSubsystem.h") && UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+// fixture's APIs exist only with the module linked.
+#if __has_include("GameFeaturesSubsystem.h")
 
 #include "CoreMinimal.h"
 #include "HAL/FileManager.h"

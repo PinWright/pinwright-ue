@@ -296,17 +296,11 @@ static FString DescribeUnreferencedHolder(const UWorld* World)
     }
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
     const int32 RefCount = World->GetRefCount();
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // UObjectBaseUtility::GetRefCount arrived in 5.7 and is exactly this lookup; the FUObjectItem
-    // has carried the count since 5.5.
+#else
+    // UObjectBaseUtility::GetRefCount arrived in 5.7 and is exactly this lookup.
     const FUObjectItem* WorldItem =
         GUObjectArray.IndexToObject(static_cast<int32>(World->GetUniqueID()));
     const int32 RefCount = WorldItem ? WorldItem->GetRefCount() : 0;
-#else
-    // UObject ref counting (UObject::AddRef / FUObjectItem::GetRefCount) does not exist before
-    // 5.5: TStrongObjectPtr is an FGCObject there, which the reference-chain search CAN name, so
-    // on 5.4 there is no unattributable count to report.
-    const int32 RefCount = 0;
 #endif
     if (RefCount > 0)
     {

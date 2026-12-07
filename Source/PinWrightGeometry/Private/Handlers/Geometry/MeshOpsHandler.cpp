@@ -12,7 +12,6 @@
 #include "Handlers/Geometry/GeometryUtils.h"
 #include "Handlers/Geometry/CollisionHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Compat/EngineVersionCompat.h"
 
 
 #include "Components/DynamicMeshComponent.h"
@@ -686,30 +685,19 @@ REGISTER_RPC_HANDLER("geometry.convert_to_static_mesh", "geometry", "Bake a dyna
             FGeometryScriptMeshWriteLOD HiResTarget;
             HiResTarget.bWriteHiResSource = true;
             EGeometryScriptOutcomePins HiResOutcome = EGeometryScriptOutcomePins::Failure;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
                 Target.Mesh, BakedMesh, HiResOptions, HiResTarget, HiResOutcome,
                 /*bUseSectionMaterials=*/true, nullptr);
-#else
-            UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
-                Target.Mesh, BakedMesh, HiResOptions, HiResTarget, HiResOutcome, nullptr);
-#endif
             bHiResWritten = (HiResOutcome == EGeometryScriptOutcomePins::Success);
         }
 
         FGeometryScriptMeshWriteLOD WriteTarget;
         WriteTarget.bWriteHiResSource = false;
         WriteTarget.LODIndex = 0;
-        // The 7-arg form is required on 5.5+ (the 6-arg overload is UE_DEPRECATED(5.5));
-        // the 6-arg form is the only one that exists on 5.3/5.4.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+        // The 7-arg form: the 6-arg overload is UE_DEPRECATED(5.5).
         UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
             Target.Mesh, BakedMesh, WriteOptions, WriteTarget, Outcome,
             /*bUseSectionMaterials=*/true, nullptr);
-#else
-        UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshToStaticMesh(
-            Target.Mesh, BakedMesh, WriteOptions, WriteTarget, Outcome, nullptr);
-#endif
 
         if (Outcome != EGeometryScriptOutcomePins::Success)
         {
@@ -1100,23 +1088,9 @@ REGISTER_RPC_HANDLER("geometry.bevel", "geometry", "Apply bevel to safe polygrou
         }
     }
 
-    // The pre-5.4 subdivisions rejection lives in the op (it is a property of the engine call,
-    // not of the request), so the compiler path cannot silently drop it. It now runs after
-    // target resolution rather than before it.
     const GeometryOps::FOpResult Op = GeometryOps::Bevel(Target.Mesh, Params);
     if (!Op.bSuccess)
     {
-        // Keep the standardized UNSUPPORTED_ENGINE_VERSION response this verb has always sent,
-        // rather than a plain SendError carrying the same code. Deliberately NOT wrapped in a
-        // UE_VERSION_OLDER_THAN guard: the version fork moved into GeometryOps::Bevel, so this
-        // branch tests only what the op returned. A #if here would have to be kept in step with
-        // the op's own fork, and getting that wrong drops the standardized response silently -
-        // whereas unguarded it costs one string comparison on an already-failed bevel.
-        if (Op.ErrorCode == ErrorCodes::ERR_UNSUPPORTED_ENGINE_VERSION)
-        {
-            Ctx.SendUnsupportedEngineVersion(TEXT("5.4"), TEXT("Bevel subdivisions"));
-            return true;
-        }
         Ctx.SendError(Op.ErrorCode, Op.ErrorMessage);
         return true;
     }

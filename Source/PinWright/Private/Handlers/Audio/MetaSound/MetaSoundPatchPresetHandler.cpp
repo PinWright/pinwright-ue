@@ -149,13 +149,13 @@ REGISTER_RPC_HANDLER("audio.authoring.create_metasound_preset", "audio.authoring
 // blank asset labelled a preset.
 #if MCP_HAS_METASOUND && MCP_HAS_METASOUND_FACTORY && PW_METASOUND_HAS_PRESET_TEMPLATE
 
-#if (UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 6, 0))
+#if UE_VERSION_OLDER_THAN(5, 6, 0)
     // UE 5.5 only: UMetaSound*Factory::FactoryCreateNew with ReferencedMetaSoundObject
     // set routes through UMetaSoundEditorSubsystem::InitAsset -> Builder.ConvertToPreset(doc),
     // and 5.5's ConvertToPreset has a buggy default argument of TSharedRef = {} (a
     // default-constructed TSharedRef). That hits the internal-only TSharedRef() ctor and
     // hard-fatals ("The TSharedRef() constructor is for internal usage only for hot-reload
-    // purposes", CoreMisc.cpp:435). The default arg is TSharedPtr (safe null) on 5.4/5.6/5.7,
+    // purposes", CoreMisc.cpp:435). The default arg is TSharedPtr (safe null) on 5.6/5.7,
     // so preset creation is only unrunnable on 5.5. Reject cleanly rather than crash.
     //
     // Currently UNREACHABLE, deliberately kept: the outer guard requires

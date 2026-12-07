@@ -27,9 +27,7 @@
 #include "Handlers/Asset/SubsurfaceProfileDumpBuilder.h"
 
 #include "PhysicsEngine/PhysicsAsset.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/BoxElem.h"
 #include "BodySetupEnums.h"
@@ -362,17 +360,7 @@ bool FLandscapeGrassTypeDumpBuilderEmitsTest::RunTest(const FString& Parameters)
 
     // One variety with every asserted field set away from its default, so the emission
     // loop runs and a dropped/misrouted field cannot coincide with the default.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     FGrassVariety& Variety = Asset->GrassVarieties.AddDefaulted_GetRef();
-#else
-    // FGrassVariety is declared without LANDSCAPE_API before UE 5.4, so its out-of-line default
-    // constructor is not exported and AddDefaulted_GetRef leaves an unresolved external in this
-    // DLL. AddZeroed is the same construction the production create path already uses
-    // (LandscapeHandler.cpp), every field asserted below is written explicitly, and the one
-    // default-dependent assertion - that `scaling` names an enum member - holds because 0 is
-    // EGrassScaling's first enumerator.
-    FGrassVariety& Variety = Asset->GrassVarieties[Asset->GrassVarieties.AddZeroed()];
-#endif
     Variety.GrassDensity = 275.0f;
     Variety.PlacementJitter = 0.25f;
     Variety.StartCullDistance = 1500;

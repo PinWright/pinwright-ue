@@ -62,7 +62,7 @@ bool FCRIRCurveHierarchyRoundTripTest::RunTest(const FString& Parameters)
     TestNotNull(TEXT("source hierarchy controller"), SourceHierarchyController);
     if (!SourceHierarchyController) { return false; }
 
-    URigHierarchy* SourceHierarchy = GetControlRigHierarchy(SourceBP);
+    URigHierarchy* SourceHierarchy = SourceBP->GetHierarchy();
     TestNotNull(TEXT("source hierarchy"), SourceHierarchy);
     if (!SourceHierarchy) { return false; }
 

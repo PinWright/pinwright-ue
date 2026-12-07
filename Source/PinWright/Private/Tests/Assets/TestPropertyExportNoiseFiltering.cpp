@@ -74,7 +74,7 @@ bool FPropertyExportKnownDerivedOwnerFieldsTest::RunTest(const FString& Paramete
         { TEXT("/Script/Engine.StaticMeshSourceModel"), TEXT("CacheMeshDescriptionVerticesCount") },
         { TEXT("/Script/MovieScene.MovieSceneSignedObject"), TEXT("Signature") },
         { TEXT("/Script/Engine.MaterialInterface"), TEXT("TextureStreamingData") },
-        // UNiagaraSystem::ScriptRuntimeCompiledDataForEditor was added in UE 5.8; on 5.3-5.7 the
+        // UNiagaraSystem::ScriptRuntimeCompiledDataForEditor was added in UE 5.8; on 5.5-5.7 the
         // field does not exist to be filtered, so asserting it resolves would fail on a property
         // the engine never had. The skip rule itself matches by name and needs no guard.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)

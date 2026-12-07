@@ -18,10 +18,7 @@ const TMap<FString, ERigControlType>& GetPrefixMap()
         { TEXT("vector2d"),           ERigControlType::Vector2D },
         { TEXT("position"),           ERigControlType::Position },
         { TEXT("scale"),              ERigControlType::Scale },
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        // ERigControlType::ScaleFloat was added in UE 5.4; absent on 5.3.
         { TEXT("scale_float"),        ERigControlType::ScaleFloat },
-#endif
         { TEXT("rotator"),            ERigControlType::Rotator },
         { TEXT("transform"),          ERigControlType::Transform },
         { TEXT("transform_no_scale"), ERigControlType::TransformNoScale },
@@ -126,9 +123,7 @@ const TCHAR* FCRIRControlValueParser::PrefixForType(ERigControlType Type)
     case ERigControlType::Vector2D:         return TEXT("vector2d");
     case ERigControlType::Position:         return TEXT("position");
     case ERigControlType::Scale:            return TEXT("scale");
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     case ERigControlType::ScaleFloat:       return TEXT("scale_float");
-#endif
     case ERigControlType::Rotator:          return TEXT("rotator");
     case ERigControlType::Transform:        return TEXT("transform");
     case ERigControlType::TransformNoScale: return TEXT("transform_no_scale");
@@ -268,7 +263,6 @@ bool FCRIRControlValueParser::ParseWithCause(
         OutValue = FRigControlValue::Make<FVector3f>(V);
         return true;
     }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     case ERigControlType::ScaleFloat:
     {
         if (Parts.Num() != 1)
@@ -279,7 +273,6 @@ bool FCRIRControlValueParser::ParseWithCause(
         OutValue = FRigControlValue::Make<float>(static_cast<float>(FCString::Atod(*Parts[0])));
         return true;
     }
-#endif
     case ERigControlType::Rotator:
     {
         TMap<FString, FString> KW;

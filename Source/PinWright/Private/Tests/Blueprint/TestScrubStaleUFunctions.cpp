@@ -102,7 +102,7 @@ bool FBpirScrubStaleUFunctionsFromClassTest::RunTest(const FString& Parameters)
     // Remove the CustomEvent via raw `Graph->RemoveNode` — matches the uncleaned
     // state Phase 0 would leave on GeneratedClass if nothing scrubs.
     // UEdGraph::RemoveNode gained a third bAlwaysMarkDirty parameter in UE 5.6;
-    // on 5.4/5.5 only the two-argument form is available.
+    // on 5.5 only the two-argument form is available.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     EventGraph->RemoveNode(CustomEvent, /*bBreakAllLinks=*/false);
 #else

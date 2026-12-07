@@ -293,12 +293,8 @@ inline bool IsNativeExpressionDeleteComplete(
     UMaterialExpression* Expression,
     TConstArrayView<TObjectPtr<UMaterialExpression>> Expressions)
 {
-    // ::IsValid, not the Garbage internal flag: through UE 5.3, UObject::MarkAsGarbage - which
-    // DeleteMaterialExpression calls - branches on bPendingKillDisabled and sets PendingKill
-    // instead of Garbage whenever pending-kill support is on, which it is by default there
-    // (UObjectBaseUtility.h). Testing only Garbage therefore reports every successful 5.3 delete
-    // as a REMOVE_FAILED. IsValid answers "the engine invalidated this object" for either flag,
-    // and on 5.4+, where pending kill is gone, it is exactly the Garbage test.
+    // ::IsValid answers "the engine invalidated this object" (the Garbage flag that
+    // DeleteMaterialExpression's MarkAsGarbage sets).
     return Expression
         && !Expressions.Contains(Expression)
         && !IsValid(Expression);

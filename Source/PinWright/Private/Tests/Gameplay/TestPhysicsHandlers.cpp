@@ -8,9 +8,7 @@
 #include "Dom/JsonObject.h"
 #include "Tests/TestUtils.h"
 #include "PhysicsEngine/PhysicsAsset.h"
-#if __has_include("PhysicsEngine/SkeletalBodySetup.h")
 #include "PhysicsEngine/SkeletalBodySetup.h"
-#endif
 #include "UObject/Package.h"
 #include "Misc/Guid.h"
 

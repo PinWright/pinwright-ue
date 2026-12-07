@@ -93,7 +93,7 @@ namespace PinWrightMetaSoundLiteralGapTests
         {
             return false;
         }
-        const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+        const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
         const FMetasoundFrontendClassInterface& ClassInterface =
             PinWright::MetaSound::GetClassDefaultInterface(Doc.RootGraph);
         const FName InputFName(*InputName);
@@ -104,7 +104,7 @@ namespace PinWrightMetaSoundLiteralGapTests
                 continue;
             }
             OutTypeName = Input.TypeName.ToString();
-            if (const FMetasoundFrontendLiteral* Found = PinWright::MetaSound::FindClassInputDefault(Input))
+            if (const FMetasoundFrontendLiteral* Found = Input.FindConstDefault(Metasound::Frontend::DefaultPageID))
             {
                 OutLiteral = *Found;
                 return true;

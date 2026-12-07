@@ -234,7 +234,7 @@ bool FCRIRCompileFailureRollbackAtomicityTest::RunTest(const FString& Parameters
         BaselineNestedResultPin->IsLinkedTo(BaselineNestedInputPin));
 
     URigHierarchyController* HierarchyController = BP->GetHierarchyController();
-    URigHierarchy* Hierarchy = GetControlRigHierarchy(BP);
+    URigHierarchy* Hierarchy = BP->GetHierarchy();
     if (!TestNotNull(TEXT("hierarchy controller"), HierarchyController)
         || !TestNotNull(TEXT("hierarchy"), Hierarchy))
     {
@@ -426,7 +426,7 @@ bool FCRIRCompileFailureRollbackAtomicityTest::RunTest(const FString& Parameters
         TestEqual(FString::Printf(TEXT("%s: non-default pin value restored"), *ModeLabel),
             RestoredDefaultPin->GetDefaultValue(), BaselineDefaultValue);
 
-        Hierarchy = GetControlRigHierarchy(BP);
+        Hierarchy = BP->GetHierarchy();
         if (!TestNotNull(FString::Printf(TEXT("%s: restored hierarchy"), *ModeLabel), Hierarchy))
         {
             return false;

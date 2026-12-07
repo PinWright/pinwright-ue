@@ -2251,7 +2251,7 @@ bool FLightingCreateLightingEnabledLevelValidParamsTest::RunTest(const FString& 
 #include "EngineUtils.h"
 // ASkyAtmosphere and AVolumetricCloud are declared inside their component
 // headers — there are no Engine/SkyAtmosphere.h / Engine/VolumetricCloud.h
-// wrappers in UE 5.4–5.7.
+// wrappers in UE 5.5–5.7.
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Components/SphereReflectionCaptureComponent.h"
@@ -2802,19 +2802,6 @@ bool FLandscapeEditHollowEmitsNoComponentsDiagnosticTest::RunTest(const FString&
     TestTrue(TEXT("landscape.edit handler registered"),
         IsHandlerRegistered(TEXT("landscape.edit")));
 
-#if UE_VERSION_OLDER_THAN(5, 4, 0)
-    // On UE 5.3 the engine cannot register a hollow (component-less) ALandscape into a
-    // world that already contains a real landscape: CreateLandscapeInfo() -> RegisterActor()
-    // routes through the spline/collision registration, which calls an unguarded
-    // ULandscapeInfo::Find() and asserts check(LandscapeGuid.IsValid()) (Landscape.cpp:4788),
-    // crashing the editor before the handler is ever reached. The hollow fixture this test
-    // needs is therefore not constructible on 5.3. The landscape.edit LANDSCAPE_NO_COMPONENTS
-    // diagnostic under test is exercised on 5.4+; the production handler itself is crash-safe
-    // on 5.3 (it ensures a valid GUID and guards GetLandscapeInfo()).
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping landscape.edit hollow diagnostic on UE 5.3: a hollow ALandscape cannot be registered without crashing the engine on this version."));
-    return true;
-#else
     FScopedEditorWorldActorGuard WorldGuard;
     const FString LandscapeLabel = FString::Printf(TEXT("MCP_HollowEdit_%s"),
         *FGuid::NewGuid().ToString(EGuidFormats::Digits));
@@ -2873,7 +2860,6 @@ bool FLandscapeEditHollowEmitsNoComponentsDiagnosticTest::RunTest(const FString&
         Capture->ErrorCode, FString(TEXT("LANDSCAPE_NO_COMPONENTS")));
 
     return true;
-#endif // UE_VERSION_OLDER_THAN(5, 4, 0)
 }
 
 // ============================================================================
@@ -3299,12 +3285,10 @@ bool FLandscapeCreateGrassTypeVarietyIsRenderableTest::RunTest(const FString& Pa
     TestEqual(TEXT("GrassDensityQuality carries the requested density (the slot GetDensity reads on per-quality hosts)"),
         Variety.GrassDensityQuality.Default, 250.0f);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     // Gate 2 — at (0,0) the placement window `Weight > Min && Weight <= Max` rejects every
     // candidate instance, so even a variety that clears gate 1 scatters nothing.
     TestTrue(TEXT("AllowedDensityRange.Max is non-zero (at (0,0) no weight satisfies the placement window)"),
         Variety.AllowedDensityRange.Max > 0.0f);
-#endif
 
     // bUseGrid is constructed true; zeroing it silently swapped the asset onto the Halton
     // placement path no caller asked for.

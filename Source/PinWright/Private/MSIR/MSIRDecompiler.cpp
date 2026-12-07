@@ -231,9 +231,9 @@ namespace
 
     bool TryReadNodePosition(const FMetasoundFrontendNode& Node, int32& OutX, int32& OutY)
     {
-        // 5.6 keys node locations by DefaultPageID; on 5.4/5.5 they were keyed by a
+        // 5.6 keys node locations by DefaultPageID; on 5.5 they were keyed by a
         // default-constructed FGuid() (same all-zero value). Helper returns the right key.
-        const FVector2D* Position = Node.Style.Display.Locations.Find(PinWright::MetaSound::GetDefaultPageId());
+        const FVector2D* Position = Node.Style.Display.Locations.Find(Metasound::Frontend::DefaultPageID);
         if (!Position)
         {
             return false;
@@ -263,8 +263,8 @@ namespace
             FMSIRInput Entry;
             Entry.TypeName = Input.TypeName.ToString();
             Entry.Name = Input.Name.ToString();
-            // 5.6 paged input defaults; helper reads DefaultLiteral (5.4/5.5) or default page (5.6+).
-            if (const FMetasoundFrontendLiteral* Default = PinWright::MetaSound::FindClassInputDefault(Input))
+            // 5.6 paged input defaults; helper reads DefaultLiteral (5.5) or default page (5.6+).
+            if (const FMetasoundFrontendLiteral* Default = Input.FindConstDefault(Metasound::Frontend::DefaultPageID))
             {
                 Entry.bHasDefault = true;
                 Entry.DefaultLiteral = Default->ToString();
@@ -595,10 +595,10 @@ FMSIRResult FMSIRDecompiler::BuildMetaSoundIrText(UObject* MetaSoundAsset)
         return FMSIRResult::MakeError(TEXT("Asset does not implement IMetaSoundDocumentInterface."));
     }
 
-    const FMetasoundFrontendDocument& Doc = PW_METASOUND_GET_CONST_DOCUMENT(DocInterface);
+    const FMetasoundFrontendDocument& Doc = DocInterface->GetConstDocument();
     const FMetasoundFrontendGraphClass& RootGraph = Doc.RootGraph;
-    // Paged graphs (5.5+); helper reads &RootGraph.Graph (5.3/5.4) or the default page (5.5+).
-    const FMetasoundFrontendGraph* GraphPtr = PinWright::MetaSound::FindGraphClassConstGraph(RootGraph);
+    // Helper reads the default page of the paged graph.
+    const FMetasoundFrontendGraph* GraphPtr = RootGraph.FindConstGraph(Metasound::Frontend::DefaultPageID);
     if (!GraphPtr)
     {
         return FMSIRResult::MakeError(TEXT("MetaSound document has no default page graph."));

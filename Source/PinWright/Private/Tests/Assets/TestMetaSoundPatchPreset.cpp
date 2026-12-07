@@ -143,7 +143,7 @@ bool FCreateMetaSoundPatchAndPresetTest::RunTest(const FString& Parameters)
         return false;
     }
 
-#if (UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 6, 0)) || !PW_METASOUND_HAS_PRESET_TEMPLATE
+#if UE_VERSION_OLDER_THAN(5, 6, 0) || !PW_METASOUND_HAS_PRESET_TEMPLATE
     // UE 5.5 only: preset creation routes through InitAsset -> Builder.ConvertToPreset(doc),
     // whose 5.5 default arg is a default-constructed TSharedRef that hard-fatals
     // (CoreMisc.cpp:435). Also skipped where the 5.8 document-template headers are absent, since
@@ -281,7 +281,7 @@ bool FMetaSoundCreateSaveWritesToDiskTest::RunTest(const FString& Parameters)
 // and zero nodes for a plain patch, and it still reads as a preset after asset.reload pulls it
 // back off disk. The test was resolving the response's PACKAGE path with FindObject and getting
 // the UPackage. Hence the object-path normalization below; do not undo it.
-#if PW_METASOUND_HAS_PRESET_TEMPLATE && !(UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0) && UE_VERSION_OLDER_THAN(5, 6, 0))
+#if PW_METASOUND_HAS_PRESET_TEMPLATE && !UE_VERSION_OLDER_THAN(5, 6, 0)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCreateMetaSoundPresetIsGenuinePresetTest,
     "PinWright.Assets.CreateMetaSoundPresetIsGenuinePreset",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

@@ -37,10 +37,7 @@
 #include "Utils/MovieSceneTransformChannels.h"
 #include "UObject/SoftObjectPath.h"
 #include "UObject/UnrealType.h"
-// UE 5.5+ models sub-section play rate as a time-warp variant; the header is absent in 5.4.
-#if __has_include("Variants/MovieSceneTimeWarpVariant.h")
 #include "Variants/MovieSceneTimeWarpVariant.h"
-#endif
 
 namespace MovieSceneJsonUtils
 {
@@ -92,7 +89,6 @@ namespace MovieSceneJsonUtils
         }
     }
 
-#if __has_include("Variants/MovieSceneTimeWarpVariant.h")
     inline FString TimeWarpTypeToString(EMovieSceneTimeWarpType Type)
     {
         if (const UEnum* Enum = StaticEnum<EMovieSceneTimeWarpType>())
@@ -101,7 +97,6 @@ namespace MovieSceneJsonUtils
         }
         return FString();
     }
-#endif
 
     // Optional MovieScene plugins are not dependencies of PinWright. These reflection helpers
     // preserve their authored asset pointers without forcing every consumer project to load those
@@ -542,7 +537,6 @@ namespace MovieSceneJsonUtils
             Obj->SetNumberField(TEXT("firstLoopStartFrameOffset"), Params.FirstLoopStartFrameOffset.Value);
             Obj->SetNumberField(TEXT("startFrameOffset"), Params.StartFrameOffset.Value);
             Obj->SetNumberField(TEXT("endFrameOffset"), Params.EndFrameOffset.Value);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
             Obj->SetStringField(TEXT("playRateType"), TimeWarpTypeToString(Params.PlayRate.GetType()));
             if (Params.PlayRate.GetType() == EMovieSceneTimeWarpType::FixedPlayRate)
             {
@@ -552,9 +546,6 @@ namespace MovieSceneJsonUtils
             {
                 Obj->SetField(TEXT("playRate"), MakeShared<FJsonValueNull>());
             }
-#else
-            Obj->SetNumberField(TEXT("playRate"), Params.PlayRate);
-#endif
             Obj->SetBoolField(TEXT("bReverse"), Params.bReverse);
             Obj->SetStringField(TEXT("slotName"), Params.SlotName.ToString());
             SetNullableObjectPath(Obj, TEXT("mirrorDataTablePath"), Params.MirrorDataTable.Get());
@@ -651,8 +642,6 @@ namespace MovieSceneJsonUtils
             {
                 Obj->SetField(TEXT("innerSequencePath"), MakeShared<FJsonValueNull>());
             }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-            // Parameters.TimeScale became an FMovieSceneTimeWarpVariant in UE 5.5.
             // Only fixed play-rate variants have a single scalar to surface; loop/clamp/custom warps
             // need their own payload shape and are intentionally out of scope here.
             const FMovieSceneTimeWarpVariant& TimeScale = SubSection->Parameters.TimeScale;
@@ -660,10 +649,6 @@ namespace MovieSceneJsonUtils
             {
                 Obj->SetNumberField(TEXT("timeScale"), TimeScale.AsFixedPlayRate());
             }
-#else
-            // UE 5.4: Parameters.TimeScale is a plain float playback-rate scalar.
-            Obj->SetNumberField(TEXT("timeScale"), SubSection->Parameters.TimeScale);
-#endif
         }
         return Obj;
     }

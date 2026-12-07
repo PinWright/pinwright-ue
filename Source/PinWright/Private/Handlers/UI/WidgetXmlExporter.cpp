@@ -341,7 +341,7 @@ FString BuildXmlString(
     }
 
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-    // UE 5.4/5.5: no WidgetVariableNameToGuidMap (VariableGuidMap is always nullptr here);
+    // UE 5.5: no WidgetVariableNameToGuidMap (VariableGuidMap is always nullptr here);
     // the variable signal is UWidget::bIsVariable.
     (void)VariableGuidMap;
     AllAttrs.Emplace(TEXT("IsVariable"),
@@ -494,7 +494,7 @@ FWidgetTreeXmlResult BuildWidgetTreeXmlWithDiagnostic(UWidgetBlueprint* WidgetBl
 
     TMap<FString, TArray<TPair<FString, FString>>> WidgetBindingMap = BuildBindingMap(WidgetBlueprint);
 
-    // UE 5.4/5.5 has no WidgetVariableNameToGuidMap; pass nullptr so BuildXmlString
+    // UE 5.5 has no WidgetVariableNameToGuidMap; pass nullptr so BuildXmlString
     // derives the IsVariable attribute from UWidget::bIsVariable instead.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
     const TMap<FName, FGuid>* VariableGuidMap = nullptr;

@@ -5,9 +5,6 @@
 // what makes it assertable against a synthetic frame with no GPU in the process.
 #include "Handlers/Render/FlatRegionStats.h"
 
-// EAllowShrinking (used by the flood-fill's Pop below) is an engine type only from UE 5.4;
-// on 5.3 the compat header back-fills it.
-#include "Compat/EngineVersionCompat.h"
 #include "Dom/JsonObject.h"
 
 namespace

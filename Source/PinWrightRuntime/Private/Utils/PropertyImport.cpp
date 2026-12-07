@@ -270,7 +270,7 @@ namespace
                 {
                     return false;
                 }
-                if (MCP_PROPERTY_ELEMENT_SIZE(NumericProperty) == sizeof(float))
+                if (NumericProperty->GetElementSize() == sizeof(float))
                 {
                     const float FloatValue = static_cast<float>(Value);
                     if (!FMath::IsFinite(FloatValue))
@@ -575,13 +575,9 @@ bool CoerceStringToPersistedFText(
             FTextKey(*ExistingNamespace),
             FTextKey(*ExistingKey),
             FText::FromString(ParsedText.ToString()));
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#else
         // FText::ChangeKey is WITH_EDITORONLY_DATA; AsLocalizable_Advanced builds the same identity.
         OutText = FText::AsLocalizable_Advanced(*ExistingNamespace, *ExistingKey, *ParsedText.ToString());
-#else
-        // Pre-5.5 spelling of AsLocalizable_Advanced (literal first).
-        OutText = FInternationalization::ForUseOnlyByLocMacroAndGraphNodeTextLiterals_CreateText(
-            *ParsedText.ToString(), *ExistingNamespace, *ExistingKey);
 #endif
         return true;
     }

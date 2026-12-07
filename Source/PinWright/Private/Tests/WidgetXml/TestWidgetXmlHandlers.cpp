@@ -649,7 +649,7 @@ bool FXmlRoundTripTest::RunTest(const FString& Parameters)
     // ConstructWidget does not register variable GUIDs; the export reads
     // WidgetVariableNameToGuidMap to mark exported widgets. Register both so
     // the round-trip preserves variable status.
-    // UE 5.4/5.5 has no OnVariableAdded / GUID map; the exporter there reads
+    // UE 5.5 has no OnVariableAdded / GUID map; the exporter there reads
     // UWidget::bIsVariable (true by default), so registration is a no-op.
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     SourceBP->OnVariableAdded(RootVBox->GetFName());

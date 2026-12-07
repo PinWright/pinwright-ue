@@ -137,13 +137,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLightFunctionAtlasReadbackTest,
 bool FMaterialLightFunctionAtlasReadbackTest::RunTest(const FString& Parameters)
 {
     if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
-    if constexpr (!PinWright::LightFunctionAtlas::bSupportedOnThisEngine)
-    {
-        PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-has-no-atlas-override"),
-            TEXT("UMaterial::bForceCompatibleWithLightFunctionAtlas and ")
-            TEXT("FMaterial::MaterialIsLightFunctionAtlasCompatible_GameThread are both 5.5+."));
-        return true;
-    }
 
     FString AssetPath;
     UMaterial* Material = LFAtlas_CreateMaterial(
@@ -234,13 +227,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMaterialLightFunctionAtlasOverrideTest,
 bool FMaterialLightFunctionAtlasOverrideTest::RunTest(const FString& Parameters)
 {
     if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
-    if constexpr (!PinWright::LightFunctionAtlas::bSupportedOnThisEngine)
-    {
-        PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-has-no-atlas-override"),
-            TEXT("UMaterial::bForceCompatibleWithLightFunctionAtlas and ")
-            TEXT("FMaterial::MaterialIsLightFunctionAtlasCompatible_GameThread are both 5.5+."));
-        return true;
-    }
 
     FString AssetPath;
     UMaterial* Material = LFAtlas_CreateMaterial(
@@ -262,10 +248,8 @@ bool FMaterialLightFunctionAtlasOverrideTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("set_light_function_atlas_compatible succeeded"), Capture.bSuccess);
 
     // The write, measured on the object rather than trusted from the response.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     TestTrue(TEXT("bForceCompatibleWithLightFunctionAtlas is set on the asset"),
         Material->bForceCompatibleWithLightFunctionAtlas != 0);
-#endif
 
     if (const TSharedPtr<FJsonObject>* SetBlock = LFAtlas_Block(Capture))
     {

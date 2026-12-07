@@ -101,7 +101,7 @@ namespace GenerateJob
 // Completion has three independent paths, all funnelled through Resolve() so the ticket
 // is completed exactly once:
 //   1. OnPCGGraphGeneratedDelegate -> success with the readback.
-//   2. OnPCGGraphCancelledDelegate (5.4+) -> PCG_GENERATION_CANCELLED.
+//   2. OnPCGGraphCancelledDelegate -> PCG_GENERATION_CANCELLED.
 //   3. The watchdog ticker -> state poll (the component stopped generating without a
 //      broadcast), component destroyed, or the caller's timeout cap.
 // Nothing scheduled (GenerateInternal returning InvalidPCGTaskId, which broadcasts
@@ -269,9 +269,7 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
         if (UPCGComponent* Comp = State->WeakComp.Get())
         {
             Comp->OnPCGGraphGeneratedDelegate.Remove(State->GeneratedHandle);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
             Comp->OnPCGGraphCancelledDelegate.Remove(State->CancelledHandle);
-#endif
         }
     };
 
@@ -328,10 +326,6 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
                 FString(), FString());
         });
 
-    // UPCGComponent::OnPCGGraphCancelledDelegate arrived in UE 5.4. On 5.3 an aborted pass
-    // has no broadcast at all, so there is nothing to bind: the generated delegate, the
-    // InvalidPCGTaskId synchronous resolve, and the watchdog remain the completion paths.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     State->CancelledHandle = PcgComp->OnPCGGraphCancelledDelegate.AddLambda(
         [State, Resolve, ActorLabel](UPCGComponent* /*CancelledComp*/)
         {
@@ -339,7 +333,6 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
                 FString::Printf(TEXT("PCG generation on '%s' was cancelled or aborted before completing."),
                     *ActorLabel));
         });
-#endif
 
     // Trigger generation and capture the scheduled task id. InvalidPCGTaskId means
     // nothing was scheduled, so neither completion delegate will ever fire — resolve now
@@ -403,11 +396,9 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
 
     State->TicketId = Ctx.StartJob(Args);
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     // system.job_cancel -> stop the PCG pass. UPCGComponent::CancelGeneration routes to
-    // UPCGSubsystem::CancelGeneration, which aborts the component and (5.4+) broadcasts
-    // OnPCGGraphCancelledDelegate; on 5.3 the watchdog's state poll closes the ticket
-    // instead, which is why this is gated on the same seam as that delegate.
+    // UPCGSubsystem::CancelGeneration, which aborts the component and broadcasts
+    // OnPCGGraphCancelledDelegate.
     FPluginState::Get().GetJobRegistry().SetCancelCallback(State->TicketId,
         [WeakComp = State->WeakComp]()
         {
@@ -416,11 +407,10 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
                 Comp->CancelGeneration();
             }
         });
-#endif
 
     // Watchdog. Its job is that the ticket ALWAYS reaches a terminal state, even if the
     // component's completion broadcast never arrives (component destroyed mid-pass, an
-    // abort path with no delegate on 5.3, a future engine change). It never cancels the
+    // a future engine change). It never cancels the
     // generation itself — a timeout completes the ticket and says so, leaving the pass
     // running, so a caller can re-read the point count later instead of being told the
     // work failed.

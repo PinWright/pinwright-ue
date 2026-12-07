@@ -400,24 +400,6 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimSequenceDumpBuilderBoneTracksReadbackTest,
 
 bool FAnimSequenceDumpBuilderBoneTracksReadbackTest::RunTest(const FString& Parameters)
 {
-#if UE_VERSION_OLDER_THAN(5, 5, 0)
-    // SKIP on UE 5.3/5.4: authoring bone tracks via IAnimationDataController and closing the
-    // bracket triggers UAnimSequence's synchronous DDC recompression (OnModelModified ->
-    // BeginCacheDerivedDataForCurrentPlatform). On 5.3 and 5.4 the engine's anim-compression
-    // DDC build (AnimationData -> ControlRig/RigVM evaluation, run on a DDC "Foreground Worker"
-    // thread) indexes a 2-element array out of bounds and hard-asserts ("Array index out of
-    // bounds: 2 into an array of size 2") on this minimal transient 2-bone skeleton — an
-    // engine-side crash. It was originally assumed 5.4 guarded it, but the 5.4 host reproduces
-    // the identical fatal assert (the crash callstack is entirely engine: ControlRig -> RigVM ->
-    // AnimationData -> Engine -> DerivedDataCache, with no plugin frame), so the skip extends
-    // through 5.4. The production code under test (BuildBoneTracksArrayJson) reads only the raw
-    // data model and is version-agnostic; the crash is in engine compression, not the plugin.
-    // Skipping here rather than silently passing keeps the limitation visible.
-    PinWrightTestSkip::SkipAssertions(*this, TEXT("engine-version-unsupported"),
-        TEXT("Skipping BoneTracksReadback on UE 5.3/5.4: engine anim compression asserts when "
-            "re-compressing a hand-authored transient AnimSequence on a minimal skeleton (works on 5.5+)."));
-    return true;
-#else
     FString ObjectPath;
     UAnimSequence* Sequence = NewTransientAnimSequence(ObjectPath);
     FScopedAnimAssetRoot SequenceRoot(Sequence);
@@ -505,7 +487,6 @@ bool FAnimSequenceDumpBuilderBoneTracksReadbackTest::RunTest(const FString& Para
     }
 
     return true;
-#endif
 }
 
 // Regression for B-anim-curves-read-runtime-copy: curves[] (list_curves, describe_sequence,

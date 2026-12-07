@@ -4,7 +4,6 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
 #include "Handlers/System/RunTestsSupport.h"
-#include "Compat/EngineVersionCompat.h"
 #include "PinWrightSubsystem.h"
 #include "PinWrightHelpers.h"
 #include "Dom/JsonObject.h"
@@ -240,7 +239,7 @@ namespace
                 {
                     // What the console's `Automation RunAll` requests; Init() reset it to the
                     // Smoke|Engine|Product|Perf default.
-                    Controller->SetRequestedTestFlags(MCP_AUTOMATION_FILTER_MASK);
+                    Controller->SetRequestedTestFlags(EAutomationTestFlags_FilterMask);
                 }
             }
             // Both handlers can reach Finish(), which removes the binding being broadcast and

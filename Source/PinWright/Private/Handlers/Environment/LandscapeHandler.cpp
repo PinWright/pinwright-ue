@@ -32,7 +32,7 @@
 #include "LandscapeComponent.h"
 #include "LandscapeDataAccess.h"
 #include "LandscapeEdit.h"
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0) && __has_include("LandscapeEditLayer.h")
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
 #include "LandscapeEditLayer.h"  // ULandscapeEditLayerBase::GetGuid (5.6+ per-layer GUID)
 #endif
 #include "LandscapeEditorObject.h"
@@ -193,7 +193,7 @@ static FGuid GetDefaultEditLayerGuid(ALandscape* Landscape)
   // GetLayersConst().Num() is the live edit-layer count accessor from 5.6 on.
   if (Landscape && Landscape->GetLayersConst().Num() > 0)
 #else
-  // 5.3-5.5: GetLayersConst() doesn't exist yet; GetLayerCount() is current.
+  // 5.5: GetLayersConst() doesn't exist yet; GetLayerCount() is current.
   if (Landscape && Landscape->GetLayerCount() > 0)
 #endif
   {
@@ -203,15 +203,9 @@ static FGuid GetDefaultEditLayerGuid(ALandscape* Landscape)
     {
       return EditLayer->GetGuid();
     }
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
+#else
     // 5.5: the GUID is a direct member of the FLandscapeLayer struct.
     if (const FLandscapeLayer* Layer = Landscape->GetLayerConst(0))
-    {
-      return Layer->Guid;
-    }
-#else
-    // 5.3–5.4: GetLayerConst doesn't exist yet; GetLayer is the accessor.
-    if (const FLandscapeLayer* Layer = Landscape->GetLayer(0))
     {
       return Layer->Guid;
     }
@@ -323,7 +317,7 @@ static bool SetLandscapeMaterialAndNotify(ALandscape* Landscape, UMaterialInterf
 // (A landscape whose target_layers hold ONLY this name is exactly the reported repro:
 // a material with no LandscapeLayerBlend at all.) Spelled as a literal rather than
 // referencing the expression class so no new module linkage is introduced; the name is
-// serialized engine data and is identical on 5.3-5.8. Behind a function-local static so
+// serialized engine data and is identical on 5.5-5.9. Behind a function-local static so
 // the FName is built on first call rather than during static initialization.
 static const FName& GetLandscapeVisibilityLayerName()
 {
@@ -346,16 +340,10 @@ static TArray<FName> GetPaintableTargetLayerNames(ALandscape* Landscape)
   {
     return Names;
   }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
   // 5.5+: RetrieveTargetLayerNamesFromMaterials() unions the proxy material, per-component
   // materials, LOD materials and the hole material. GetLayersFromMaterial() still exists
   // but is UE_DEPRECATED(5.8) in favour of this.
   Names = Landscape->RetrieveTargetLayerNamesFromMaterials();
-#else
-  // 5.3-5.4: RetrieveTargetLayerNamesFromMaterials does not exist yet; GetLayersFromMaterial
-  // is current (and returns by const-ref on these versions, so this copies).
-  Names = Landscape->GetLayersFromMaterial();
-#endif
   const FName& VisibilityLayerName = GetLandscapeVisibilityLayerName();
   Names.RemoveAll([&VisibilityLayerName](const FName& Name)
   {
@@ -595,10 +583,8 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     // operation. A freshly spawned ALandscape has an invalid (zero) LandscapeGuid, and
     // operations like SetActorLabel below trigger landscape registration/build callbacks
     // that route through ALandscapeProxy::GetLandscapeInfo() -> ULandscapeInfo::Find(),
-    // which asserts check(LandscapeGuid.IsValid()) (Landscape.cpp:4788 on UE 5.3). On 5.3
-    // GetLandscapeInfo() is unguarded, so the editor dies before we ever reach the GUID
-    // assignment if it lives further down. Setting it first keeps every later lookup valid
-    // on all engine versions.
+    // which asserts check(LandscapeGuid.IsValid()). Setting it first keeps every later lookup
+    // valid.
     if (!Landscape->GetLandscapeGuid().IsValid()) {
       Landscape->SetLandscapeGuid(FGuid::NewGuid());
     }
@@ -657,7 +643,6 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       }
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     // 5.5+ MUST NOT register the actor (SetActorLabel / CreateLandscapeInfo) before
     // Import. Registration of a component-less, edit-layer-less ALandscape triggers
     // ULandscapeInfo::RegisterLandscapeActorWithProxyInternal ->
@@ -673,15 +658,6 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     // RegisterAllComponents() triggers the conversion AFTER components exist, so
     // AddLayer populates each component's default-layer data. The actor label is set
     // after Import below.
-#else
-    if (!CaptName.IsEmpty()) {
-      Landscape->SetActorLabel(CaptName);
-    } else {
-      Landscape->SetActorLabel(FString::Printf(TEXT("Landscape_%dx%d"), ComponentsX, ComponentsY));
-    }
-
-    Landscape->CreateLandscapeInfo();
-#endif
 
     // The heightmap vertex grid spans the whole-component quad count, not the
     // per-subsection size: each component contributes CaptComponentSizeQuads
@@ -723,7 +699,7 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       //
       // Import is NOT deprecated on UE 5.7 (LandscapeProxy.h:1397-1400 carries no
       // UE_DEPRECATED), and the legacy path already relied on it on older
-      // versions, so a single unified call is correct on 5.3-5.7. The
+      // versions, so a single unified call is correct on 5.5-5.7. The
       // PRAGMA_DISABLE_DEPRECATION_WARNINGS wrap is retained only to keep the
       // older engines (where the symbol may be deprecation-marked) warning-clean;
       // it is a no-op on 5.7.
@@ -734,20 +710,13 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       // ULandscapeInfo registered under the original GUID, leaving later
       // GetLandscapeInfo() lookups without a matching entry.
       PRAGMA_DISABLE_DEPRECATION_WARNINGS
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
       // 5.5+ takes the edit layers as a const TArrayView<const FLandscapeLayer>&
       // (a required argument). TArray<FLandscapeLayer> converts implicitly to the
-      // view; passing the (empty) EditLayers directly yields an empty view, which
-      // is the same "no edit layers" semantics the pre-5.5 nullptr expressed.
+      // view; passing the (empty) EditLayers directly yields an empty view, meaning
+      // "no edit layers".
       Landscape->Import(Landscape->GetLandscapeGuid(), InMinX, InMinY, InMaxX, InMaxY, CaptNumSubsections, CaptSubsectionSizeQuads, ImportHeightData, nullptr, ImportLayerInfos, ELandscapeImportAlphamapType::Layered, EditLayers);
-#else
-      // Pre-5.5 takes the edit layers as a const TArray<FLandscapeLayer>* that
-      // defaults to nullptr; pass nullptr when there are no layers to import.
-      Landscape->Import(Landscape->GetLandscapeGuid(), InMinX, InMinY, InMaxX, InMaxY, CaptNumSubsections, CaptSubsectionSizeQuads, ImportHeightData, nullptr, ImportLayerInfos, ELandscapeImportAlphamapType::Layered, EditLayers.Num() > 0 ? &EditLayers : nullptr);
-#endif
       PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
       // Only create the default edit layer if Import did not already establish one.
       // On 5.5+ Import's RegisterAllComponents() triggers the non-edit-layer
       // auto-conversion (which creates and populates the default layer over the
@@ -766,9 +735,6 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       if (Landscape->GetLayerCount() == 0) {
         Landscape->CreateDefaultLayer();
       }
-#endif
-#else
-      Landscape->CreateDefaultLayer();
 #endif
     }
 
@@ -1741,16 +1707,7 @@ REGISTER_RPC_HANDLER("landscape.create_grass_type", "landscape", "Create a ULand
     //   - AllowedDensityRange (0,1) on 5.5+: both placement loops keep an instance only when
     //     Weight > Min && Weight <= Max, which no weight satisfies once it is memset to (0,0).
     // Zeroing them yields an asset that opens with populated-looking fields and scatters nothing.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
     FGrassVariety& Variety = GrassType->GrassVarieties.AddDefaulted_GetRef();
-#else
-    // FGrassVariety is declared without LANDSCAPE_API before UE 5.4, so its out-of-line default
-    // constructor is not exported and AddDefaulted_GetRef leaves an unresolved external in this
-    // DLL. The generated StaticStruct() IS exported on every supported version, and
-    // InitializeStruct runs that same constructor through the Landscape module's own struct ops.
-    FGrassVariety& Variety = GrassType->GrassVarieties[GrassType->GrassVarieties.AddZeroed()];
-    FGrassVariety::StaticStruct()->InitializeStruct(&Variety);
-#endif
     Variety.GrassMesh = StaticMesh;
     // Both density slots carry the caller's value: GetDensity() reads GrassDensityQuality on
     // hosts with GEngine->UseGrassVarityPerQualityLevels and GrassDensity everywhere else, so
@@ -2423,7 +2380,7 @@ static void ScanLandscapeOrphanedWeightAllocations(ULandscapeInfo* LandscapeInfo
   {
     FLandscapeOrphanedWeightAllocation Entry;
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
-    // LayerName is UE_DEPRECATED(5.7) in favour of a getter that does not exist on 5.3-5.6;
+    // LayerName is UE_DEPRECATED(5.7) in favour of a getter that does not exist on 5.5-5.6;
     // reading the member under the pragma is the shape this plugin already uses for it.
     Entry.LayerName = Pair.Key->LayerName;
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
@@ -2594,7 +2551,7 @@ static void ScanLandscapeComponentAllocationCoverage(ULandscapeInfo* LandscapeIn
         }
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
         // LayerName is UE_DEPRECATED(5.7) in favour of a getter that does not exist on
-        // 5.3-5.6; reading the member under the pragma is the shape this file already uses.
+        // 5.5-5.6; reading the member under the pragma is the shape this file already uses.
         // FWeightmapLayerAllocationInfo::GetLayerName() is not an option: the struct carries
         // no LANDSCAPE_API and that member is defined out of line (LandscapeComponent.cpp:20),
         // so calling it from this module would not link.
@@ -3175,7 +3132,7 @@ REGISTER_RPC_HANDLER("landscape.create_procedural_terrain", "landscape", "Paint 
       // ULandscapeInfo::Layers. Layers is derived state: from 5.5 on,
       // UpdateLayerInfoMapInternal swaps it out and rebuilds it PURELY from
       // ALandscape::TargetLayers (Landscape.cpp:4582-4595) — it no longer harvests
-      // component weightmap allocations the way 5.3/5.4 did — so a binding written only
+      // component weightmap allocations the way earlier engines did — so a binding written only
       // into Layers survives exactly until the next UpdateLayerInfoMap(), which this
       // handler itself calls at the top of every paint. Once unbound, the layer drops out
       // of ALandscape::GetTargetLayerNames() (LandscapeEdit.cpp:8323, which filters on
@@ -3189,17 +3146,7 @@ REGISTER_RPC_HANDLER("landscape.create_procedural_terrain", "landscape", "Paint 
       // (Landscape.cpp:4478 — Update- or AddTargetLayer per proxy); the Target Layers
       // panel and ALandscapeProxy::Import (LandscapeEdit.cpp:3797, right after its own
       // SetAlphaData) register through the same API.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
       LandscapeInfo->CreateTargetLayerSettingsFor(NewLayerInfo);
-#else
-      // 5.3/5.4 have no TargetLayers map; the equivalent persistent home is the proxy's
-      // EditorLayerSettings. (CreateTargetLayerSettingsFor does not exist there. The reverse
-      // is also true and this comment used to get it wrong: CreateLayerEditorSettingsFor is
-      // NOT a deprecated empty stub on 5.5+ — a recursive grep over C:/UE_5.8/Engine/Source
-      // finds the symbol nowhere at all. It was removed outright, so this call has no 5.8
-      // fallback and must stay inside the pre-5.5 branch.)
-      LandscapeInfo->CreateLayerEditorSettingsFor(NewLayerInfo);
-#endif
 
       // Re-scan rather than reuse ExistingLayerIndex: the registration above runs
       // PostEditChangeProperty on the landscape, which can rebuild Layers and invalidate

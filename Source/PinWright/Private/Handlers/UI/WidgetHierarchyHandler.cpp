@@ -26,7 +26,7 @@
 #include "Misc/EngineVersionComparison.h"
 #include "UObject/Package.h"
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
-// 5.3-5.5 reparent: UPanelWidget::InsertChildAt has no SlotTemplate overload, so slot
+// 5.5 reparent: UPanelWidget::InsertChildAt has no SlotTemplate overload, so slot
 // properties are carried across the move with UEngine::CopyPropertiesForUnrelatedObjects.
 #include "Engine/Engine.h"
 #endif
@@ -519,7 +519,7 @@ REGISTER_RPC_HANDLER("widget.reparent_widget", "widget", "Move a child widget to
         OldParent->RemoveChild(TargetWidget);
     }
     InsertIndex = FMath::Clamp(InsertIndex, 0, NewParentWidget->GetChildrenCount());
-    // UE 5.3-5.5: UPanelWidget::InsertChildAt has no SlotTemplate overload (added in 5.6),
+    // UE 5.5: UPanelWidget::InsertChildAt has no SlotTemplate overload (added in 5.6),
     // so the freshly-inserted slot starts at its class defaults. To match the 5.6+ behavior
     // of carrying the old slot's properties across the move, copy the old slot's UPROPERTY
     // values onto the new slot when both are the same slot class (e.g. both UCanvasPanelSlot),

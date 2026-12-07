@@ -37,7 +37,7 @@
 #include "NiagaraSimulationStageBase.h"
 #include "NiagaraSystem.h"
 #include "NiagaraConstants.h"
-// Compat header, not the raw engine one: UE 5.3 does not define UE_VERSION_NEWER_THAN_OR_EQUAL.
+// Compat header, not the raw engine one: UE 5.5 does not define UE_VERSION_NEWER_THAN_OR_EQUAL.
 #include "Compat/EngineVersionCompat.h"
 #include "NiagaraTypes.h"
 #include "UObject/SoftObjectPath.h"

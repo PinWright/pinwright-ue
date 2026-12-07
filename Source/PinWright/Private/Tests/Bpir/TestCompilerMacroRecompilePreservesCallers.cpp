@@ -6,7 +6,7 @@
 #include "BpirGraphTestHelpers.h"
 
 // TestSamePtr was added to FAutomationTestBase in UE 5.6.
-// On 5.4/5.5 use a TestEqual on void* which is semantically identical.
+// On 5.5 use a TestEqual on void* which is semantically identical.
 #if UE_VERSION_OLDER_THAN(5, 6, 0)
 #define MCP_TestSamePtr(Description, Actual, Expected) \
     TestEqual(Description, static_cast<const void*>(Actual), static_cast<const void*>(Expected))

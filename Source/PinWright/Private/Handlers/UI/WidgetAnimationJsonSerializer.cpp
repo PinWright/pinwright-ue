@@ -609,7 +609,7 @@ namespace
             UWidgetAnimation* Animation = WidgetBlueprint->Animations[Index];
             if (Animation && Animation->GetName().Equals(AnimationName, ESearchCase::IgnoreCase))
             {
-                // 5.4 has no WidgetVariableNameToGuidMap; helper guards the version split.
+                // 5.5 has no WidgetVariableNameToGuidMap; helper guards the version split.
                 WidgetAuthoringHelpers::RemoveWidgetVariableGuid(WidgetBlueprint, Animation->GetFName());
                 WidgetBlueprint->Animations.RemoveAt(Index);
             }
@@ -620,7 +620,7 @@ namespace
     {
         if (WidgetBlueprint && Animation)
         {
-            // 5.4 has no OnVariableAdded; helper guards the version split.
+            // 5.5 has no OnVariableAdded; helper guards the version split.
             WidgetAuthoringHelpers::EnsureWidgetVariableGuid(WidgetBlueprint, Animation->GetFName());
         }
     }

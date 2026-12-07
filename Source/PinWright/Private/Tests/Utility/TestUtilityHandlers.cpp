@@ -23,20 +23,8 @@
 #include "GameFramework/Actor.h"
 #include "Compat/EngineVersionCompat.h"
 #include "Misc/ScopeExit.h"
-// FOverridableManager (Overridable Serialization) arrived in UE 5.4; the header is absent on
-// 5.3. The override-clearing test below is gated to engines that ship the manager.
-#if __has_include("UObject/OverridableManager.h")
 #include "UObject/OverridableManager.h"
-#define MCP_HAS_OVERRIDABLE_MANAGER 1
-#else
-#define MCP_HAS_OVERRIDABLE_MANAGER 0
-#endif
-#if __has_include("UObject/PropertyVisitor.h")
 #include "UObject/PropertyVisitor.h"
-#define MCP_HAS_PROPERTY_VISITOR 1
-#else
-#define MCP_HAS_PROPERTY_VISITOR 0
-#endif
 
 
 // ============================================================================
@@ -520,9 +508,6 @@ bool FPropertyGetOmitOversizedReturnsPlaceholderTest::RunTest(const FString& Par
     return true;
 }
 
-// Overridable Serialization (FOverridableManager) only exists on UE 5.4+. On 5.3 this entire
-// test is compiled out; property.reset still works there as a plain value reset.
-#if MCP_HAS_OVERRIDABLE_MANAGER
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPropertyResetClearsExplicitOverrideTest,
     "PinWright.property.reset.ClearsExplicitOverride",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -555,7 +540,7 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
     FOverridableManager& OverrideManager = FOverridableManager::Get();
     OverrideManager.Enable(Component);
 #else
-    // UE 5.5 and 5.4: Get() is a static singleton (no TryGet/Create) that is always
+    // UE 5.5: Get() is a static singleton (no TryGet/Create) that is always
     // available, and Enable() takes a UObject& reference.
     FOverridableManager& OverrideManager = FOverridableManager::Get();
     OverrideManager.Enable(*Component);
@@ -564,7 +549,6 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
     *RelativeLocationProperty->ContainerPtrToValuePtr<FVector>(Component) =
         FVector(10.0, 20.0, 30.0);
 
-#if MCP_HAS_PROPERTY_VISITOR
     // UE 5.5+: use FPropertyVisitorPath to mark the property as explicitly overridden
     // and to verify the override state before/after the reset. The accessor argument
     // form differs by version: UE 5.6 takes TNotNull<UObject*> (the Component pointer),
@@ -585,20 +569,6 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
         OverrideManager.GetOverriddenPropertyOperation(*Component, PropertyPath),
         EOverriddenPropertyOperation::None);
 #endif
-#else
-    // UE 5.4: use FPropertyChangedEvent + FEditPropertyChain for the override API.
-    FEditPropertyChain PropertyChainForTest;
-    PropertyChainForTest.AddTail(RelativeLocationProperty);
-    PropertyChainForTest.SetActivePropertyNode(RelativeLocationProperty);
-    PropertyChainForTest.SetActiveMemberPropertyNode(RelativeLocationProperty);
-    FPropertyChangedEvent PropertyEventForTest(RelativeLocationProperty, EPropertyChangeType::ValueSet);
-    OverrideManager.OverrideProperty(*Component, PropertyEventForTest, PropertyChainForTest);
-
-    TestNotEqual(
-        TEXT("RelativeLocation starts explicitly overridden"),
-        OverrideManager.GetOverriddenPropertyOperation(*Component, PropertyEventForTest, PropertyChainForTest),
-        EOverriddenPropertyOperation::None);
-#endif // MCP_HAS_PROPERTY_VISITOR
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
     Payload->SetStringField(TEXT("objectPath"), Component->GetPathName());
@@ -628,7 +598,6 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
         Capture.Result->TryGetBoolField(TEXT("isOverridden"), bIsOverridden));
     TestFalse(TEXT("response reports final override state cleared"), bIsOverridden);
 
-#if MCP_HAS_PROPERTY_VISITOR
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
     // UE 5.6+: accessor takes TNotNull<UObject*> (the Component pointer).
     TestEqual(
@@ -642,12 +611,6 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
         OverrideManager.GetOverriddenPropertyOperation(*Component, PropertyPath),
         EOverriddenPropertyOperation::None);
 #endif
-#else
-    TestEqual(
-        TEXT("FOverridableManager reports no explicit override after reset"),
-        OverrideManager.GetOverriddenPropertyOperation(*Component, PropertyEventForTest, PropertyChainForTest),
-        EOverriddenPropertyOperation::None);
-#endif // MCP_HAS_PROPERTY_VISITOR
 
     const USceneComponent* DefaultComponent =
         CastChecked<USceneComponent>(USceneComponent::StaticClass()->GetDefaultObject());
@@ -661,7 +624,6 @@ bool FPropertyResetClearsExplicitOverrideTest::RunTest(const FString& Parameters
 
     return true;
 }
-#endif // MCP_HAS_OVERRIDABLE_MANAGER
 
 // ============================================================================
 // property.list

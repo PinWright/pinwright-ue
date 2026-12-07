@@ -10,20 +10,14 @@
 #include "Dom/JsonValue.h"
 #include "UObject/UObjectGlobals.h"
 
-#include "Compat/EngineVersionCompat.h"
 #include "PCGGraph.h"
 #include "PCGNode.h"
 #include "Elements/PCGSelfPruning.h"
 #include "Handlers/PCG/PCGHandlerHelpers.h"
 
-// UE 5.4 moved the self-pruning knobs (PruningType / RadiusSimilarityFactor / bRandomizedPruning)
-// off UPCGSelfPruningSettings directly into a nested FPCGSelfPruningParameters `Parameters` member.
-// On 5.3 the knobs live flat on the settings object. This macro selects the right container.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+// The self-pruning knobs (PruningType / RadiusSimilarityFactor / bRandomizedPruning) live in the
+// nested FPCGSelfPruningParameters `Parameters` member of UPCGSelfPruningSettings.
 #define PW_PCG_SELFPRUNE_PARAMS(Settings) ((Settings)->Parameters)
-#else
-#define PW_PCG_SELFPRUNE_PARAMS(Settings) (*(Settings))
-#endif
 
 namespace
 {

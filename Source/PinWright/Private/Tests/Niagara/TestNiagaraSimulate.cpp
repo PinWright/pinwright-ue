@@ -24,7 +24,7 @@
 #include "Engine/Level.h"
 #include "Engine/World.h"
 #include "HAL/IConsoleManager.h"
-// Compat header, not the raw engine one: UE 5.3-5.5 do not define UE_VERSION_NEWER_THAN_OR_EQUAL.
+// Compat header, not the raw engine one: UE 5.5 does not define UE_VERSION_NEWER_THAN_OR_EQUAL.
 #include "Compat/EngineVersionCompat.h"
 #include "Misc/ScopeExit.h"
 #include "NiagaraEmitter.h"
@@ -107,7 +107,7 @@ namespace PinWrightNiagaraSimulateTest
     {
         int32 Zeroed = 0;
         // IsIn walks the whole outer chain, so emitter-owned scripts are included. (The
-        // GetObjectsWithOuter bool overload is deprecated on 5.8 and its replacement is not on 5.3.)
+        // GetObjectsWithOuter bool overload is deprecated on 5.8 and its replacement is not on 5.5.)
         for (TObjectIterator<UNiagaraScript> It; It; ++It)
         {
             UNiagaraScript* Script = *It;
@@ -233,14 +233,7 @@ bool FNiagaraSimulateZeroSpawnCountReportsNotEmittedTest::RunTest(const FString&
     // parameters live; settle any compile first so none can rebuild the stores after the write.
     if (!System->ShouldUseRapidIterationParameters())
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         System->SetCompileForEdit(true);
-#else
-        // 5.3 has no SetCompileForEdit: the flag is a public member, and the setter's
-        // bNeedsRequestCompile is protected, so request the recompile directly.
-        System->bCompileForEdit = true;
-        System->RequestCompile(/*bForce=*/false);
-#endif
     }
     PinWrightNiagara::WaitForSystemCompile(*System, /*bMayFlushRequestCompile=*/true);
     if (!System->ShouldUseRapidIterationParameters())

@@ -29,12 +29,7 @@ void FCaptureResolutionViewExtension::SetupView(
     // These are per-view-family/per-view overrides. They do not mutate the editor client's private
     // PreviewResolutionFraction optional or its low-DPI preference.
     InViewFamily.SecondaryViewFraction = 1.0f;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // FSceneViewInitOptions::OverridePrimaryResolutionFraction arrived in UE 5.5. On 5.4 there is
-    // no per-view primary override at all, so the primary fraction is whatever the family's
-    // screen-percentage interface reports and only the secondary fraction can be pinned here.
     InView.SceneViewInitOptions.OverridePrimaryResolutionFraction = 1.0f;
-#endif
 
     // A still capture suppresses TemporalAA, so nothing accumulates the stochastic passes across
     // frames. Left alone, the view state's frame index keeps advancing and re-seeds Lumen screen
@@ -67,24 +62,14 @@ void FCaptureResolutionViewExtension::BeginRenderViewFamily(FSceneViewFamily& In
         PrimaryUpperBound = UpperBounds[GDynamicPrimaryResolutionFraction];
     }
 
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     PrimaryResolutionFraction =
         View.SceneViewInitOptions.OverridePrimaryResolutionFraction > 0.0f
         ? View.SceneViewInitOptions.OverridePrimaryResolutionFraction
         : PrimaryUpperBound;
-#else
-    // Neither OverridePrimaryResolutionFraction nor OverscanResolutionFraction exists on 5.4,
-    // where the family's upper bound is the only primary fraction and nothing overscans.
-    PrimaryResolutionFraction = PrimaryUpperBound;
-#endif
     SecondaryResolutionFraction = InViewFamily.SecondaryViewFraction;
     ResolutionFraction = PrimaryResolutionFraction * SecondaryResolutionFraction;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     const float RasterResolutionFraction = ResolutionFraction *
         View.SceneViewInitOptions.OverscanResolutionFraction;
-#else
-    const float RasterResolutionFraction = ResolutionFraction;
-#endif
     RenderWidth = FMath::CeilToInt(
         static_cast<double>(View.UnscaledViewRect.Width()) * RasterResolutionFraction);
     RenderHeight = FMath::CeilToInt(

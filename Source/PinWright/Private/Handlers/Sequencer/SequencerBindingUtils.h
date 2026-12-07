@@ -42,22 +42,12 @@
 #include "Handlers/ErrorCodes.h"
 #include "LevelSequence.h"
 #include "MovieScene.h"
-// FMovieSceneBindingReferences and the whole universal-object-locator binding model arrived in
-// UE 5.4; on 5.3 this header does not exist and bindings are stored as
-// FLevelSequenceBindingReferences (path strings) on ULevelSequence itself. Everything in this file
-// that reads or writes a locator is gated on the same version below.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "MovieSceneBindingReferences.h"
-#endif
 #include "MovieSceneCommonHelpers.h"
 #include "MovieScenePossessable.h"
 #include "MovieSceneSequence.h"
 #include "MovieSceneSequenceID.h"
-// FSharedPlaybackState ships from UE 5.4 on; the header does not exist on 5.3. It is used only by
-// the 5.5+ resolve path in ResolveBoundObjects below, so the gate is on the header's existence.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 #include "EntitySystem/MovieSceneSharedPlaybackState.h"
-#endif
 
 // Named namespace (not anonymous) so a Unity merge of the sequencer TUs cannot ODR-collide these
 // helpers with a sibling file's - the convention AGENTS.md records for shared handler helpers.
@@ -231,52 +221,24 @@ namespace SequencerBindingUtils
     }
 
     // ------------------------------------------------------------------------------------------
-    // Locator-backed binding surgery: UE 5.4+ only.
+    // Locator-backed binding surgery.
     //
     // `sequencer.repoint_actor` rewrites the FUniversalObjectLocator stored on a possessable's
-    // binding reference. On 5.3 there is no locator, no FMovieSceneBindingReferences and no
-    // UMovieSceneSequence::MakeLocatorForObject - bindings are FLevelSequenceBindingReferences
-    // holding package/object path strings, a different storage model rather than an older spelling
-    // of the same one. Rather than reimplement the verb against that model, the machinery is
-    // compiled out here and SequenceHandler.cpp refuses the verb by name with
-    // UNSUPPORTED_ENGINE_VERSION, which is how this plugin reports every other engine-gated
-    // capability.
+    // binding reference.
     // ------------------------------------------------------------------------------------------
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 
-    /**
-     * FMovieSceneBindingReference::CustomBinding arrived in UE 5.5. On 5.4 no reference can carry
-     * a custom binding, so "is this a custom binding" is answerable without the field.
-     */
+    /** Whether the binding reference carries a custom binding. */
     inline bool HasCustomBinding(const FMovieSceneBindingReference& Reference)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         return Reference.CustomBinding != nullptr;
-#else
-        (void)Reference;
-        return false;
-#endif
     }
 
-    /**
-     * The non-const GetAllReferences() overload arrived in UE 5.5; 5.4 declares only the const one.
-     * The view is over a plain UPROPERTY array on a non-const FMovieSceneBindingReferences, so the
-     * const is on the accessor rather than on the storage, and the cast reaches exactly what the
-     * 5.5 overload returns.
-     */
+    /** Mutable view over every binding reference (the non-const GetAllReferences() overload). */
     inline TArrayView<FMovieSceneBindingReference> GetMutableBindingReferences(
         FMovieSceneBindingReferences& References)
     {
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         return References.GetAllReferences();
-#else
-        const TArrayView<const FMovieSceneBindingReference> ConstView = References.GetAllReferences();
-        return TArrayView<FMovieSceneBindingReference>(
-            const_cast<FMovieSceneBindingReference*>(ConstView.GetData()), ConstView.Num());
-#endif
     }
-
-#endif // UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0) - binding-reference accessors
 
     /**
      * Resolve a binding GUID the way playback resolves it, not the way it was written.
@@ -295,7 +257,6 @@ namespace SequencerBindingUtils
         {
             return Resolved;
         }
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
         TSharedRef<UE::MovieScene::FSharedPlaybackState> PlaybackState =
             MovieSceneHelpers::CreateTransientSharedPlaybackState(World, LevelSeq);
 #if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
@@ -310,53 +271,7 @@ namespace SequencerBindingUtils
         }
         return Resolved;
 #endif
-#else
-        // CreateTransientSharedPlaybackState / GetSingleBoundObject both arrived in 5.5. On 5.4
-        // the same read is UMovieSceneSequence::LocateBoundObjects, which forwards straight to
-        // FMovieSceneBindingReferences::ResolveBinding - the identical universal-object-locator
-        // resolve, and equally independent of the write path. The one thing the shared-playback-
-        // state path supplies that LocateBoundObjects does not is the resolution context, so it
-        // is derived here the way MovieSceneHelpers::GetResolutionContext derives it: the
-        // resolved PARENT object for a parented possessable whose sequence says parent contexts
-        // are significant, the world otherwise.
-        UMovieSceneSequence* SequenceBase = static_cast<UMovieSceneSequence*>(LevelSeq);
-        UObject* ResolutionContext = World;
-        if (UMovieScene* MovieScene = LevelSeq->GetMovieScene())
-        {
-            const FMovieScenePossessable* Possessable = MovieScene->FindPossessable(Guid);
-            if (Possessable && Possessable->GetParent().IsValid()
-                && SequenceBase->AreParentContextsSignificant())
-            {
-                const TArray<UObject*> ParentObjects = ResolveBoundObjects(LevelSeq, Possessable->GetParent());
-                if (ParentObjects.Num() > 0 && ParentObjects[0])
-                {
-                    ResolutionContext = ParentObjects[0];
-                }
-            }
-        }
-
-        TArray<UObject*, TInlineAllocator<1>> Located;
-        // The universal-object-locator model - and with it the FResolveParams overload of
-        // LocateBoundObjects - arrived in UE 5.4. 5.3 takes the resolution context directly. The
-        // context derived above is the same either way; only the call signature differs.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
-        SequenceBase->LocateBoundObjects(
-            Guid, UE::UniversalObjectLocator::FResolveParams(ResolutionContext), Located);
-#else
-        SequenceBase->LocateBoundObjects(Guid, ResolutionContext, Located);
-#endif
-        for (UObject* Object : Located)
-        {
-            if (Object)
-            {
-                Resolved.Add(Object);
-            }
-        }
-        return Resolved;
-#endif
     }
-
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 
     inline FRepointOutcome RepointTopLevelPossessableActorImpl(
         ULevelSequence* LevelSequence,
@@ -488,9 +403,7 @@ namespace SequencerBindingUtils
                         Reference.ID = SavedReference.ID;
                         Reference.Locator = SavedReference.Locator;
                         Reference.ResolveFlags = SavedReference.ResolveFlags;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
                         Reference.CustomBinding = SavedReference.CustomBinding;
-#endif
                         break;
                     }
                 }
@@ -626,8 +539,6 @@ namespace SequencerBindingUtils
             LevelSequence, BindingGuid, OldActor, NewActor, Readback);
     }
 #endif
-
-#endif // UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0) - locator-backed binding surgery
 
     /**
      * Actor possessable - byte-for-byte the pre-existing behaviour of the four hand-rolled sites this

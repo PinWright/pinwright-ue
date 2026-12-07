@@ -965,8 +965,6 @@ FAssetDumpSourceFingerprint BuildSourceFingerprintFromRegistry(
     Facts.bPackageIsDirty = IsPackageDirtyWithoutLoading(PackageName);
 
     FAssetPackageData PackageData;
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
-    // The 3-argument overload (with OutCorrectCasePackageName) was added in UE 5.5
     FName CorrectCasePackageName;
     if (AssetRegistry.TryGetAssetPackageData(
             FName(*PackageName),
@@ -977,24 +975,9 @@ FAssetDumpSourceFingerprint BuildSourceFingerprintFromRegistry(
         Facts.CorrectCasePackageName = CorrectCasePackageName.IsNone()
             ? PackageName
             : CorrectCasePackageName.ToString();
-#else
-    // UE 5.4 only has the 2-argument overload; correct-case name unavailable
-    if (AssetRegistry.TryGetAssetPackageData(
-            FName(*PackageName),
-            PackageData) == UE::AssetRegistry::EExists::Exists)
-    {
-        Facts.bHasPackageData = true;
-        Facts.CorrectCasePackageName = PackageName;
-#endif
         Facts.RegistryDiskSize = PackageData.DiskSize;
         Facts.PackageExtension = PackageExtensionToCacheString(PackageData.Extension);
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
         Facts.PackageSavedHash = LexToString(PackageData.GetPackageSavedHash());
-#else
-        // UE 5.4 replaced the public FMD5Hash CookedHash member with GetPackageSavedHash()
-        // (FIoHash). On 5.3 read CookedHash directly.
-        Facts.PackageSavedHash = LexToString(PackageData.CookedHash);
-#endif
         Facts.bIsTextPackage = FPackageName::IsTextPackageExtension(PackageData.Extension);
         Facts.bIsMapOrWorldPackage = Facts.bIsMapOrWorldPackage
             || PackageData.Extension == EPackageExtension::Map

@@ -95,8 +95,6 @@ UAnimSequence* CreatePoseSearchTestSequence(const FString& PackagePath, USkeleto
     // hash is Zero and the background worker fatally asserts mid-suite (the full-suite run runs long
     // enough for the queued task to fire). Closing the controller bracket triggers the synchronous
     // DDC recompression that gives the sequence a valid hash, making it a samplable fixture.
-    // (5.5+ only: on 5.3/5.4 this recompression path itself asserts on a minimal transient skeleton.)
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 5, 0)
     {
         IAnimationDataController& Controller = Sequence->GetController();
         Controller.OpenBracket(FText::FromString(TEXT("PinWright PoseSearch Fixture")), /*bShouldTransact=*/false);
@@ -106,7 +104,6 @@ UAnimSequence* CreatePoseSearchTestSequence(const FString& PackagePath, USkeleto
         Controller.SetBoneTrackKeys(FName(TEXT("root")), { FVector::ZeroVector }, { FQuat::Identity }, { FVector::OneVector }, /*bShouldTransact=*/false);
         Controller.CloseBracket(/*bShouldTransact=*/false);
     }
-#endif
 
     Sequence->AddToRoot();
     FAssetRegistryModule::AssetCreated(Sequence);
@@ -320,7 +317,7 @@ bool FPoseSearchSchemaDatabaseAuthoringPipelineTest::RunTest(const FString& Para
 namespace PoseSearchChannelKindsTestHelpers
 {
 // Channels are read by reflection so the test stays portable to engines whose concrete channel
-// headers are Private (UE 5.3-5.5).
+// headers are Private (UE 5.5).
 const UPoseSearchFeatureChannel* FindChannelOfClass(const UPoseSearchSchema* Schema, const TCHAR* ClassName)
 {
     for (const TObjectPtr<UPoseSearchFeatureChannel>& Channel : Schema->GetChannels())

@@ -109,7 +109,7 @@ namespace
     //
     // The in-plane (roll/yaw) column of this table is engine-version-sensitive, and the split
     // below is measured rather than assumed: UE 5.6 rotated the Top/Bottom ViewRotationMatrices
-    // 90 degrees in-plane. On 5.3-5.5 LVT_OrthoXY is diag(+X right, -Y up, -Z forward) - so world
+    // 90 degrees in-plane. On 5.5 LVT_OrthoXY is diag(+X right, -Y up, -Z forward) - so world
     // +X runs RIGHT across the image and world +Y runs DOWN - while 5.6+ makes screen right -Y
     // and screen up -X, putting +X DOWN and +Y LEFT. LVT_OrthoNegativeXY moved with it. The four
     // side views are byte-identical on every supported engine and need no branch.

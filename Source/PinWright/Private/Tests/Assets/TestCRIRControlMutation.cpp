@@ -79,14 +79,14 @@ const FRigControlElement* CompileAndFindControl(
         *Result.ErrorCode, *Result.ErrorMessage), Result.bSuccess);
     if (!Result.bSuccess) { return nullptr; }
 
-    URigHierarchy* Hier = GetControlRigHierarchy(BP);
+    URigHierarchy* Hier = BP->GetHierarchy();
     if (!Hier) { return nullptr; }
     return Hier->Find<FRigControlElement>(FRigElementKey(FName(TEXT("C")), ERigElementType::Control));
 }
 
 FRigControlValue GetCtlValue(UControlRigBlueprint* BP)
 {
-    URigHierarchy* H = GetControlRigHierarchy(BP);
+    URigHierarchy* H = BP->GetHierarchy();
     return H->GetControlValue(FRigElementKey(FName(TEXT("C")), ERigElementType::Control));
 }
 
@@ -235,8 +235,6 @@ bool FCRIRControlScaleRoundTripTest::RunTest(const FString& Parameters)
     return true;
 }
 
-// ERigControlType::ScaleFloat is UE 5.4+; the scale_float control type does not exist on 5.3.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
 // Counterfactual: reverting the Control compile case → CRIR_HIERARCHY_NOT_WRITABLE; Find returns null.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCRIRControlScaleFloatRoundTripTest,
     "PinWright.CRIR.RoundTrip.Control.ScaleFloat",
@@ -254,7 +252,6 @@ bool FCRIRControlScaleFloatRoundTripTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("value≈0.5"), FMath::IsNearlyEqual(GetCtlValue(F.BP).Get<float>(), 0.5f, kEps));
     return true;
 }
-#endif // ERigControlType::ScaleFloat (UE 5.4+)
 
 // Counterfactual: reverting the Control compile case → CRIR_HIERARCHY_NOT_WRITABLE; Find returns null.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCRIRControlRotatorRoundTripTest,

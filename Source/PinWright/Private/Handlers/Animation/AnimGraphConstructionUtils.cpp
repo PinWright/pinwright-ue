@@ -13,7 +13,6 @@
 #include "AnimationGraph.h"
 #include "AnimationGraphSchema.h"
 #include "AnimGraphNode_Base.h"
-#include "Handlers/Animation/AnimGraphNodeAccessor.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
 #include "AnimNodes/AnimNode_LayeredBoneBlend.h"
 #include "Animation/AnimData/BoneMaskFilter.h"
@@ -103,13 +102,13 @@ namespace
             return TEXT("Node is null");
         }
 
-        FStructProperty* NodeProperty = PinWright::Anim::GetFNodeProperty(Node);
+        FStructProperty* NodeProperty = Node->GetFNodeProperty();
         if (!NodeProperty || !NodeProperty->Struct)
         {
             return TEXT("Node has no FAnimNode_* runtime struct property");
         }
 
-        FAnimNode_Base* NodeData = PinWright::Anim::GetFNode(Node);
+        FAnimNode_Base* NodeData = Node->GetFNode();
         if (!NodeData)
         {
             return TEXT("Could not resolve runtime struct pointer");

@@ -54,7 +54,7 @@ namespace WidgetAnimationJsonTestUtils
     namespace
     {
         // UE 5.6 added UWidgetBlueprint::OnVariableAdded (and WidgetVariableNameToGuidMap).
-        // On UE 5.4/5.5 there is no such API; the test fixtures don't depend on the GUID map,
+        // On UE 5.5 there is no such API; the test fixtures don't depend on the GUID map,
         // so registration is a clean no-op there.
         void RegisterWidgetVariable(UWidgetBlueprint* WidgetBlueprint, const FName& VariableName)
         {

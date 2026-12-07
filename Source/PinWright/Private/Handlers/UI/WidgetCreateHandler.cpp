@@ -182,7 +182,7 @@ REGISTER_RPC_HANDLER("widget.create_widget_blueprint", "widget", "Author a new U
         WidgetBlueprint->WidgetTree->RootWidget = RootCanvas;
         bRootCreated = true;
 
-        // Version-guarded helper: registers the GUID on UE 5.5+, no-op on 5.4
+        // Version-guarded helper: registers the GUID on UE 5.6+, no-op on 5.5
         // (which has no WidgetVariableNameToGuidMap / OnVariableAdded).
         EnsureWidgetVariableGuid(WidgetBlueprint, RootCanvas->GetFName());
     }

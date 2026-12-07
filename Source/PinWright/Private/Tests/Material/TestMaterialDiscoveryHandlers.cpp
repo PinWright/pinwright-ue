@@ -454,7 +454,7 @@ bool FMaterialListExpressionTypesDerivedPinNamesTest::RunTest(const FString& Par
     // something usable.
     //
     // The engine only PUBLISHES that derivation from UE 5.8 - GetMaterialExpressionOutputNames
-    // does not exist on 5.3-5.7 (its body, the file-static GetExpressionOutputName, is private
+    // does not exist on 5.5-5.7 (its body, the file-static GetExpressionOutputName, is private
     // there). The assertions above, which are this test's actual subject, run on every engine;
     // only the cross-check against the engine's own answer is version-gated, because on older
     // engines there is no published answer to compare with.

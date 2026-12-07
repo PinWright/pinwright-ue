@@ -32,22 +32,21 @@
 // the components keep drawing the instances they built from the previous values while
 // every verb in the chain reports success.
 //
-// THE ENGINE USED TO DO THIS AND STOPPED. On UE 5.3,
-// ULandscapeGrassType::PostEditChangeProperty walked the proxies and called
-// Proxy->FlushGrassComponents() for any whose material referenced the edited type
-// (5.3 LandscapeGrass.cpp). From UE 5.4 onward that body only calls
+// THE ENGINE USED TO DO THIS AND STOPPED. ULandscapeGrassType::PostEditChangeProperty
+// once walked the proxies and called Proxy->FlushGrassComponents() for any whose material
+// referenced the edited type. On every supported engine that body only calls
 // ULandscapeComponent::InvalidateGrassTypeSummary() and recomputes StateHash; the
 // StateHash feeds GrassTypesCRC (5.8 LandscapeGrass.cpp:1072) which governs which grass
-// types the material DECLARES, not the instances already built. Nothing on 5.4+
+// types the material DECLARES, not the instances already built. Nothing in the engine
 // invalidates CachedGrassComps for a varieties edit — which is why a property change
 // measured as a no-op at a fixed pose and only `grass.FlushCache` moved the frame.
 //
 // `grass.FlushCache` is a console command with no C++ entry point of its own: its body is
 // a static FlushGrass() that calls ALandscapeProxy::FlushGrassComponents() on every proxy
 // (5.8 LandscapeGrass.cpp:3441-3447, registered at :3474). FlushGrassComponents IS
-// LANDSCAPE_API on 5.3-5.8 with an identical signature, so this reaches the mechanism
+// LANDSCAPE_API on 5.5-5.9 with an identical signature, so this reaches the mechanism
 // directly instead of round-tripping a console string. ULandscapeSubsystem::RegenerateGrass
-// (LandscapeSubsystem.h, LANDSCAPE_API on 5.3-5.8) is the rebuild half. Neither is a
+// (LandscapeSubsystem.h, LANDSCAPE_API on 5.5-5.9) is the rebuild half. Neither is a
 // UFUNCTION on any of those engines, which is why `unreal.Landscape.flush_grass_components`
 // does not exist in Python and cannot be made to exist from here.
 //
@@ -158,10 +157,10 @@ namespace PinWright::GrassConsumers
     //
     // FLandscapeComponentGrassData::HasValidData() is the engine's own name for this test
     // and its body is exactly this comparison (5.8 LandscapeGrass.cpp:1653-1659), but the
-    // struct carries no LANDSCAPE_API (LandscapeComponent.h:207 on 5.3-5.8), so its
+    // struct carries no LANDSCAPE_API (LandscapeComponent.h:207 on 5.5-5.9), so its
     // out-of-line members do not link from a plugin module. NumElements is a public data
     // member with the identical documented meaning on every supported engine
-    // (LandscapeComponent.h:230-233 on 5.8, :209-212 on 5.3): >= 0 means computed, where 0
+    // (LandscapeComponent.h:230-233 on 5.8): >= 0 means computed, where 0
     // is a valid all-zero map, and UnknownNumElements (-1) means never computed. A
     // freshly-allocated FLandscapeComponentGrassData - which is precisely what
     // ULandscapeComponent::RemoveGrassMap() installs (LandscapeGrass.cpp:1233-1239) -
@@ -199,10 +198,8 @@ namespace PinWright::GrassConsumers
     // consumer and reported as "nothing to refresh" rather than being invisible.
     //
     // The accessor is engine-version-shaped: 5.8 replaced the per-component GrassTypes
-    // array with the NamedGrassTypes map (LandscapeComponent.h:598/:922), 5.4-5.7 carry
-    // GetGrassTypes(), and 5.3's ULandscapeComponent has neither — on 5.3 the material's
-    // grass output is the only source, and 5.3's own PostEditChangeProperty already
-    // flushes the consumers, so cache membership is left as the sole test there.
+    // array with the NamedGrassTypes map (LandscapeComponent.h:598/:922), 5.5-5.7 carry
+    // GetGrassTypes().
     // GrassType is taken non-const because the engine's own containers are keyed on
     // TObjectPtr<ULandscapeGrassType>, which does not accept a pointer-to-const.
     inline bool ProxyDeclaresGrassType(const ALandscapeProxy* Proxy,
@@ -220,7 +217,7 @@ namespace PinWright::GrassConsumers
                 return true;
             }
         }
-#elif UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+#else
         for (const ULandscapeComponent* Component : Proxy->LandscapeComponents)
         {
             if (Component && Component->GetGrassTypes().Contains(GrassType))

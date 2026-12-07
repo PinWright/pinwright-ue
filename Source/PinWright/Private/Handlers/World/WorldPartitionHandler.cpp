@@ -12,18 +12,13 @@
 #include "Subsystems/EditorActorSubsystem.h"
 #include "WorldPartition/WorldPartition.h"
 
-// WorldPartitionEditorLoaderAdapter is the canonical region-loading entry point on UE 5.4+.
+// WorldPartitionEditorLoaderAdapter is the canonical region-loading entry point.
 #include "WorldPartition/WorldPartitionEditorLoaderAdapter.h"
 #include "WorldPartition/LoaderAdapter/LoaderAdapterShape.h"
 
 #include "WorldPartition/DataLayer/DataLayerSubsystem.h"
 
-// DataLayerEditorSubsystem — tolerate both header locations seen across UE 5.4–5.7.
-#if __has_include("DataLayer/DataLayerEditorSubsystem.h")
-#  include "DataLayer/DataLayerEditorSubsystem.h"
-#elif __has_include("WorldPartition/DataLayer/DataLayerEditorSubsystem.h")
-#  include "WorldPartition/DataLayer/DataLayerEditorSubsystem.h"
-#endif
+#include "DataLayer/DataLayerEditorSubsystem.h"
 
 #include "WorldPartition/DataLayer/DataLayerInstance.h"
 #include "WorldPartition/DataLayer/DataLayerManager.h"
@@ -377,17 +372,13 @@ REGISTER_RPC_HANDLER("world_partition.cleanup_invalid_datalayers", "world_partit
         const FString DataLayerName = InvalidInstance->GetDataLayerShortName();
         const FString DataLayerFullName = InvalidInstance->GetDataLayerFullName();
 
-        // UDataLayerInstance::CanBeRemoved arrived in UE 5.4 with the external-data-layer
-        // instances that are the only thing that answers false to it; on 5.3 no data layer
-        // instance is unremovable, which is exactly what the 5.4 base implementation returns.
-#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+        // External-data-layer instances are the only ones that answer false to CanBeRemoved.
         if (!InvalidInstance->CanBeRemoved())
         {
             Failed.Add(MakeShared<FJsonValueObject>(MakeInstanceResult(DataLayerName, DataLayerFullName, InstancePath,
                 false, TEXT("The engine reports this data layer instance cannot be removed."))));
             continue;
         }
-#endif
 
         DataLayerSubsystem->DeleteDataLayer(InvalidInstance);
 
