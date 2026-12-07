@@ -36,6 +36,7 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/App.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Sound/SoundWave.h"
 #include "Sound/SoundWaveProcedural.h"
 
@@ -105,7 +106,9 @@ bool FAudioListActiveSoundsRowDescribesTest::RunTest(const FString& Parameters)
     ActiveSound.bLocationDefined = true;
     ActiveSound.Transform.SetTranslation(FVector(12.0, -34.0, 56.0));
     ActiveSound.PlaybackTime = 1.25f;
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
     ActiveSound.PlaybackTimeUnscaled = 1.0f;
+#endif
     ActiveSound.RequestedStartTime = 0.5f;
     TestEqual(TEXT("precondition: no owning component (the fire-and-forget shape)"),
         ActiveSound.GetAudioComponentID(), static_cast<uint64>(0));
@@ -122,8 +125,13 @@ bool FAudioListActiveSoundsRowDescribesTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("playbackTimeSeconds"), Live->GetNumberField(TEXT("playbackTimeSeconds")), 1.25);
     TestEqual(TEXT("requestedStartTime"), Live->GetNumberField(TEXT("requestedStartTime")), 0.5);
     TestEqual(TEXT("world is the sound's world"), Live->GetStringField(TEXT("world")), World->GetPathName());
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
     TestEqual(TEXT("startWorldTimeSeconds = world time - unscaled playback (engine WorldTimeWhenPlayed)"),
         Live->GetNumberField(TEXT("startWorldTimeSeconds")), World->GetTimeSeconds() - 1.0, 1e-3);
+#else
+    TestFalse(TEXT("UE 5.5-5.6 keep no unscaled playback time, so startWorldTimeSeconds is omitted"),
+        Live->HasField(TEXT("startWorldTimeSeconds")));
+#endif
     TestTrue(TEXT("no owning component reports audioComponentPath as JSON null"),
         Live->HasTypedField<EJson::Null>(TEXT("audioComponentPath")));
     TestTrue(TEXT("no owner reports ownerName as JSON null"),
@@ -248,8 +256,13 @@ bool FAudioListActiveSoundsFrozenPlaybackTest::RunTest(const FString& Parameters
     TestTrue(TEXT("playbackTimeSeconds is still reported"), Frozen->HasField(TEXT("playbackTimeSeconds")));
 
     const TSharedRef<FJsonObject> Advancing = PwActiveSoundSnapshot::DescribeActiveSound(ActiveSound, 1, false, true);
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
     TestTrue(TEXT("the same row with playback advancing carries startWorldTimeSeconds"),
         Advancing->HasField(TEXT("startWorldTimeSeconds")));
+#else
+    TestFalse(TEXT("UE 5.5-5.6 omit startWorldTimeSeconds even while playback advances"),
+        Advancing->HasField(TEXT("startWorldTimeSeconds")));
+#endif
     return true;
 }
 

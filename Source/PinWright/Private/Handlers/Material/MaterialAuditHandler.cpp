@@ -46,7 +46,11 @@
 #include "Materials/MaterialExpressionPinBase.h"
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionTextureSample.h"
+#if __has_include("Materials/MaterialParameters.h")
 #include "Materials/MaterialParameters.h"
+#else
+#include "MaterialTypes.h" // FMaterialParameterMetadata before its 5.7 move
+#endif
 #include "Misc/EngineVersionComparison.h"
 #include "Modules/ModuleManager.h"
 #include "SceneTypes.h"

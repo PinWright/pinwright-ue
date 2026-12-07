@@ -111,7 +111,7 @@ namespace
     }
 
     // UWidget::CreateDesignerOutline wraps every panel built at design time in
-    //   SOverlay(+FInvisibleToWidgetReflectorMetaData) { content, SBorder(+same metadata, MarchingAnts) }
+    //   SOverlay(+FInvisibleToWidgetReflectorMetaData on 5.7+) { content, SBorder(+same metadata, MarchingAnts) }
     // with the border's visibility fixed when the Slate widget is built, so no designer flag
     // can remove it from an existing preview. Collapse those borders for the render and put
     // the exact prior visibility back afterwards; the preview UUserWidget (and any transient
@@ -150,8 +150,14 @@ namespace
             {
                 return;
             }
+            // UE 5.5-5.6 tag only the border, not the overlay (5.7 added the overlay metadata).
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+            const bool bOverlayTagged = Widget->GetMetaData<FInvisibleToWidgetReflectorMetaData>().IsValid();
+#else
+            const bool bOverlayTagged = true;
+#endif
             if (Widget->GetType() == OverlayType
-                && Widget->GetMetaData<FInvisibleToWidgetReflectorMetaData>().IsValid()
+                && bOverlayTagged
                 && Children->Num() == 2)
             {
                 TSharedRef<SWidget> Ants = Children->GetChildAt(1);

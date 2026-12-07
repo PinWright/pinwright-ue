@@ -30,6 +30,7 @@
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "Misc/App.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Sound/SoundBase.h"
 #include "Sound/SoundClass.h"
 
@@ -97,11 +98,15 @@ namespace PwActiveSoundSnapshot
         // (AudioVirtualLoop.cpp Update advances PlaybackTime only), so the difference would drift.
         // Omitted too while playback is not advancing: PlaybackTimeUnscaled then stays put and the
         // difference reads as "now" on every call.
+        // Omitted on UE 5.5-5.6: FActiveSound::PlaybackTimeUnscaled arrived in 5.7, and the older
+        // PlaybackTime is pitch-scaled (AudioDevice.cpp UpdateActiveSoundPlaybackTime), not a clock.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
         if (World && !bVirtualized && bPlaybackAdvancing)
         {
             Row->SetNumberField(TEXT("startWorldTimeSeconds"),
                 World->GetTimeSeconds() - ActiveSound.PlaybackTimeUnscaled);
         }
+#endif
 
         // Zero is the fire-and-forget case (PlaySoundAtLocation / PlaySound2D), itself the signal.
         const uint64 ComponentId = ActiveSound.GetAudioComponentID();
@@ -141,7 +146,7 @@ REGISTER_RPC_HANDLER("audio.list_active_sounds", "audio",
     "playback time, virtualized, and the owning component (null for fire-and-forget). Top-level "
     "playbackTimeAdvancing is false when the engine is not advancing playback (an editor world without "
     "realtime audio, or a paused PIE): playbackTimeSeconds is then frozen and startWorldTimeSeconds is "
-    "omitted. Errors with "
+    "omitted (on UE 5.5-5.6 it is always omitted: those engines keep no unscaled playback time). Errors with "
     "AUDIO_DEVICE_UNAVAILABLE when no audio device exists (e.g. -nosound).",
     RPC_NO_PARAMS)
 {

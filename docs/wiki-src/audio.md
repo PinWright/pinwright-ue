@@ -44,7 +44,7 @@ No parameters. One row per engine `FActiveSound` on every audio device (PIE clie
 | `playingAudio` | the device is rendering voices for it. A non-virtualized sound can still be silent because of voice limits. |
 | `stopping` | the device has begun stopping it (a stop or fade-out is in progress), so it is on its way out of the list |
 | `playbackTimeSeconds` | time since the sound started, scaled by pitch. Advances only while the engine ticks playback: it stays `0` in an editor world without realtime audio and stops in a paused PIE (top-level `playbackTimeAdvancing: false`). |
-| `startWorldTimeSeconds` | `world time - unscaled playback time`, the engine's own WorldTimeWhenPlayed. Left out of virtualized rows, because unscaled time stops advancing while a sound is virtual, and out of every row when `playbackTimeAdvancing` is `false`, where the difference would read as the current time on every call. |
+| `startWorldTimeSeconds` | `world time - unscaled playback time`, the engine's own WorldTimeWhenPlayed. Left out of virtualized rows, because unscaled time stops advancing while a sound is virtual, and out of every row when `playbackTimeAdvancing` is `false`, where the difference would read as the current time on every call. Never present on engines before UE 5.7, which keep no unscaled playback time. |
 | `requestedStartTime`, `volumeMultiplier`, `pitchMultiplier` | as passed to the play call |
 | `audioComponentPath`, `audioComponentId` | the owning component; `null` / `0` for fire-and-forget sounds, which is the signal for that case |
 | `ownerName` | the owning actor name passed to the play call, or `null` |
