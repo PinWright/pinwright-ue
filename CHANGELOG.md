@@ -6,6 +6,8 @@
   5.9.0-60738873) and will be retested when 5.9 ships final.
 - Removed: UE 5.3 and 5.4 support; the supported range is now UE 5.5-5.9. Both engines are over
   two years old and see little current use. 1.1.x remains the last release for UE 5.3 and 5.4.
+- Changed: `insights.export_trace` is editor-only on every engine; game and packaged processes no
+  longer offer it, because launcher UE 5.5/5.6 lack precompiled TraceAnalysis for game targets.
 
 ## 1.1.0
 

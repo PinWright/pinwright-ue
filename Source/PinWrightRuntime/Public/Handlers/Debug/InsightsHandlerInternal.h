@@ -28,8 +28,4 @@ namespace PinWrightRpc::Insights
     // later, and until then IsConnected() stays true and a new Start logs "Unable to start trace,
     // already tracing to" at Error. Waits up to TimeoutSeconds; returns !IsConnected().
     PINWRIGHTRUNTIME_API bool WaitForTraceClose(double TimeoutSeconds);
-
-#if WITH_DEV_AUTOMATION_TESTS
-    PINWRIGHTRUNTIME_API bool IsTraceExportWorkerQuiescentForTests();
-#endif
 }

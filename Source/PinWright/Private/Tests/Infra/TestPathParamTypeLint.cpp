@@ -372,7 +372,7 @@ namespace
         TEXT("PinWrightRuntime/Private/Handlers/Audio/AudioHandler.cpp|soundPath|1"),
         TEXT("PinWright/Private/Handlers/ControlRig/CRIRDecompileHandler.cpp|assetPath|1"),
         TEXT("PinWrightRuntime/Private/Handlers/Debug/PerformanceHandler.cpp|outputPath|1"),
-        TEXT("PinWrightRuntime/Private/Handlers/Debug/TraceAnalysisHandler.cpp|tracePath|1"),
+        TEXT("PinWright/Private/Handlers/Debug/TraceAnalysisHandler.cpp|tracePath|1"),
         TEXT("PinWright/Private/Handlers/Environment/LandscapeHandler.cpp|path|1"),
         TEXT("PinWright/Private/Handlers/Geometry/SplineHandler.cpp|materialPath|1"),
         TEXT("PinWright/Private/Handlers/Geometry/SplineHandler.cpp|meshPath|3"),

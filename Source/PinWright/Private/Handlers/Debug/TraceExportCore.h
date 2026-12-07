@@ -122,12 +122,20 @@ namespace PinWrightRpc::TraceExport
 #if WITH_DEV_AUTOMATION_TESTS
     // Test-only seam: make the production atomic writer stage and discard partial
     // bytes so handler tests can verify typed failure and temporary-file cleanup.
-    PINWRIGHTRUNTIME_API void SetWriteFailureInjectionForTests(bool bEnabled);
+    void SetWriteFailureInjectionForTests(bool bEnabled);
 
     // Test-only seam: make the trace's Game-frame provider appear empty so the
     // handler test can verify that frame_series cannot report false success.
-    PINWRIGHTRUNTIME_API void SetForceNoGameFramesForTests(bool bEnabled);
+    void SetForceNoGameFramesForTests(bool bEnabled);
 
-    PINWRIGHTRUNTIME_API void SetForceSlowAnalysisForTests(bool bEnabled);
+    void SetForceSlowAnalysisForTests(bool bEnabled);
 #endif
 }
+
+#if WITH_DEV_AUTOMATION_TESTS
+namespace PinWrightRpc::Insights
+{
+    // True when no insights.export_trace worker is running (TraceAnalysisHandler.cpp).
+    bool IsTraceExportWorkerQuiescentForTests();
+}
+#endif

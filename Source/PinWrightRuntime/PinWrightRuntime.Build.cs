@@ -3,8 +3,9 @@
 using UnrealBuildTool;
 
 // Transport, dispatch, handler registry and game-safe handlers (docs/runtime-module.md).
-// Loads in editor, -game and packaged Development processes; denied for Shipping and Test in the
-// .uplugin (TraceAnalysis / TraceServices are Developer modules, absent without developer tools).
+// Loads in editor, -game and packaged Development processes; denied for Shipping and Test in the .uplugin.
+// No TraceAnalysis / TraceServices here: launcher UE 5.5/5.6 ship them without game-target precompiled
+// manifests, so insights.export_trace lives in the editor module (docs/engine-version-support.md).
 public class PinWrightRuntime : ModuleRules
 {
     public PinWrightRuntime(ReadOnlyTargetRules Target) : base(Target)
@@ -27,7 +28,7 @@ public class PinWrightRuntime : ModuleRules
         PrivateDependencyModuleNames.AddRange(new string[]
         {
             "ApplicationCore", "Projects", "Sockets", "Networking", "RenderCore", "RHI",
-            "ImageCore", "ImageWrapper", "TraceLog", "TraceAnalysis", "TraceServices",
+            "ImageCore", "ImageWrapper", "TraceLog",
             "PhysicsCore", "Landscape", "AIModule", "GameplayTags",
             // Handlers/VFX effect.* (runtime Niagara API); the .uplugin enables Niagara for Game targets too.
             "Niagara",

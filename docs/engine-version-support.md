@@ -76,6 +76,8 @@ wave-2 audio-synthesis renderer; its first-available and substitute columns were
 
 The Sequencer `GetBoundObjects` row is the cost of *verifying* a component binding rather than of creating one: `ULevelSequence::FindOrAddBinding`, which does the binding itself, is present on every supported version. It is reached only when `componentName` is supplied, and 5.5-5.6 use the `GetSingleBoundObject` substitute named above. Verified by grepping the installed trees: `GetBoundObjects` absent on 5.5-5.6.
 
+**Module, not symbol:** launcher (installed) UE 5.5 and 5.6 ship `TraceAnalysis` / `TraceServices` without precompiled manifests for game targets (`Missing precompiled manifest for 'TraceAnalysis'` when packaging), so `insights.export_trace` and `TraceExportCore` live in the editor module `PinWright` on every engine and `PinWrightRuntime` depends only on `TraceLog`.
+
 ## Checked and portable
 
 Recorded so the next backport does not re-derive them:
