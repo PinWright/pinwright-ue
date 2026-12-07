@@ -6,6 +6,7 @@
 #include "Handlers/ErrorCodes.h"
 #include "Compat/EngineVersionCompat.h"
 #include "Dom/JsonValue.h"
+#include "Engine/Engine.h"
 #include "HAL/PlatformProcess.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/Paths.h"

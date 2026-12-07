@@ -63,7 +63,9 @@ g('src').addEventListener('pointerdown',function(e){S.armed=true;});
 document.addEventListener('pointerup',function(e){if(S.armed){S.drop=e.target.id;S.dropTrusted=e.isTrusted;S.armed=false;}});
 ['pointerdown','pointerover','click','wheel','keydown','focus'].forEach(function(t){
 g('cov').addEventListener(t,function(){S.coveredHits++;});g('cover').addEventListener(t,function(){S.coverHits++;});});
-window.__pwstate=function(){return {ready:true,clicks:S.clicks,clickTrusted:S.clickTrusted,hover:S.hover,hoverTrusted:S.hoverTrusted,
+function laidOut(){return Array.prototype.every.call(document.querySelectorAll('[data-pw-id]'),function(el){var r=el.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
+return r.width>0&&x>=0&&y>=0&&x<window.innerWidth&&y<window.innerHeight;});}
+window.__pwstate=function(){return {ready:laidOut(),clicks:S.clicks,clickTrusted:S.clickTrusted,hover:S.hover,hoverTrusted:S.hoverTrusted,
 wheelTrusted:S.wheelTrusted,scrollTop:g('list').scrollTop,value:g('inp').value,covValue:g('cov').value,drop:S.drop,dropTrusted:S.dropTrusted,
 coveredHits:S.coveredHits,coverHits:S.coverHits};};
 </script></body></html>)HTML");
@@ -238,7 +240,9 @@ bool FDriveWebLiveStep::Update()
 
 namespace DriveWebLiveTest
 {
-    // Wait until the fixture browser is discoverable and its page script answers.
+    // Wait until the fixture browser is discoverable and its page reports every target laid out
+    // inside the viewport: the script can answer before CEF sizes the viewport, and a locate then
+    // sees each target's center off-viewport (seen on UE 5.9 offscreen: centers at (0, 0)).
     void QueueReady(FAutomationTestBase& Test, const TSharedPtr<FFixture>& F)
     {
         ADD_LATENT_AUTOMATION_COMMAND(FDriveWebLiveStep([&Test, F]() -> bool

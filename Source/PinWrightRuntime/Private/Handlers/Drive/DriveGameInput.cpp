@@ -23,6 +23,7 @@
 #include "KeyState.h"
 #include "UnrealClient.h"
 #include "UnrealEngine.h"
+#include "UObject/Package.h"
 #include "Widgets/SViewport.h"
 #include "Widgets/SWidget.h"
 

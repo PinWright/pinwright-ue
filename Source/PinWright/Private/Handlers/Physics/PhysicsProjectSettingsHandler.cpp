@@ -17,6 +17,7 @@
 #include "Utils/PropertyUtils.h"
 #include "Compat/JsonKeyCompat.h"
 
+#include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"

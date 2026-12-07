@@ -25,6 +25,7 @@
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 
 #if PLATFORM_LINUX
 #include <dlfcn.h>
