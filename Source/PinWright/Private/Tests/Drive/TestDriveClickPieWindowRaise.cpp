@@ -386,8 +386,8 @@ namespace DriveClickPieWindowRaiseTest
     void Check(FAutomationTestBase& Test, const FState& State)
     {
         // A real press that landed in the PIE viewport instead (the fix reverted) can leave it
-        // holding the pointer (PDS captures permanently, including the initial mouse down); say
-        // so, since that grab is what the next os_input test then fails on.
+        // holding the pointer (a host with permanent mouse capture grabs it on the first mouse
+        // down); say so, since that grab is what the next os_input test then fails on.
         FDriveOsInput::FGrabState Grabs;
         if (State.bOsInput && FDriveOsInput::ProbeGrabs(Grabs) && Grabs.bPointerGrabbed)
         {

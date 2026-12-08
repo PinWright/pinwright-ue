@@ -16,7 +16,7 @@ class FJsonValue;
 // SO_REUSEADDR on purpose - and every RPC on that port goes to that one. Nothing in a response
 // named the process that ran it, so a client that launched its own editor could be driving a
 // different, already-running editor with no error and no way to tell. Measured consequence on
-// the board ticket: a misrouted blueprint.set_default reinstanced live drones in the user's
+// the board ticket: a misrouted blueprint.set_default reinstanced live actors in the user's
 // interactive editor and crashed it.
 //
 // EVERYTHING HERE IS MEASURED FROM THE RUNNING PROCESS. Nothing is echoed back from settings,

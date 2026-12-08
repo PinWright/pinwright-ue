@@ -443,7 +443,7 @@ bool FDriveOsInputGrabHolderFromXorgDumpTest::RunTest(const FString& Parameters)
         FDriveOsInput::GrabHolderHint(2134, TEXT("/usr/bin/gnome-shell"), 77).Contains(TEXT("keyring")));
     TestTrue(TEXT("this editor's own pid is called out"),
         FDriveOsInput::GrabHolderHint(77, TEXT("/x/UnrealEditor"), 77).Contains(TEXT("this editor process")));
-    const FString PeerHint = FDriveOsInput::GrabHolderHint(5, TEXT("/sdb-disk/UE_5.8/Engine/Binaries/Linux/UnrealEditor /x/PDS.uproject"), 77);
+    const FString PeerHint = FDriveOsInput::GrabHolderHint(5, TEXT("/opt/UE_5.8/Engine/Binaries/Linux/UnrealEditor /x/Game.uproject"), 77);
     TestTrue(TEXT("a peer Unreal editor is released with Shift+F1 or by stopping PIE"), PeerHint.Contains(TEXT("Shift+F1")));
     TestTrue(TEXT("... and is not to be killed"), PeerHint.Contains(TEXT("do not kill")));
     TestFalse(TEXT("the generic hint does not tell anyone to end the process"),

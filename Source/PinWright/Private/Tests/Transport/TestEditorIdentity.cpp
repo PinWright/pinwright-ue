@@ -9,7 +9,7 @@
 // reaches that one - previously with nothing in any response naming the process that ran it. A
 // client that had launched its own editor could therefore be driving a different, already-running
 // editor with no error at all. That is not hypothetical: a misrouted blueprint.set_default
-// reinstanced live drones in the user's interactive editor and crashed it, and four board tickets
+// reinstanced live actors in the user's interactive editor and crashed it, and four board tickets
 // in one week rested on measurements taken against the wrong tree.
 //
 // The load-bearing assertion is MismatchRefusesBeforeTheHandlerRuns: a mutating call aimed at the
@@ -341,7 +341,7 @@ bool FPwEditorIdentityComparisonTest::RunTest(const FString& Parameters)
     PinWrightEditorIdentity::FIdentity Synthetic;
     Synthetic.ProcessId = 4321;
     Synthetic.InstanceId = TEXT("11112222-3333-4444-5555-666677778888");
-    Synthetic.ProjectFilePath = TEXT("X:/Src/Unreal/Proj/Proj.uproject");
+    Synthetic.ProjectFilePath = TEXT("D:/Projects/Proj/Proj.uproject");
     Synthetic.ProjectName = TEXT("Proj");
     Synthetic.EngineVersion = TEXT("5.8.0-0+UE5");
     Synthetic.PluginBuild = TEXT("Aug 29 2026 10:00:00");
@@ -366,7 +366,7 @@ bool FPwEditorIdentityComparisonTest::RunTest(const FString& Parameters)
     // path when it computes the port these editors collide on.
     {
         TSharedPtr<FJsonObject> Assertion = MakeShared<FJsonObject>();
-        Assertion->SetStringField(TEXT("project_file"), TEXT("x:\\src\\unreal\\proj\\Proj.uproject"));
+        Assertion->SetStringField(TEXT("project_file"), TEXT("d:\\projects\\proj\\Proj.uproject"));
         const PinWrightEditorIdentity::FAssertionVerdict Verdict =
             PinWrightEditorIdentity::CheckAssertion(
                 Synthetic, MakeShared<FJsonValueObject>(Assertion));
@@ -376,7 +376,7 @@ bool FPwEditorIdentityComparisonTest::RunTest(const FString& Parameters)
     // A different project is a different editor, and must be refused.
     {
         TSharedPtr<FJsonObject> Assertion = MakeShared<FJsonObject>();
-        Assertion->SetStringField(TEXT("project_file"), TEXT("X:/src/unreal/Other/Other.uproject"));
+        Assertion->SetStringField(TEXT("project_file"), TEXT("D:/Projects/Other/Other.uproject"));
         const PinWrightEditorIdentity::FAssertionVerdict Verdict =
             PinWrightEditorIdentity::CheckAssertion(
                 Synthetic, MakeShared<FJsonValueObject>(Assertion));

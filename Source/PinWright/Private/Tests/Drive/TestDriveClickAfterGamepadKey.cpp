@@ -9,8 +9,8 @@
 // The failure direction is the input type after drive.click: with the game viewport out of the
 // focus path (where an agent-driven editor usually leaves it) it stays Gamepad without the fix.
 // CommonInput is an optional engine plugin, reached by reflection; a host without it skips.
-// So does a host whose CommonInput refuses the Gamepad type (PDS's ULyraInputUserSettings
-// reports it unsupported), where no gamepad key can switch it.
+// So does a host whose CommonInput refuses the Gamepad type (a Lyra-based host's
+// ULyraInputUserSettings reports it unsupported), where no gamepad key can switch it.
 #include "Misc/AutomationTest.h"
 
 #include "Handlers/ErrorCodes.h"
@@ -297,7 +297,7 @@ bool FRunDriveClickAfterGamepadKeyCommand::Update()
         if (GetInputType(Subsystem) != Gamepad)
         {
             // A host can refuse the Gamepad type outright through
-            // UCommonInputSubsystem::GetOnPlatformInputSupportOverride (PDS's
+            // UCommonInputSubsystem::GetOnPlatformInputSupportOverride (Lyra's
             // ULyraInputUserSettings does), and then no gamepad key can ever switch it. Tell that
             // apart from a key that never reached CommonInput by setting the type directly.
             SetInputType(Subsystem, Gamepad);
