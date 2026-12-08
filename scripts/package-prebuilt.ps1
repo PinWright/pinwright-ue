@@ -110,7 +110,7 @@ if ($NoSymbols) {
     Get-ChildItem -LiteralPath $pkgDir -Recurse -File -Filter *.pdb | Remove-Item -Force
 }
 if (-not (Test-Path -LiteralPath (Join-Path $pkgDir 'Binaries\Win64'))) {
-    throw "Build produced no Binaries\Win64 — aborting."
+    throw "Build produced no Binaries\Win64; aborting."
 }
 
 # 4. Zip with a single plugin-root folder.
