@@ -206,6 +206,7 @@ public:
         : Test(InTest)
     {
         OriginalWorld = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+        OriginalWorldWeak = OriginalWorld;
         OriginalMapPath = (OriginalWorld && OriginalWorld->GetOutermost())
             ? OriginalWorld->GetOutermost()->GetName()
             : FString();
@@ -217,11 +218,14 @@ public:
         {
             return;
         }
-        // Identity compare is the load-bearing "did the active world swap?" guard;
-        // OriginalWorld may now be dangling (GC'd by the swap), so it is used only
-        // for pointer identity, never dereferenced.
+        // Identity compare is the load-bearing "did the active world swap?" guard. It goes
+        // through the weak pointer (index + serial number), not the raw one: a swap frees the
+        // original world, and the UObject allocator can hand its address to the world loaded
+        // later, which made a raw compare read "never swapped" and skip the restore
+        // (measured on 5.9: map_guard.DeferredRestoreCompletesBeforeGuardReturns stranded the
+        // run on MoviePipelineEntryMap).
         UWorld* const FinalWorld = GEditor->GetEditorWorldContext().World();
-        if (FinalWorld == OriginalWorld)
+        if (FinalWorld == OriginalWorldWeak.Get())
         {
             return;
         }
@@ -303,6 +307,7 @@ private:
 
     FAutomationTestBase& Test;
     UWorld* OriginalWorld = nullptr;
+    TWeakObjectPtr<UWorld> OriginalWorldWeak;
     FString OriginalMapPath;
 };
 
