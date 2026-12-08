@@ -266,10 +266,11 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
     // lingers on the component (and can't re-resolve behind the bResolved flag).
     auto Unbind = [State]()
     {
-        if (UPCGComponent* Comp = State->WeakComp.Get())
+        const TSharedRef<FState> S = State; // the first Remove can free this closure (see Resolve)
+        if (UPCGComponent* Comp = S->WeakComp.Get())
         {
-            Comp->OnPCGGraphGeneratedDelegate.Remove(State->GeneratedHandle);
-            Comp->OnPCGGraphCancelledDelegate.Remove(State->CancelledHandle);
+            Comp->OnPCGGraphGeneratedDelegate.Remove(S->GeneratedHandle);
+            Comp->OnPCGGraphCancelledDelegate.Remove(S->CancelledHandle);
         }
     };
 
@@ -280,20 +281,26 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
     auto Resolve = [State, Unbind](bool bSuccess, const TSharedPtr<FJsonObject>& Result,
                                    const FString& ErrorCode, const FString& Message)
     {
-        if (State->bResolved)
+        // Called from inside the PCG delegates, whose lambdas own this closure. Unbind()
+        // removes them mid-broadcast, and UE 5.5's Remove frees the running instance, so
+        // everything after it must read locals, never captures (a freed State crashed
+        // job_cancel -> PCG cancel broadcast -> Complete).
+        const TSharedRef<FState> S = State;
+        const auto UnbindNow = Unbind;
+        if (S->bResolved)
         {
             return;
         }
-        State->bResolved = true;
-        Unbind();
+        S->bResolved = true;
+        UnbindNow();
 
-        if (State->TicketId.IsEmpty())
+        if (S->TicketId.IsEmpty())
         {
-            State->bDeferredOutcome = true;
-            State->bDeferredSuccess = bSuccess;
-            State->DeferredResult = Result;
-            State->DeferredCode = ErrorCode;
-            State->DeferredMessage = Message;
+            S->bDeferredOutcome = true;
+            S->bDeferredSuccess = bSuccess;
+            S->DeferredResult = Result;
+            S->DeferredCode = ErrorCode;
+            S->DeferredMessage = Message;
             return;
         }
 
@@ -310,7 +317,7 @@ REGISTER_RPC_HANDLER("pcg.generate", "pcg",
             Payload->SetStringField(TEXT("message"), Message);
         }
         FPluginState::Get().GetJobRegistry().Complete(
-            State->TicketId, bSuccess, Payload, bSuccess ? FString() : ErrorCode);
+            S->TicketId, bSuccess, Payload, bSuccess ? FString() : ErrorCode);
     };
 
     State->GeneratedHandle = PcgComp->OnPCGGraphGeneratedDelegate.AddLambda(
