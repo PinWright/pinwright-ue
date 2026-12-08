@@ -5,6 +5,7 @@
 //
 // Phase 14 migration to auto-registration system.
 
+#include "Handlers/Animation/AnimSequenceCreate.h"
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamAliasUtils.h"
@@ -201,6 +202,8 @@ static bool EditSkeletonHierarchy(USkeleton* Skeleton, TFunctionRef<bool(FRefere
         Sentinel = FName(*FString::Printf(TEXT("__PinWrightHierarchyRefresh_%d"), Suffix));
     }
 
+    // Compression of animations bound to this Skeleton reads it on a worker thread.
+    AnimSequenceCreate_DrainCompilation();
     {
         FReferenceSkeletonModifier Modifier(Skeleton);
         if (!Edit(Modifier))

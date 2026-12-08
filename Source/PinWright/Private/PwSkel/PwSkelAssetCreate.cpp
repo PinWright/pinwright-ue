@@ -4,6 +4,7 @@
 #include "PwSkel/PwSkelAssetCreate.h"
 
 #include "Compat/EngineVersionCompat.h"
+#include "Handlers/Animation/AnimSequenceCreate.h"
 #include "Handlers/ErrorCodes.h"
 #include "PwSkel/PwSkelDiagnostic.h"
 #include "PwSource/PwSourceAssetUserData.h"
@@ -884,6 +885,12 @@ FSkeletonCreateResult CreateSkeleton(
                 ErrorCodes::ERR_ASSET_CREATION_FAILED,
                 FString::Printf(TEXT("Could not create Skeleton '%s'"), *Spec.AssetPath));
         }
+    }
+
+    if (bUpdateInPlace)
+    {
+        // Compression of animations bound to this Skeleton reads it on a worker thread.
+        AnimSequenceCreate_DrainCompilation();
     }
 
     PwSkelAssetCreate_ResetSourceOwnedAndUnsupportedState(Skeleton);

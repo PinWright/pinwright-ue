@@ -25,7 +25,6 @@
 #include "ScopedTransaction.h"
 #include "UObject/Package.h"
 
-#if UE_VERSION_OLDER_THAN(5, 8, 0)
     // UE 5.7 and older poll a UAnimSequence's async compression task while holding that
     // sequence's compressed-data READ lock (UAnimSequence::WaitForAsyncTasks), and the task's
     // own DDC completion step takes the WRITE lock on the same sequence
@@ -38,6 +37,11 @@
     // PinWright.Animation.Compiler.SyncMarkersAreIdempotentAndRefreshDerivedState froze the game
     // thread on the second, in-place compile). 5.8 serialises the task map behind its own mutex
     // and no longer deadlocks. Before that the only cure is to leave nothing in flight.
+    //
+    // Every version also needs this before a Skeleton hierarchy edit: the compression task
+    // fetches its input (FCompressibleAnimData::FetchData) on a worker thread straight from the
+    // live USkeleton, so an edit racing it crashed the worker with an out-of-bounds bone index
+    // (measured on 5.5: PinWright.anim.Compile.SameSessionSkeletonRefresh).
     //
     // The compiling manager itself is safe to drive: it takes the sequence lock only for a task
     // that has already polled complete, and releases it between polls, so this terminates.
@@ -63,7 +67,6 @@
             FPlatformProcess::Sleep(0.001f);
         }
     }
-#endif
 
 namespace
 {
