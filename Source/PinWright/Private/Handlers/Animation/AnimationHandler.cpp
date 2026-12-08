@@ -14,6 +14,8 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/ParamAliasUtils.h"
+#include "Handlers/Animation/AnimSequenceCreate.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Utils/AssetCreatePolicy.h"
 #include "Utils/AssetDeletePolicy.h"
 #include "Utils/AssetUtils.h"
@@ -1337,6 +1339,12 @@ REGISTER_RPC_HANDLER("animation.setup_retargeting", "animation",
         continue;
       }
 
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+      // The duplicate starts compressing at once, and before 5.8 the skeleton change below
+      // deadlocks the game thread against that in-flight task (measured on 5.6:
+      // setup_retargeting.PersistFailureRestoresOriginal hung in the staged copy). Drain it first.
+      AnimSequenceCreate_DrainCompilation();
+#endif
       StagedSequence->Modify();
       // DuplicateAsset carries the source FK ControlRig binding; rebind it before changing the
       // sequence skeleton so AnimationData validation sees the target skeleton.
@@ -1371,6 +1379,10 @@ REGISTER_RPC_HANDLER("animation.setup_retargeting", "animation",
         }
       }
       StagedSequence->SetSkeleton(TargetSkeleton);
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+      // The skeleton change recompresses the copy; the save below would wait on it under the lock.
+      AnimSequenceCreate_DrainCompilation();
+#endif
       McpSafeAssetSave(StagedSequence);
 
       const IAnimationDataModel *SourceModel = SourceSequence->GetDataModel();
