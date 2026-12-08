@@ -27,22 +27,12 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
+#include "TestAGIRFixtures.h"
 #include "Tests/TestUtils.h"
 #include "UObject/Package.h"
 
 namespace
 {
-// Host-project Mannequin AnimBP (identifier keeps the "Lyra" name
-// for parity with sibling AGIR tests). Used only for its TargetSkeleton — this
-// test does NOT depend on any anim layer interface.
-const TCHAR* LyraMannequinAnimBPPath_LinkedInputPose =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
-UAnimBlueprint* LoadLyraMannequinAnimBPForLinkedInputPose()
-{
-    return LoadObject<UAnimBlueprint>(nullptr, LyraMannequinAnimBPPath_LinkedInputPose);
-}
-
 // Mirrors CreateFreshAnimBlueprint in TestAnimGraphHandlers.cpp; redeclared
 // locally so the test is self-contained.
 UAnimBlueprint* CreateFreshAnimBlueprintForLinkedInputPose(const FString& PackagePath, USkeleton* Skeleton)
@@ -148,14 +138,14 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRLinkedInputPoseRoundTripTest,
 
 bool FAGIRLinkedInputPoseRoundTripTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath_LinkedInputPose);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBPForLinkedInputPose();
-    if (!TestNotNull(TEXT("host Mannequin AnimBP loadable"), Fixture))
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
+    if (!TestNotNull(TEXT("mannequin AnimBP loadable"), Fixture))
     {
         return false;
     }
     USkeleton* Skeleton = Fixture->TargetSkeleton;
-    if (!TestNotNull(TEXT("host Mannequin AnimBP has TargetSkeleton"), Skeleton))
+    if (!TestNotNull(TEXT("mannequin AnimBP has TargetSkeleton"), Skeleton))
     {
         return false;
     }

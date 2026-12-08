@@ -80,10 +80,11 @@ is the only authority; it exits nonzero unless the run drained cleanly:
 
 ### Fixture skips
 
-Tests that load host content by absolute `/Game/` path (the Lyra mannequin `ABP_Manny`, its
-skeleton, `CR_Mannequin_Body`) **skip** on hosts that do not ship it, emitting `FIXTURE-SKIP:`
-and a `PINWRIGHT_ASSERTIONS_SKIPPED` marker, so the checker reports `COMPLETED_WITH_SKIPS`. That
-is expected on a non-Lyra host, not a failure. See
+Tests that need the UE mannequin (`ABP_Manny`, `SKM_Manny_Simple`, `CR_Mannequin_Body`, `MM_Idle`)
+load it from the engine's experimental **MoverExamples** plugin. Enable that plugin in the host
+project to run them; without it they **skip** with `FIXTURE-SKIP: ... MoverExamples plugin not
+enabled.` and a `PINWRIGHT_ASSERTIONS_SKIPPED` marker, so the checker reports
+`COMPLETED_WITH_SKIPS`. See
 [docs/test-organization.md](docs/test-organization.md) -> **Host-Dependent Fixtures**.
 
 ## Docs

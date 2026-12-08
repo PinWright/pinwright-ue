@@ -77,7 +77,7 @@ inline bool RunCRIRRoundTrip(
     // this module (PinWright.Build.cs), so a null return is a regression in the
     // plugin, never a host-content difference. The repo's skip convention —
     // PINWRIGHT_SKIP_IF_FIXTURE_MISSING in Tests/TestUtils.h — is reserved for a
-    // missing Lyra/host asset, and it announces itself with a FIXTURE-SKIP note.
+    // missing content asset, and it announces itself with a FIXTURE-SKIP note.
     // Returning true here instead turned a broken creation helper into a silent
     // pass for every round-trip this scaffold drives.
     FString CreateError;

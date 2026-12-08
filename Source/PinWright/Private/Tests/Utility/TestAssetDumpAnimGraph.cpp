@@ -6,7 +6,7 @@
 #include "Dom/JsonValue.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Tests/TestSkipReporting.h"
+#include "Tests/TestUtils.h"
 
 
 #include "Misc/Paths.h"
@@ -36,32 +36,15 @@ bool FAssetDumpHandlerAnimBlueprintTest::RunTest(const FString& Parameters)
         IFileManager::Get().DeleteDirectory(*TestRoot, false, true);
     };
 
-    // Host Mannequin AnimBP (ABP_Manny) — Lyra mannequin content that not every
-    // host project ships. Where present it carries at least one state machine,
-    // so positive assertions on state_machines are safe.
-    const FString AssetPath =
-        TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
+    // MoverExamples ABP_Manny carries state machines, so positive assertions on
+    // state_machines are safe. A missing plugin skips; any dump error on a present
+    // package stays a HARD FAILURE.
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
     AssetDumpHandler::FDumpSingleResult Result =
-        AssetDumpHandler::DumpSingleAsset(AssetPath, TestRoot, /*bDiff=*/false);
+        AssetDumpHandler::DumpSingleAsset(PwMannequinFixture::AnimBPPath, TestRoot, /*bDiff=*/false);
 
     if (!Result.ErrorCode.IsEmpty())
     {
-        // ASSET_FILE_MISSING comes from DumpSingleAsset's pre-LoadObject
-        // DoesPackageExist check: the fixture package is absent from this host
-        // project, so pass with the audit-greppable note. Every other error code
-        // (a load/dump failure on a host that HAS the package) stays a HARD FAILURE.
-        // AddWarning, not AddInfo: a skipped test still reports Success, so an Info
-        // note is invisible in the run summary and the lost coverage reads as a pass.
-        if (Result.ErrorCode == AssetDumpErrorCodes::AssetFileMissing)
-        {
-            PinWrightTestSkip::SkipAssertions(*this, TEXT("fixture-missing"),
-                FString::Printf(
-                    TEXT("FIXTURE-SKIP: %s not present in this host project (requires Lyra mannequin content); "
-                         "skipping AnimBlueprint_EmitsAnimGraphJson."),
-                    *AssetPath));
-            return true;
-        }
         AddError(FString::Printf(
             TEXT("AnimBlueprint_EmitsAnimGraphJson: required fixture not loadable (%s: %s)"),
             *Result.ErrorCode, *Result.ErrorMessage));
@@ -140,8 +123,7 @@ bool FAssetDumpHandlerAnimBlueprintTest::RunTest(const FString& Parameters)
 
     if (StateMachinesArray)
     {
-        // ABP_Manny is known to host at least one state machine.
-        TestTrue(TEXT("'state_machines' is non-empty for Mannequin ABP_Manny"),
+        TestTrue(TEXT("'state_machines' is non-empty for the mannequin AnimBP"),
             StateMachinesArray->Num() > 0);
     }
 

@@ -132,55 +132,16 @@ bool FSequencerAddActorBindsPossessableTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    // A live skeletal-mesh actor in the editor world — the target add_actor will possess.
-    // SKM_Manny is the host's loadable skeletal mesh (SK_Mannequin exists on disk but does
-    // not load as a USkeletalMesh here); a small candidates array keeps the fixture robust.
-    static const TCHAR* MannyMeshCandidates[] = {
-        TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny"),
-        TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"),
-        TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin"),
-    };
-
-    // Host-dependent fixture gate (docs/test-organization.md "Host-Dependent Fixtures"):
-    // the mannequin mesh is Lyra host content that not every host project ships.
-    // PINWRIGHT_SKIP_IF_FIXTURE_MISSING gates a single path, so this multi-candidate
-    // variant inlines the same FPackageName::DoesPackageExist check + FIXTURE-SKIP audit
-    // token: skip only when NO candidate package exists on this host. A candidate that
-    // exists on disk but fails to load stays a hard failure below (regression signal,
-    // not a host difference). Gated before the probe-sequence creation so skip hosts
-    // don't churn a created-then-force-deleted /Game asset.
-    bool bAnyMannyPackageOnDisk = false;
-    for (const TCHAR* Candidate : MannyMeshCandidates)
-    {
-        if (FPackageName::DoesPackageExist(Candidate))
-        {
-            bAnyMannyPackageOnDisk = true;
-            break;
-        }
-    }
-    if (!bAnyMannyPackageOnDisk)
-    {
-        PinWrightTestSkip::SkipAssertions(*this, TEXT("fixture-missing"),
-            TEXT("FIXTURE-SKIP: /Game/Characters/Mannequins/Meshes/SKM_Manny (and fallback "
-                         "mannequin mesh candidates) not present in this host project; test requires "
-                         "Lyra mannequin content."));
-        return true;
-    }
-
-    USkeletalMesh* MannyMesh = nullptr;
-    for (const TCHAR* Candidate : MannyMeshCandidates)
-    {
-        if (UEditorAssetLibrary::DoesAssetExist(Candidate))
-        {
-            MannyMesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(Candidate));
-            if (MannyMesh)
-            {
-                break;
-            }
-        }
-    }
-    if (!TestNotNull(TEXT("mannequin fixture skeletal mesh loaded (a candidate package exists "
-                          "on this host but none loaded as a USkeletalMesh)"), MannyMesh))
+    // A live skeletal-mesh actor in the editor world: the target add_actor will possess.
+    // Fixture gate (docs/test-organization.md "Host-Dependent Fixtures"): a missing
+    // MoverExamples plugin skips; a package that exists but fails to load stays a hard
+    // failure below. Gated before the probe-sequence creation so skips don't churn a
+    // created-then-deleted /Game asset.
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
+    USkeletalMesh* MannyMesh = Cast<USkeletalMesh>(
+        UEditorAssetLibrary::LoadAsset(PwMannequinFixture::SkeletalMeshPath));
+    if (!TestNotNull(TEXT("mannequin fixture skeletal mesh loaded (the package exists "
+                          "but did not load as a USkeletalMesh)"), MannyMesh))
     {
         return false;
     }

@@ -121,8 +121,7 @@ namespace
     // editor started on.
     //
     // The mesh is /Engine/EngineMeshes/SkeletalCube rather than a mannequin: it ships with the
-    // engine, so this fixture cannot become a host-dependent skip on a project that does not
-    // carry Lyra content.
+    // engine, so this fixture cannot become a host-dependent skip.
     class FPWAnimSubjMovingFixture
     {
     public:
@@ -140,23 +139,8 @@ namespace
                 return;
             }
 
-            static const TCHAR* MeshCandidates[] = {
-                TEXT("/Engine/EngineMeshes/SkeletalCube"),
-                TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny"),
-                TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"),
-            };
-            USkeletalMesh* Mesh = nullptr;
-            for (const TCHAR* Candidate : MeshCandidates)
-            {
-                if (UEditorAssetLibrary::DoesAssetExist(Candidate))
-                {
-                    Mesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(Candidate));
-                    if (Mesh)
-                    {
-                        break;
-                    }
-                }
-            }
+            USkeletalMesh* Mesh = Cast<USkeletalMesh>(
+                UEditorAssetLibrary::LoadAsset(TEXT("/Engine/EngineMeshes/SkeletalCube")));
             if (!Mesh)
             {
                 FailureReason = TEXT("no loadable skeletal mesh (engine SkeletalCube unavailable)");

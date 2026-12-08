@@ -116,17 +116,6 @@ namespace
         return Value;
     }
 
-    const TArray<FString>& BakeCRMannequinCandidates()
-    {
-        static const TArray<FString> Candidates = {
-            TEXT("/Game/Characters/Heroes/Mannequin/Meshes/SKM_Manny.SKM_Manny"),
-            TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny"),
-            TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"),
-            TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin"),
-        };
-        return Candidates;
-    }
-
     struct FBakeCRFloatChannelState
     {
         TArray<FFrameNumber> Times;
@@ -233,9 +222,9 @@ bool FSequencerBakeControlRigRoundTripTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("sequencer.export_anim_sequence handler registered"),
         IsHandlerRegistered(TEXT("sequencer.export_anim_sequence")));
 
-    // The round trip evaluates a live skeletal mesh, which many hosts do not ship. Gated
+    // The round trip evaluates a live skeletal mesh from the MoverExamples plugin. Gated
     // before any asset is created so a skip leaves nothing behind.
-    PINWRIGHT_SKIP_IF_ALL_FIXTURES_MISSING(BakeCRMannequinCandidates());
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     FString SeqPath;
     ULevelSequence* Sequence = BakeCRCreateProbeSequence(*this, SeqPath);
@@ -262,19 +251,9 @@ bool FSequencerBakeControlRigRoundTripTest::RunTest(const FString& Parameters)
         MovieScene->GetDisplayRate(), MovieScene->GetTickResolution()).RoundToFrame();
     MovieScene->SetPlaybackRange(TRange<FFrameNumber>(RangeStartTick, RangeEndTick));
 
-    USkeletalMesh* MannyMesh = nullptr;
-    for (const FString& Candidate : BakeCRMannequinCandidates())
-    {
-        if (UEditorAssetLibrary::DoesAssetExist(Candidate))
-        {
-            MannyMesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(Candidate));
-            if (MannyMesh)
-            {
-                break;
-            }
-        }
-    }
-    // A candidate package that exists but will not load is a real regression, not a host
+    USkeletalMesh* MannyMesh = Cast<USkeletalMesh>(
+        UEditorAssetLibrary::LoadAsset(PwMannequinFixture::SkeletalMeshPath));
+    // A package that exists but will not load is a real regression, not a host
     // difference, so this is a hard failure rather than a second skip.
     if (!TestNotNull(TEXT("mannequin fixture skeletal mesh loaded"), MannyMesh))
     {

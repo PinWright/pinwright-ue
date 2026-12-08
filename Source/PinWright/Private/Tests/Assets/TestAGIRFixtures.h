@@ -9,18 +9,15 @@
 #include "Factories/AnimBlueprintFactory.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Tests/IrCore/IrTestFixture.h"
+#include "Tests/TestUtils.h"
 
 namespace AGIRTestFixtures
 {
-// The development host's own Mannequin locomotion AnimBP;
-// carries a locomotion state machine and its TargetSkeleton is SK_Mannequin.
-// (Name kept as LyraMannequinAnimBPPath so callers in other files still compile.)
-inline const TCHAR* LyraMannequinAnimBPPath =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
-inline UAnimBlueprint* LoadLyraMannequinAnimBP()
+// MoverExamples ABP_Manny: two state machines over cached poses, TargetSkeleton SK_Mannequin.
+// Callers gate with PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath).
+inline UAnimBlueprint* LoadMannequinAnimBP()
 {
-    return LoadObject<UAnimBlueprint>(nullptr, LyraMannequinAnimBPPath);
+    return LoadObject<UAnimBlueprint>(nullptr, PwMannequinFixture::AnimBPPath);
 }
 
 inline UAnimBlueprint* CreateFreshAnimBlueprint(const FString& PackagePath, USkeleton* Skeleton)

@@ -33,18 +33,15 @@ using DispatcherTestHelpers::MakeDispatcher;
 
 namespace
 {
-const TCHAR* MannequinAnimBPPathForBlendSpaceAxis =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
 // Resolve a usable skeleton the same way the sibling anim tests do: load the
-// host's Mannequin AnimBP (ABP_Manny) and reuse its TargetSkeleton. Host
-// absence is gated at the call site via PINWRIGHT_SKIP_IF_FIXTURE_MISSING, so
-// a nullptr here means the package exists but failed to load — the caller then
+// MoverExamples mannequin AnimBP and reuse its TargetSkeleton. A missing plugin
+// is gated at the call site via PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING, so a
+// nullptr here means the package exists but failed to load: the caller then
 // HARD-FAILS (a broken fixture is never a fake pass).
 USkeleton* LoadFixtureSkeletonForBlendSpaceAxis()
 {
     UAnimBlueprint* Fixture =
-        LoadObject<UAnimBlueprint>(nullptr, MannequinAnimBPPathForBlendSpaceAxis);
+        LoadObject<UAnimBlueprint>(nullptr, PwMannequinFixture::AnimBPPath);
     return Fixture ? Fixture->TargetSkeleton : nullptr;
 }
 } // namespace
@@ -55,7 +52,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCreateBlendSpaceAppliesAxisConfigTest,
 
 bool FCreateBlendSpaceAppliesAxisConfigTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(MannequinAnimBPPathForBlendSpaceAxis);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
     USkeleton* Skeleton = LoadFixtureSkeletonForBlendSpaceAxis();
     if (!TestNotNull(TEXT("Mannequin AnimBP skeleton fixture loaded"), Skeleton)) return false;
 

@@ -30,20 +30,13 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
+#include "TestAGIRFixtures.h"
 #include "Tests/TestUtils.h"
 #include "Tests/TestSkipReporting.h"
 #include "UObject/Package.h"
 
 namespace
 {
-const TCHAR* LyraMannequinAnimBPPath_LayeredBlend =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
-UAnimBlueprint* LoadLyraMannequinAnimBPForLayeredBlend()
-{
-    return LoadObject<UAnimBlueprint>(nullptr, LyraMannequinAnimBPPath_LayeredBlend);
-}
-
 UAnimBlueprint* CreateFreshAnimBlueprintForLayeredBlend(const FString& PackagePath, USkeleton* Skeleton)
 {
     FString FolderPath;
@@ -129,8 +122,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRLayeredBlendRoundTripTest,
 
 bool FAGIRLayeredBlendRoundTripTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath_LayeredBlend);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBPForLayeredBlend();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
     if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
     USkeleton* Skeleton = Fixture->TargetSkeleton;

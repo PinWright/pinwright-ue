@@ -56,12 +56,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRStateMachineStateBodyEmitsSequenceAssetRef
 
 bool FAGIRStateMachineStateBodyEmitsSequenceAssetRefsTest::RunTest(const FString& Parameters)
 {
-    // Host Mannequin AnimBP (shared path constant from TestAGIRFixtures.h) —
-    // borrowed only for its real skeleton. Host absence skips; a package that
-    // exists but fails to load is still a hard failure.
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(AGIRTestFixtures::LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadObject<UAnimBlueprint>(nullptr,
-        AGIRTestFixtures::LyraMannequinAnimBPPath);
+    // The mannequin AnimBP is borrowed only for its real skeleton. A missing
+    // MoverExamples plugin skips; a package that exists but fails to load is
+    // still a hard failure.
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
     if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
     USkeleton* Skeleton = Fixture->TargetSkeleton;

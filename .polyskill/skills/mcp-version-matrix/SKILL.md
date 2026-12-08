@@ -36,8 +36,10 @@ Invoke the **Workflow** tool with:
     with `<hostPrefix>56.uproject` and `Plugins\PinWright` inside (e.g. `PwHost55` ... `PwHost59`). Make each
     host a blank project from that engine's `TP_Blank` template, with PinWright's optional engine plugins
     (the `Plugins[]` entries of `PinWright.uplugin`) enabled so every integration sub-module compiles in,
-    and `Plugins\PinWright` a real git clone on `master`. Its `origin` may be a local bare hub repo instead
-    of GitHub; the workflow only needs `origin/master`. There is no default: a baked-in checkout path would
+    plus the engine's experimental `MoverExamples` plugin (the mannequin test fixtures load its
+    `/MoverExamples/Characters/Mannequins/...` content; UE enables its `Mover` dependencies), and
+    `Plugins\PinWright` a real git clone on `master`. Its `origin` may be a local bare hub repo instead of
+    GitHub; the workflow only needs `origin/master`. There is no default: a baked-in checkout path would
     only ever be right on one machine.
   - `engineRootTemplate` (default `C:\UE_{version}`) — engine install per version; `{version}` is substituted.
   - `protoDir` (optional) — directory holding this skill's fix protocols; defaults to the compiled copy

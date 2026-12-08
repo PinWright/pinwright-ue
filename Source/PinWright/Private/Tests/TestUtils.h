@@ -475,15 +475,14 @@ inline void PumpUntilCaptured(FTestResponseCapture& Capture, double TimeoutSecon
     }
 }
 
-// Host-dependent fixture gate. Some tests load fixture content by absolute
-// /Game/ path (the Lyra mannequin AnimBP / Skeleton / Control Rig) that only
-// certain host projects ship. When the fixture PACKAGE does not exist in this
-// host project, the test passes early with an audit-greppable FIXTURE-SKIP note
-// (grep run logs for "FIXTURE-SKIP:"). When the package exists but the
-// subsequent LoadObject fails, call sites keep their hard failure — that is a
-// real regression signal, not a host difference. Accepts an object path
-// ("/Game/Pkg/Name.Name") or a bare package path ("/Game/Pkg/Name"); use inside
-// RunTest bodies only (expands PinWrightTestSkip::SkipAssertions + `return true;`).
+// Fixture gate for content the plugin does not ship. When the fixture PACKAGE does
+// not exist (its plugin is not enabled, or the host project does not carry it), the
+// test passes early with an audit-greppable FIXTURE-SKIP note (grep run logs for
+// "FIXTURE-SKIP:"). When the package exists but the subsequent LoadObject fails,
+// call sites keep their hard failure: that is a real regression signal, not a host
+// difference. Accepts an object path ("/Game/Pkg/Name.Name") or a bare package path
+// ("/Game/Pkg/Name"); use inside RunTest bodies only (expands
+// PinWrightTestSkip::SkipAssertions + `return true;`).
 //
 // The skip goes through the shared emitter rather than AddInfo so it carries the
 // PINWRIGHT_ASSERTIONS_SKIPPED wire marker: `check_suite_log.py` counts that marker
@@ -493,7 +492,7 @@ inline void PumpUntilCaptured(FTestResponseCapture& Capture, double TimeoutSecon
 // no marker, so a host missing this fixture reported green having measured nothing.
 // The FIXTURE-SKIP: token is kept in the detail because docs/test-organization.md
 // names it as the audit token.
-#define PINWRIGHT_SKIP_IF_FIXTURE_MISSING(FixturePath) \
+#define PINWRIGHT_SKIP_IF_PACKAGE_MISSING(FixturePath, Requirement) \
     do \
     { \
         const FString PinWrightFixturePackage = \
@@ -501,40 +500,33 @@ inline void PumpUntilCaptured(FTestResponseCapture& Capture, double TimeoutSecon
         if (!FPackageName::DoesPackageExist(PinWrightFixturePackage)) \
         { \
             PinWrightTestSkip::SkipAssertions(*this, TEXT("fixture-missing"), FString::Printf( \
-                TEXT("FIXTURE-SKIP: %s not present in this host project; test requires Lyra mannequin content."), \
-                *PinWrightFixturePackage)); \
+                TEXT("FIXTURE-SKIP: %s not present; %s"), *PinWrightFixturePackage, Requirement)); \
             return true; \
         } \
     } while (false)
 
-// Candidate-list variant of PINWRIGHT_SKIP_IF_FIXTURE_MISSING for tests that probe a
-// LIST of alternative host fixtures (e.g. any of several Lyra mannequin montages).
-// Skips (FIXTURE-SKIP note + early pass) only when NONE of the candidates' packages
-// exist in this host project. When at least one package exists, the test proceeds —
-// and a subsequent LoadObject failure on an existing package stays a hard failure
-// (real regression signal, not a host difference). Accepts a TArray<FString> of
-// object paths or bare package paths; use inside RunTest bodies only.
-#define PINWRIGHT_SKIP_IF_ALL_FIXTURES_MISSING(CandidatePaths) \
-    do \
-    { \
-        bool bPinWrightAnyFixtureExists = false; \
-        for (const FString& PinWrightCandidate : CandidatePaths) \
-        { \
-            if (FPackageName::DoesPackageExist( \
-                    FPackageName::ObjectPathToPackageName(PinWrightCandidate))) \
-            { \
-                bPinWrightAnyFixtureExists = true; \
-                break; \
-            } \
-        } \
-        if (!bPinWrightAnyFixtureExists) \
-        { \
-            PinWrightTestSkip::SkipAssertions(*this, TEXT("fixture-missing"), FString::Printf( \
-                TEXT("FIXTURE-SKIP: none of the %d candidate fixture packages are present in this host project; test requires Lyra mannequin / example content."), \
-                (CandidatePaths).Num())); \
-            return true; \
-        } \
-    } while (false)
+#define PINWRIGHT_SKIP_IF_FIXTURE_MISSING(FixturePath) \
+    PINWRIGHT_SKIP_IF_PACKAGE_MISSING(FixturePath, TEXT("this host project does not carry it."))
+
+// Mannequin fixtures come only from the engine's experimental MoverExamples plugin, which
+// ships these assets at the same mount paths in UE 5.5-5.9. The host project must enable
+// MoverExamples; without it every test gated by PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING skips.
+namespace PwMannequinFixture
+{
+inline const TCHAR* AnimBPPath =
+    TEXT("/MoverExamples/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
+// Package-path form: StaticLoadObject, UEditorAssetLibrary and the mesh-path verbs resolve the
+// trailing asset name. SKM_Manny exists only in the 5.5 copy; SKM_Manny_Simple is in all.
+inline const TCHAR* SkeletalMeshPath =
+    TEXT("/MoverExamples/Characters/Mannequins/Meshes/SKM_Manny_Simple");
+inline const TCHAR* ControlRigPath =
+    TEXT("/MoverExamples/Characters/Mannequins/Rigs/CR_Mannequin_Body.CR_Mannequin_Body");
+inline const TCHAR* IdleSequencePath =
+    TEXT("/MoverExamples/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle");
+} // namespace PwMannequinFixture
+
+#define PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(FixturePath) \
+    PINWRIGHT_SKIP_IF_PACKAGE_MISSING(FixturePath, TEXT("MoverExamples plugin not enabled."))
 
 // Derives the object-path form (PackagePath.AssetName) from a package path, the
 // idiom UEditorAssetLibrary / LoadObject expect. Falls back to the bare package

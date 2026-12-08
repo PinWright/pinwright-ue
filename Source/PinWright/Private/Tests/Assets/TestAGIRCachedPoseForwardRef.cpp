@@ -33,14 +33,12 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
+#include "TestAGIRFixtures.h"
 #include "Tests/TestUtils.h"
 #include "UObject/Package.h"
 
 namespace
 {
-const TCHAR* MannequinAnimBPPath_ForwardRef =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
 // Mirrors CreateFreshAnimBlueprint in the sibling AGIR tests; redeclared
 // locally to keep this test file self-contained.
 UAnimBlueprint* CreateFreshAnimBlueprintForForwardRef(const FString& PackagePath, USkeleton* Skeleton)
@@ -94,9 +92,9 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRCachedPoseForwardRefTest,
 
 bool FAGIRCachedPoseForwardRefTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(MannequinAnimBPPath_ForwardRef);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
 
-    UAnimBlueprint* Fixture = LoadObject<UAnimBlueprint>(nullptr, MannequinAnimBPPath_ForwardRef);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
     if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
     USkeleton* Skeleton = Fixture->TargetSkeleton;

@@ -7,7 +7,7 @@
 // URigVMController directly (ground truth, not via CRIR), then decompile →
 // compile to fresh asset → decompile and assert byte-equal CRIR text.
 //
-// Test 2 (FCRIRHierarchyEmitTest): loads the project's Mannequin Control Rig
+// Test 2 (FCRIRHierarchyEmitTest): loads the MoverExamples mannequin Control Rig
 // (CR_Mannequin_Body) and asserts the rig_hierarchy block enumerates one line
 // per hierarchy element.
 #include "Misc/AutomationTest.h"
@@ -57,9 +57,6 @@ URigVMPin* CRIRTest_FindExecutePin(const URigVMNode* Node)
     return nullptr;
 #endif
 }
-
-const TCHAR* LyraMannequinControlRigPath =
-    TEXT("/Game/Characters/Mannequins/Rigs/CR_Mannequin_Body.CR_Mannequin_Body");
 
 int32 CountHierarchyLines(const FString& CRIRText)
 {
@@ -314,8 +311,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCRIRHierarchyEmitTest,
 
 bool FCRIRHierarchyEmitTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinControlRigPath);
-    UControlRigBlueprint* BP = LoadObject<UControlRigBlueprint>(nullptr, LyraMannequinControlRigPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::ControlRigPath);
+    UControlRigBlueprint* BP = LoadObject<UControlRigBlueprint>(nullptr, PwMannequinFixture::ControlRigPath);
     if (!TestNotNull(TEXT("Mannequin Control Rig fixture loaded"), BP)) return false;
 
     FCRIRDecompileResult Result = FCRIRDecompiler(BP).Decompile();

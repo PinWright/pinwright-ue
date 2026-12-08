@@ -26,8 +26,6 @@
 
 namespace
 {
-    const TCHAR* const GPhysicsPersistenceMannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny");
-
     static TStrongObjectPtr<USkeletalMesh> MakeSavedMeshCopy(
         FAutomationTestBase& Test,
         USkeletalMesh* SourceMesh,
@@ -143,16 +141,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhysicsSetupSimulationPersistsPhysicsAssetTest
 bool FPhysicsSetupSimulationPersistsPhysicsAssetTest::RunTest(const FString& /*Parameters*/)
 {
     FAutomationTestBase& Test = *this;
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(GPhysicsPersistenceMannyMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     USkeletalMesh* Mesh = Cast<USkeletalMesh>(
-        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, GPhysicsPersistenceMannyMeshPath));
-    Test.TestNotNull(TEXT("the engine Mannequin fixture loads"), Mesh);
+        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, PwMannequinFixture::SkeletalMeshPath));
+    Test.TestNotNull(TEXT("the mannequin mesh fixture loads"), Mesh);
     if (!Mesh)
     {
         return false;
     }
-    Test.TestNotNull(TEXT("SKM_Manny has render resources for physics generation"),
+    Test.TestNotNull(TEXT("mannequin mesh has render resources for physics generation"),
         Mesh->GetResourceForRendering());
     if (!Mesh->GetResourceForRendering())
     {
@@ -165,7 +163,7 @@ bool FPhysicsSetupSimulationPersistsPhysicsAssetTest::RunTest(const FString& /*P
     const FString PackagePath = FString::Printf(TEXT("%s/%s"), *SavePath, *AssetName);
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-    Payload->SetStringField(TEXT("meshPath"), GPhysicsPersistenceMannyMeshPath);
+    Payload->SetStringField(TEXT("meshPath"), PwMannequinFixture::SkeletalMeshPath);
     Payload->SetStringField(TEXT("physicsAssetName"), AssetName);
     Payload->SetStringField(TEXT("savePath"), SavePath);
     Payload->SetBoolField(TEXT("assignToMesh"), false);
@@ -182,16 +180,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSkeletonCreatePhysicsAssetPersistsPhysicsAsset
 bool FSkeletonCreatePhysicsAssetPersistsPhysicsAssetTest::RunTest(const FString& /*Parameters*/)
 {
     FAutomationTestBase& Test = *this;
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(GPhysicsPersistenceMannyMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     USkeletalMesh* Mesh = Cast<USkeletalMesh>(
-        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, GPhysicsPersistenceMannyMeshPath));
-    Test.TestNotNull(TEXT("the engine Mannequin fixture loads"), Mesh);
+        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, PwMannequinFixture::SkeletalMeshPath));
+    Test.TestNotNull(TEXT("the mannequin mesh fixture loads"), Mesh);
     if (!Mesh)
     {
         return false;
     }
-    Test.TestNotNull(TEXT("SKM_Manny has render resources for physics generation"),
+    Test.TestNotNull(TEXT("mannequin mesh has render resources for physics generation"),
         Mesh->GetResourceForRendering());
     if (!Mesh->GetResourceForRendering())
     {
@@ -202,7 +200,7 @@ bool FSkeletonCreatePhysicsAssetPersistsPhysicsAssetTest::RunTest(const FString&
     const FString OutputPath = FString::Printf(
         TEXT("/Game/PinWrightTests/__PW_GatewayTests/PhysSkeletonPersist_%s"), *Guid);
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-    Payload->SetStringField(TEXT("skeletalMeshPath"), GPhysicsPersistenceMannyMeshPath);
+    Payload->SetStringField(TEXT("skeletalMeshPath"), PwMannequinFixture::SkeletalMeshPath);
     Payload->SetStringField(TEXT("outputPath"), OutputPath);
     Payload->SetBoolField(TEXT("save"), true);
 
@@ -218,13 +216,13 @@ bool FPhysicsSetupSimulationAssignedAssetSurvivesReloadTest::RunTest(
     const FString& /*Parameters*/)
 {
     FAutomationTestBase& Test = *this;
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(GPhysicsPersistenceMannyMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     USkeletalMesh* SourceMesh = Cast<USkeletalMesh>(
-        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, GPhysicsPersistenceMannyMeshPath));
-    Test.TestNotNull(TEXT("the engine Mannequin fixture loads"), SourceMesh);
+        StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, PwMannequinFixture::SkeletalMeshPath));
+    Test.TestNotNull(TEXT("the mannequin mesh fixture loads"), SourceMesh);
     if (!SourceMesh || !Test.TestNotNull(
-        TEXT("SKM_Manny has render resources for physics generation"),
+        TEXT("mannequin mesh has render resources for physics generation"),
         SourceMesh->GetResourceForRendering()))
     {
         return false;

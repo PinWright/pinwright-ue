@@ -730,31 +730,11 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSequencerControlRigClipEditWorkflowTest,
 
 bool FSequencerControlRigClipEditWorkflowTest::RunTest(const FString& Parameters)
 {
-    const TArray<FString> MeshCandidates = {
-        TEXT("/Game/Characters/Heroes/Mannequin/Meshes/SKM_Manny"),
-        TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny"),
-    };
-    const TArray<FString> AnimCandidates = {
-        TEXT("/Game/Characters/Heroes/Mannequin/Animations/Locomotion/Rifle/MM_Rifle_Idle_Hipfire"),
-        TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Idle"),
-    };
-    PINWRIGHT_SKIP_IF_ALL_FIXTURES_MISSING(MeshCandidates);
-    PINWRIGHT_SKIP_IF_ALL_FIXTURES_MISSING(AnimCandidates);
-    USkeletalMesh* Mesh = nullptr;
-    for (const FString& Path : MeshCandidates)
-    {
-        Mesh = Mesh ? Mesh : Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(Path));
-    }
-    FString AnimPath;
-    UAnimSequence* Anim = nullptr;
-    for (const FString& Path : AnimCandidates)
-    {
-        if (!Anim && FPackageName::DoesPackageExist(Path))
-        {
-            Anim = Cast<UAnimSequence>(UEditorAssetLibrary::LoadAsset(Path));
-            AnimPath = Path;
-        }
-    }
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::IdleSequencePath);
+    USkeletalMesh* Mesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(PwMannequinFixture::SkeletalMeshPath));
+    const FString AnimPath = FPackageName::ObjectPathToPackageName(FString(PwMannequinFixture::IdleSequencePath));
+    UAnimSequence* Anim = Cast<UAnimSequence>(UEditorAssetLibrary::LoadAsset(AnimPath));
     if (!TestNotNull(TEXT("mannequin mesh loads"), Mesh) || !TestNotNull(TEXT("source AnimSequence loads"), Anim))
     {
         return false;

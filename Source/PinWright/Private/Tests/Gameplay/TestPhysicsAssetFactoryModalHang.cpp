@@ -34,24 +34,20 @@
 
 namespace
 {
-    // The mesh the ticket repro hung on. Package-path form (StaticLoadObject /
-    // UEditorAssetLibrary resolve the trailing asset name).
-    const TCHAR* const GMannyMeshPath = TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny");
-
-    // Loads the Manny skeletal mesh fixture and confirms it carries the render resources
+    // Loads the mannequin skeletal mesh fixture and confirms it carries the render resources
     // FPhysicsAssetUtils::CreateFromSkeletalMesh requires (it check()s GetResourceForRendering
-    // internally). Callers gate host absence with PINWRIGHT_SKIP_IF_FIXTURE_MISSING before
+    // internally). Callers gate plugin absence with PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING before
     // calling this, so by the time we load here the package exists — a load failure or a mesh
     // stripped of render data is a hard FAILURE (a broken content baseline can't mask a
     // reverted fix). Under the mandated -RenderOffScreen run a real RHI builds these resources.
     static USkeletalMesh* PhysAssetModalHang_LoadRenderableManny(FAutomationTestBase& Test)
     {
         USkeletalMesh* Mesh = Cast<USkeletalMesh>(
-            StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, GMannyMeshPath));
-        Test.TestNotNull(TEXT("the engine Mannequin fixture loads"), Mesh);
+            StaticLoadObject(USkeletalMesh::StaticClass(), nullptr, PwMannequinFixture::SkeletalMeshPath));
+        Test.TestNotNull(TEXT("the mannequin mesh fixture loads"), Mesh);
         if (Mesh)
         {
-            Test.TestNotNull(TEXT("SKM_Manny has render resources for physics generation"),
+            Test.TestNotNull(TEXT("mannequin mesh has render resources for physics generation"),
                 Mesh->GetResourceForRendering());
         }
         return Mesh;
@@ -67,7 +63,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPhysicsSetupSimulationMeshBackedCreatesBodiesH
 
 bool FPhysicsSetupSimulationMeshBackedCreatesBodiesHeadlessTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(GMannyMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     USkeletalMesh* Mesh = PhysAssetModalHang_LoadRenderableManny(*this);
     if (!Mesh || !Mesh->GetResourceForRendering())
@@ -82,7 +78,7 @@ bool FPhysicsSetupSimulationMeshBackedCreatesBodiesHeadlessTest::RunTest(const F
     ON_SCOPE_EXIT { CleanupTestAsset(PackagePath); };
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-    Payload->SetStringField(TEXT("meshPath"), GMannyMeshPath);
+    Payload->SetStringField(TEXT("meshPath"), PwMannequinFixture::SkeletalMeshPath);
     Payload->SetStringField(TEXT("physicsAssetName"), AssetName);
     Payload->SetStringField(TEXT("savePath"), SavePath);
     Payload->SetBoolField(TEXT("assignToMesh"), false);
@@ -124,14 +120,14 @@ bool FPhysicsSetupSimulationMeshBackedCreatesBodiesHeadlessTest::RunTest(const F
 
 // skeleton.create_physics_asset (mesh-backed): same guarantee via the sibling verb, which
 // reports bodyCount directly. McpSafeAssetSave only marks the mesh dirty (no disk write),
-// so the shared SKM_Manny content is not mutated on disk.
+// so the shared mannequin content is not mutated on disk.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCreatePhysicsAssetMeshBackedCreatesBodiesHeadlessTest,
     "PinWright.skeleton.create_physics_asset.MeshBackedCreatesBodiesHeadless",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FCreatePhysicsAssetMeshBackedCreatesBodiesHeadlessTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(GMannyMeshPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     USkeletalMesh* Mesh = PhysAssetModalHang_LoadRenderableManny(*this);
     if (!Mesh || !Mesh->GetResourceForRendering())
@@ -144,7 +140,7 @@ bool FCreatePhysicsAssetMeshBackedCreatesBodiesHeadlessTest::RunTest(const FStri
     ON_SCOPE_EXIT { CleanupTestAsset(OutputPath); };
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-    Payload->SetStringField(TEXT("skeletalMeshPath"), GMannyMeshPath);
+    Payload->SetStringField(TEXT("skeletalMeshPath"), PwMannequinFixture::SkeletalMeshPath);
     Payload->SetStringField(TEXT("outputPath"), OutputPath);
     Payload->SetBoolField(TEXT("save"), false);
 

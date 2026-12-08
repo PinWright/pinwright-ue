@@ -31,19 +31,12 @@
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/Guid.h"
 #include "Misc/ScopeExit.h"
+#include "TestAGIRFixtures.h"
 #include "Tests/TestUtils.h"
 #include "UObject/Package.h"
 
 namespace
 {
-const TCHAR* LyraMannequinAnimBPPath_CustomTransition =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
-UAnimBlueprint* LoadLyraMannequinAnimBPForCustomTransition()
-{
-    return LoadObject<UAnimBlueprint>(nullptr, LyraMannequinAnimBPPath_CustomTransition);
-}
-
 // Local mirror of CreateFreshAnimBlueprint (TestAnimGraphHandlers.cpp:105-130)
 // so the test file stays self-contained.
 UAnimBlueprint* CreateFreshAnimBlueprintForCustomTransition(const FString& PackagePath, USkeleton* Skeleton)
@@ -112,8 +105,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRCustomTransitionRoundTripTest,
 
 bool FAGIRCustomTransitionRoundTripTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath_CustomTransition);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBPForCustomTransition();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
     if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
     USkeleton* Skeleton = Fixture->TargetSkeleton;

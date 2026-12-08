@@ -3,7 +3,7 @@
 // Phase 2 round-trip + decompile tests for AGIR (AnimGraph IR).
 //
 // Mirrors TestMGIRCompositeInline / TestMaterialHandlers patterns:
-// - Lyra mannequin AnimBP fixture for end-to-end decompile / dump aspect tests
+// - MoverExamples mannequin AnimBP fixture for end-to-end decompile / dump aspect tests
 // - Tokenizer + grammar smoke test exercises every AGIR opcode keyword
 // - Parser smoke test confirms that decompile text round-trips through the parser
 // - Dispatcher round-trip exercises the `anim.decompile_agir` RPC contract
@@ -68,24 +68,12 @@
 #include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "TestAGIRFixtures.h"
 #include "Tests/TestUtils.h"
 #include "UObject/Package.h"
 
 namespace
 {
-// Host Mannequin locomotion AnimBP — Lyra mannequin content that not every host
-// project ships (many hosts delete it), so every consuming test gates on
-// PINWRIGHT_SKIP_IF_FIXTURE_MISSING before loading. Where present it carries a
-// locomotion state machine, so positive assertions on `state_machine` content
-// are safe. (Constant name kept for source compatibility with other test files.)
-const TCHAR* LyraMannequinAnimBPPath =
-    TEXT("/Game/Characters/Mannequins/Animations/ABP_Manny.ABP_Manny");
-
-UAnimBlueprint* LoadLyraMannequinAnimBP()
-{
-    return LoadObject<UAnimBlueprint>(nullptr, LyraMannequinAnimBPPath);
-}
-
 struct FAgirDispatchResult
 {
     bool bCompletionFired = false;
@@ -177,63 +165,34 @@ UAnimBlueprint* CreateFreshAnimBlueprint(const FString& PackagePath, USkeleton* 
     return NewBP;
 }
 
+// MoverExamples MM_Idle shares SK_Mannequin with the ABP_Manny fixture; nullptr when it does
+// not load or is not compatible with Skeleton.
 UAnimSequence* FindCompatibleAnimSequenceForSkeleton(USkeleton* Skeleton, FString& OutSequencePath)
 {
-    if (!Skeleton)
+    UAnimSequence* Sequence = LoadObject<UAnimSequence>(nullptr, PwMannequinFixture::IdleSequencePath);
+    if (!Skeleton || !Sequence || !Sequence->GetSkeleton()
+        || !Sequence->GetSkeleton()->IsCompatibleForEditor(Skeleton))
     {
         return nullptr;
     }
-
-    static const TCHAR* const Candidates[] = {
-        TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Idle.MM_Idle"),
-        TEXT("/Game/Characters/Mannequins/Animations/Manny/MM_Run_Fwd.MM_Run_Fwd"),
-    };
-    for (const TCHAR* Candidate : Candidates)
-    {
-        UAnimSequence* CandidateSequence = LoadObject<UAnimSequence>(nullptr, Candidate);
-        if (CandidateSequence && CandidateSequence->GetSkeleton() &&
-            CandidateSequence->GetSkeleton()->IsCompatibleForEditor(Skeleton))
-        {
-            OutSequencePath = Candidate;
-            return CandidateSequence;
-        }
-    }
-
-    FAssetRegistryModule& ARM = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry"));
-    FARFilter Filter;
-    Filter.ClassPaths.Add(UAnimSequence::StaticClass()->GetClassPathName());
-    Filter.PackagePaths.Add(FName(TEXT("/Game")));
-    Filter.bRecursivePaths = true;
-    TArray<FAssetData> Found;
-    ARM.Get().GetAssets(Filter, Found);
-    for (const FAssetData& AD : Found)
-    {
-        UAnimSequence* CandidateSequence = Cast<UAnimSequence>(AD.GetAsset());
-        if (CandidateSequence && CandidateSequence->GetSkeleton() &&
-            CandidateSequence->GetSkeleton()->IsCompatibleForEditor(Skeleton))
-        {
-            OutSequencePath = AD.GetObjectPathString();
-            return CandidateSequence;
-        }
-    }
-
-    return nullptr;
+    OutSequencePath = PwMannequinFixture::IdleSequencePath;
+    return Sequence;
 }
 } // namespace
 
 // ============================================================================
-// FAGIRDecompiler smoke: Lyra mannequin AnimBP decompiles to non-empty AGIR
+// FAGIRDecompiler smoke: the mannequin AnimBP decompiles to non-empty AGIR
 // text containing at least one `state_machine` block.
 // ============================================================================
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRDecompilerLyraMannequinBaseTest,
-    "PinWright.anim.agir.DecompilerLyraMannequinBase",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRDecompilerMannequinBaseTest,
+    "PinWright.anim.agir.DecompilerMannequinBase",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
-bool FAGIRDecompilerLyraMannequinBaseTest::RunTest(const FString& Parameters)
+bool FAGIRDecompilerMannequinBaseTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* AnimBP = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* AnimBP = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), AnimBP))
     {
         return false;
@@ -264,8 +223,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRParserParsesEmittedTextTest,
 
 bool FAGIRParserParsesEmittedTextTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* AnimBP = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* AnimBP = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), AnimBP))
     {
         return false;
@@ -355,7 +314,7 @@ bool FAGIRGrammarOpcodeKeywordsTest::RunTest(const FString& Parameters)
 }
 
 // ============================================================================
-// AssetDumpHandler.AnimBlueprint dump aspect: dumping Lyra mannequin AnimBP
+// AssetDumpHandler.AnimBlueprint dump aspect: dumping the mannequin AnimBP
 // produces both `anim_graph.json` and `agir.txt`, both with non-empty content.
 //
 // Counterfactual: reverting `AddStringFile(DumpFileNames::Agir, ...)` in
@@ -377,9 +336,9 @@ bool FAGIRDumpAspectIntegrationTest::RunTest(const FString& Parameters)
         IFileManager::Get().DeleteDirectory(*TestRoot, false, true);
     };
 
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
     AssetDumpHandler::FDumpSingleResult Result =
-        AssetDumpHandler::DumpSingleAsset(LyraMannequinAnimBPPath, TestRoot, /*bDiff=*/false);
+        AssetDumpHandler::DumpSingleAsset(PwMannequinFixture::AnimBPPath, TestRoot, /*bDiff=*/false);
 
     if (!TestTrue(FString::Printf(
             TEXT("Mannequin AnimBP dump succeeds (errorCode='%s': %s)"),
@@ -444,15 +403,15 @@ bool FAGIRDecompileRPCHandlerTest::RunTest(const FString& Parameters)
         return false;
     }
 
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* AnimBP = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* AnimBP = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), AnimBP))
     {
         return false;
     }
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
-    Payload->SetStringField(TEXT("assetPath"), LyraMannequinAnimBPPath);
+    Payload->SetStringField(TEXT("assetPath"), PwMannequinFixture::AnimBPPath);
 
     const FAgirDispatchResult Dispatch = DispatchAnimDecompileViaDispatcher(
         TEXT("req-agir-decompile-ok"), Payload);
@@ -468,7 +427,7 @@ bool FAGIRDecompileRPCHandlerTest::RunTest(const FString& Parameters)
     FString EchoedAssetPath;
     TestTrue(TEXT("response contains 'assetPath'"),
         Dispatch.Result->TryGetStringField(TEXT("assetPath"), EchoedAssetPath));
-    TestEqual(TEXT("response echoes input assetPath"), EchoedAssetPath, FString(LyraMannequinAnimBPPath));
+    TestEqual(TEXT("response echoes input assetPath"), EchoedAssetPath, FString(PwMannequinFixture::AnimBPPath));
 
     FString DecompiledText;
     TestTrue(TEXT("response contains 'text'"),
@@ -571,8 +530,8 @@ bool FAGIRRoundTripFlatGraphTest::RunTest(const FString& Parameters)
     // Borrow the Mannequin AnimBP's skeleton so the fresh source/target AnimBPs
     // are valid. Host absence is gated below; a package that exists but fails
     // to load is still a hard failure, not a skip.
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -680,9 +639,9 @@ bool FAGIRRoundTripFlatGraphTest::RunTest(const FString& Parameters)
 }
 
 // ============================================================================
-// Phase 3 round-trip: Lyra mannequin AnimBP -> AGIR -> fresh target with the
+// Phase 3 round-trip: the mannequin AnimBP -> AGIR -> fresh target with the
 // same skeleton. Assert state-machine count and total transition count
-// round-trip. Skips if the Lyra fixture is not loadable.
+// round-trip. Skips when the MoverExamples plugin is not enabled.
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRRoundTripStateMachineTest,
@@ -691,8 +650,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRRoundTripStateMachineTest,
 
 bool FAGIRRoundTripStateMachineTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* SourceBP = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* SourceBP = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), SourceBP))
     {
         return false;
@@ -733,7 +692,7 @@ bool FAGIRRoundTripStateMachineTest::RunTest(const FString& Parameters)
     int32 SourceTransitions = 0;
     CountStateMachinesAndTransitions(SourceBP, SourceMachines, SourceTransitions);
 
-    // ABP_Manny carries a locomotion state machine, so a zero count is a real
+    // ABP_Manny carries locomotion state machines, so a zero count is a real
     // regression (either the fixture changed or state-machine discovery broke).
     if (!TestTrue(TEXT("Mannequin AnimBP has at least one state machine"), SourceMachines > 0))
     {
@@ -741,7 +700,7 @@ bool FAGIRRoundTripStateMachineTest::RunTest(const FString& Parameters)
     }
 
     FAGIRDecompileResult DecompileResult = FAGIRDecompiler(SourceBP).Decompile();
-    TestTrue(TEXT("decompile of Lyra mannequin succeeds"), DecompileResult.bSuccess);
+    TestTrue(TEXT("decompile of the mannequin AnimBP succeeds"), DecompileResult.bSuccess);
     if (!DecompileResult.bSuccess || DecompileResult.AGIRText.IsEmpty())
     {
         return false;
@@ -772,7 +731,7 @@ bool FAGIRRoundTripStateMachineTest::RunTest(const FString& Parameters)
     // All seven Phase 3 cliff families (blend_space, layered_blend, custom
     // transitions, linked_anim, linked_input_pose, save/use_cached_pose) now
     // round-trip, so the previous AGIR_SUBGRAPH_NOT_SUPPORTED tolerance is gone:
-    // any compile failure against the Lyra mannequin fixture is a real regression.
+    // any compile failure against the mannequin fixture is a real regression.
     FAGIRCompileResult CompileResult = FAGIRCompiler::Compile(DecompileResult.AGIRText, Options);
     if (!CompileResult.bSuccess)
     {
@@ -794,10 +753,9 @@ bool FAGIRRoundTripStateMachineTest::RunTest(const FString& Parameters)
 // Regression (B-agir-state-machine-output-pose-unbound): an AnimBP whose
 // top-level AnimGraph output IS a single state machine — the most ordinary
 // locomotion-AnimBP shape — must survive the verbatim decompile -> compile
-// round-trip. The Lyra-mannequin round-trip above never exercises this: its
-// output is fronted by cached poses, so its top-level `output` ref points at a
-// `%save_cached_pose_*` symbol (which carries an explicit `%n = ` binding),
-// never at a bare `%state_machine_0`. The decompiler emits the state machine
+// round-trip. The mannequin round-trip above does not pin this shape: its
+// output is fronted by other pose nodes, so its top-level `output` ref is not
+// a bare `%state_machine_0`. The decompiler emits the state machine
 // with the unassigned name-token opener (no `%n = `), so before the fix the
 // compiler never registered it in Symbols and the consuming `output
 // %state_machine_0` line failed with AGIR_SYMBOL_NOT_FOUND. This test fails if
@@ -811,8 +769,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRRoundTripTopLevelStateMachineOutputTest,
 
 bool FAGIRRoundTripTopLevelStateMachineOutputTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -961,8 +919,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAGIRSymbolNotFoundCarriesRoundTripHintTest,
 
 bool FAGIRSymbolNotFoundCarriesRoundTripHintTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1058,8 +1016,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringSetGraphPinExposedTest,
 
 bool FAnimAuthoringSetGraphPinExposedTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1173,8 +1131,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringBindPlayerAssetTest,
 
 bool FAnimAuthoringBindPlayerAssetTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1275,8 +1233,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringSetSyncGroupTest,
 
 bool FAnimAuthoringSetSyncGroupTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1394,8 +1352,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringNodeNameAmbiguityTest,
 
 bool FAnimAuthoringNodeNameAmbiguityTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1577,8 +1535,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringAddSkeletalControlIkHelpersTest,
 
 bool FAnimAuthoringAddSkeletalControlIkHelpersTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1778,8 +1736,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringSetGraphNodeValueNestedFieldTest,
 
 bool FAnimAuthoringSetGraphNodeValueNestedFieldTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -1901,8 +1859,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringAddGraphNodeGenericTest,
 
 bool FAnimAuthoringAddGraphNodeGenericTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -2066,8 +2024,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringSetLayeredBlendLayersTest,
 
 bool FAnimAuthoringSetLayeredBlendLayersTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -2202,8 +2160,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAnimAuthoringStateMachineInternalsTest,
 
 bool FAnimAuthoringStateMachineInternalsTest::RunTest(const FString& Parameters)
 {
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;
@@ -2696,8 +2654,8 @@ bool FAnimAuthoringCreateAnimBlueprintDuplicateNameNoCrashTest::RunTest(const FS
 
     // Borrow the Mannequin AnimBP's skeleton so the create call gets past
     // SKELETON_NOT_FOUND and reaches the factory path the guard protects.
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = LoadLyraMannequinAnimBP();
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture))
     {
         return false;

@@ -104,9 +104,9 @@ bool FAGIRPinBindingsVariableGetRoundTripTest::RunTest(const FString& Parameters
 {
     using namespace AGIRPinBindingTestHelpers;
 
-    // Host Mannequin AnimBP borrowed only for a real skeleton; absence skips.
-    PINWRIGHT_SKIP_IF_FIXTURE_MISSING(AGIRTestFixtures::LyraMannequinAnimBPPath);
-    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadLyraMannequinAnimBP();
+    // Mannequin AnimBP borrowed only for a real skeleton; a missing MoverExamples plugin skips.
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::AnimBPPath);
+    UAnimBlueprint* Fixture = AGIRTestFixtures::LoadMannequinAnimBP();
     if (!TestNotNull(TEXT("Mannequin AnimBP fixture loaded"), Fixture)) return false;
     if (!TestNotNull(TEXT("fixture has TargetSkeleton"), Fixture->TargetSkeleton.Get())) return false;
     USkeleton* Skeleton = Fixture->TargetSkeleton;

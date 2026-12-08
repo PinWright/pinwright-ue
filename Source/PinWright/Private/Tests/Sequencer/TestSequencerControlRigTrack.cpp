@@ -183,19 +183,13 @@ bool FSequencerControlRigTrackRoundTripTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("sequencer.get_control_value handler registered"),
         IsHandlerRegistered(TEXT("sequencer.get_control_value")));
 
-    // Host-dependent fixture gate: the acceptance round-trip below binds a Lyra
-    // mannequin skeletal mesh so the FK Control Rig can generate per-bone controls,
-    // and many hosts do not ship mannequin content. Skip (after the
+    // Fixture gate: the acceptance round-trip below binds the MoverExamples mannequin
+    // skeletal mesh so the FK Control Rig can generate per-bone controls. Skip (after the
     // registration assertions above, which are host-independent) with the
-    // audit-greppable FIXTURE-SKIP note; a candidate package that exists but fails
+    // audit-greppable FIXTURE-SKIP note; a package that exists but fails
     // to load still hard-fails at the TestNotNull below. Gated before sequence
     // creation so a skip leaves no probe asset behind.
-    const TArray<FString> MannyMeshCandidates = {
-        TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny"),
-        TEXT("/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple"),
-        TEXT("/Game/Characters/Mannequins/Meshes/SK_Mannequin"),
-    };
-    PINWRIGHT_SKIP_IF_ALL_FIXTURES_MISSING(MannyMeshCandidates);
+    PINWRIGHT_SKIP_IF_MANNEQUIN_MISSING(PwMannequinFixture::SkeletalMeshPath);
 
     // Acceptance round-trip: add a CR track to a skeletal-mesh binding, key a control
     // at two frames, read it back. Only reachable once the handlers exist; pre-fix the
@@ -222,22 +216,12 @@ bool FSequencerControlRigTrackRoundTripTest::RunTest(const FString& Parameters)
     MovieScene->SetTickResolutionDirectly(FFrameRate(24000, 1));
     MovieScene->SetDisplayRate(FFrameRate(24, 1));
 
-    // Bind the possessable to a LIVE SK_Mannequin actor spawned in the editor world so
+    // Bind the possessable to a LIVE mannequin actor spawned in the editor world so
     // the FK Control Rig can generate its per-bone controls from a real reference
     // skeleton (an FK rig on an unbound possessable has zero controls — the red test's
     // own note above invites this fixture). The actor is destroyed on any exit.
-    USkeletalMesh* MannyMesh = nullptr;
-    for (const FString& Candidate : MannyMeshCandidates)
-    {
-        if (UEditorAssetLibrary::DoesAssetExist(Candidate))
-        {
-            MannyMesh = Cast<USkeletalMesh>(UEditorAssetLibrary::LoadAsset(Candidate));
-            if (MannyMesh)
-            {
-                break;
-            }
-        }
-    }
+    USkeletalMesh* MannyMesh = Cast<USkeletalMesh>(
+        UEditorAssetLibrary::LoadAsset(PwMannequinFixture::SkeletalMeshPath));
     if (!TestNotNull(TEXT("mannequin fixture skeletal mesh loaded"), MannyMesh))
     {
         CleanupTestAsset(FullPath);
@@ -253,7 +237,7 @@ bool FSequencerControlRigTrackRoundTripTest::RunTest(const FString& Parameters)
         *FGuid::NewGuid().ToString(EGuidFormats::Digits));
     ASkeletalMeshActor* MannyActor = SpawnActorInActiveWorld<ASkeletalMeshActor>(
         ASkeletalMeshActor::StaticClass(), FVector::ZeroVector, FRotator::ZeroRotator, MannyLabel);
-    if (!TestNotNull(TEXT("SK_Mannequin actor spawned"), MannyActor))
+    if (!TestNotNull(TEXT("mannequin actor spawned"), MannyActor))
     {
         CleanupTestAsset(FullPath);
         return true;

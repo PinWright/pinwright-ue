@@ -49,7 +49,8 @@ const EMIT_FAB_ZIPS = opts.emitFabZips !== false;
 
 // One host project per engine version, laid out as <hostsRoot>\<hostPrefix><nn> with a matching
 // <hostPrefix><nn>.uproject inside (a blank project from the engine's TP_Blank template with
-// PinWright's optional engine plugins enabled, so every integration sub-module compiles in). Both are mandatory: there is no canonical
+// PinWright's optional engine plugins enabled, so every integration sub-module compiles in, plus
+// MoverExamples, whose mannequin content the test fixtures load). Both are mandatory: there is no canonical
 // location, so a baked-in checkout path would only ever be right on one machine.
 const HOSTS_ROOT = opts.hostsRoot;
 const HOST_PREFIX = opts.hostPrefix;
