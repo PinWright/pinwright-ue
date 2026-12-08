@@ -801,11 +801,13 @@ bool FSequencerControlRigClipEditWorkflowTest::RunTest(const FString& Parameters
     TSharedPtr<FJsonObject> Target = MakeShared<FJsonObject>();
     Target->SetStringField(TEXT("sequence"), SeqPath);
     Target->SetStringField(TEXT("binding"), BindingId);
+#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
     if (!ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence())
     {
-        // See TestSequencerBakeControlRig.cpp: the engine bake logs this once with no Sequencer open.
+        // See TestSequencerBakeControlRig.cpp: before 5.9 the engine bake logs this once with no Sequencer open.
         AddExpectedErrorPlain(TEXT("Can not open Sequencer for the LevelSequence None"), EAutomationExpectedErrorFlags::Contains, 1);
     }
+#endif
     if (!Call(TEXT("sequencer.bake_to_controlrig"), Target))
     {
         return false;

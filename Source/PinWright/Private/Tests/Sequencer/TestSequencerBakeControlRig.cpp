@@ -14,7 +14,8 @@
 // GetSequencerFromAsset() for an open Level Sequence editor before choosing its player, and that
 // helper logs `LogControlRig Error: Can not open Sequencer for the LevelSequence None` whenever
 // none is open. The bake then takes the transient-ULevelSequencePlayer path and succeeds. The
-// round-trip test declares that line exactly once, only when no Level Sequence is current; every
+// round-trip test declares that line exactly once, only when no Level Sequence is current and
+// only before UE 5.9 (5.9's helper returns null silently with no current Level Sequence); every
 // other test here is log-clean and suppresses nothing.
 #include "Misc/AutomationTest.h"
 #include "Tests/AutomationSuiteMaintenance.h"
@@ -290,11 +291,13 @@ bool FSequencerBakeControlRigRoundTripTest::RunTest(const FString& Parameters)
     FTestResponseCapture BakeCapture;
     // See the file header: with no Level Sequence editor open, the engine's
     // GetSequencerFromAsset logs exactly this once per bake before taking the player path.
+#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
     if (!ULevelSequenceEditorBlueprintLibrary::GetCurrentLevelSequence())
     {
         AddExpectedErrorPlain(TEXT("Can not open Sequencer for the LevelSequence None"),
             EAutomationExpectedErrorFlags::Contains, 1);
     }
+#endif
     TestTrue(TEXT("sequencer.bake_to_controlrig invoked (handler present)"),
         InvokeHandlerWithCapture(TEXT("sequencer.bake_to_controlrig"), BakePayload, BakeCapture));
     if (!TestTrue(TEXT("bake_to_controlrig reported success"), BakeCapture.bSuccess))
