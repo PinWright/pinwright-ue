@@ -40,7 +40,7 @@ namespace PwInsightsTestTrace
     }
 
     // Analysing this editor's own trace on UE 5.6, TraceServices' GPU profiler analyzer reports the
-    // RHI's interleaved GPU timestamps at Error ("[GPU] WORK BEGIN ... !!!" per event, then
+    // RHI's interleaved GPU timestamps at Error ("[GPU] WORK|BREADCRUMB BEGIN|END ... !!!" per event, then
     // "[GpuProfiler] Number of interleaved ..."); 5.7 logs those summaries at Warning
     // (GpuProfilerTraceAnalysis.cpp). How many appear depends on GPU timing, including none, so
     // the declaration accepts any count. Exact lines only - any other Error still fails the test.
@@ -48,6 +48,7 @@ namespace PwInsightsTestTrace
     {
 #if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION == 6
         Test.AddExpectedErrorPlain(TEXT("[GPU] WORK "), EAutomationExpectedErrorFlags::Contains, -1);
+        Test.AddExpectedErrorPlain(TEXT("[GPU] BREADCRUMB "), EAutomationExpectedErrorFlags::Contains, -1);
         Test.AddExpectedErrorPlain(TEXT("[GpuProfiler] Number of interleaved"),
             EAutomationExpectedErrorFlags::Contains, -1);
 #endif
