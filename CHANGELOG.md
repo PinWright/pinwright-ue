@@ -34,6 +34,12 @@
   `blueprint.compile_bpir` transaction filled, still held them; the next GC cleared the class's
   CDO pointer and the one after crashed on the CDO. Teardown now resets the undo buffer whenever it
   discards a Blueprint, as engine asset deletion does.
+- Fixed: `PinWright.drive.click_after_gamepad_key.ReturnsCommonInputToMouse` and
+  `PinWright.drive.click_occlusion.OsInputOwnWindowIsRefused` no longer fail on a Linux host where
+  another X client (a remote-desktop server) holds a standing pointer grab. Like the other drive
+  grab tests, they skip with `x-grab-already-held`: the first when the grab probe finds the
+  pointer grabbed before PIE starts, the second when os_input refuses with `POINTER_GRABBED` for a
+  grab this editor does not hold.
 
 ## 1.1.0
 

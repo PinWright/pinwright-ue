@@ -537,6 +537,15 @@ bool FDriveClickOsInputOwnWindowIsRefusedTest::RunTest(const FString& Parameters
             return false;
         }
         const FTestResponseCapture& Capture = *Fixture->Capture;
+        // The pointer-grab gate runs before the occlusion gates, so a foreign grab refuses first.
+        FDriveOsInput::FGrabState Grabs;
+        if (Capture.ErrorCode == TEXT("POINTER_GRABBED") && FDriveOsInput::ProbeGrabs(Grabs)
+            && Grabs.bPointerGrabbed && !Grabs.bHeldByThisEditor.Get(true))
+        {
+            PinWrightTestSkip::SkipAssertions(*this, TEXT("x-grab-already-held"),
+                FString::Printf(TEXT("another X client holds a pointer grab on this display, so os_input refused before the occlusion gate: %s"), *Capture.Message));
+            return true;
+        }
         TestFalse(TEXT("an os_input click on a covered target is not reported as a success"), Capture.bSuccess);
         TestEqual(TEXT("the refusal is TARGET_OCCLUDED"), Capture.ErrorCode, FString(TEXT("TARGET_OCCLUDED")));
         TestEqual(TEXT("the covered button never received the click"), *Fixture->Clicks, 0);

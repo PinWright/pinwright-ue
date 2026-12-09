@@ -16,6 +16,7 @@
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/Drive/DriveInput.h"
 #include "Handlers/Drive/DriveLiveResolver.h"
+#include "Handlers/Drive/DriveOsInput.h"
 #include "Handlers/Drive/DriveTypes.h"
 
 #include "Blueprint/UserWidget.h"
@@ -422,6 +423,15 @@ bool FDriveClickAfterGamepadKeyTest::RunTest(const FString& Parameters)
     {
         PinWrightTestSkip::SkipAssertions(*this, TEXT("level_viewport_unavailable"),
             TEXT("PIE in the level viewport requires an active level viewport."));
+        return true;
+    }
+    // Another X client's pointer grab (a remote-desktop server) diverts the real pointer the
+    // Slate cursor is synced to, and the click after the gamepad key misses the probe.
+    FDriveOsInput::FGrabState Grabs;
+    if (FDriveOsInput::ProbeGrabs(Grabs) && Grabs.bPointerGrabbed)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("x-grab-already-held"),
+            TEXT("another X client already holds a pointer grab on this display, so the synced OS cursor cannot follow the clicks."));
         return true;
     }
 
