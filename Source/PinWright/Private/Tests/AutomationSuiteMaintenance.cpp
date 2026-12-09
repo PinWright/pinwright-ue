@@ -234,14 +234,12 @@ namespace
         UAssetEditorSubsystem* AssetEditors =
             GEditor ? GEditor->GetEditorSubsystem<UAssetEditorSubsystem>() : nullptr;
         FBlueprintActionDatabase* ActionDatabase = FBlueprintActionDatabase::TryGet();
-        bool bReferencedByUndoBuffer = false;
         for (UBlueprint* Blueprint : Leaked)
         {
             if (AssetEditors && AssetEditors->FindEditorForAsset(Blueprint, /*bFocusIfOpen=*/false))
             {
                 AssetEditors->CloseAllEditorsForAsset(Blueprint);
             }
-            bReferencedByUndoBuffer |= FKismetEditorUtilities::IsReferencedByUndoBuffer(Blueprint);
             Blueprint->ClearEditorReferences();
             if (ActionDatabase)
             {
@@ -255,13 +253,9 @@ namespace
                     }
                 }
             }
+            // Also resets the undo buffer, which may hold the generated classes it garbage-marks.
             PwTestAssetTeardown::DiscardLoadedAssetNoGc(Blueprint);
             Blueprint->MarkAsGarbage();
-        }
-        if (bReferencedByUndoBuffer && GEditor && !GIsTransacting && !GUndo)
-        {
-            GEditor->ResetTransaction(
-                NSLOCTEXT("PinWright", "SuiteDiscardTestBlueprints", "PinWright test Blueprint discard"));
         }
         return Leaked.Num();
     }

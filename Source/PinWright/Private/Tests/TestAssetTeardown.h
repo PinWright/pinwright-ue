@@ -127,6 +127,19 @@ namespace PwTestAssetTeardown
             {
                 MarkGeneratedObjectForDiscard(SkeletonGeneratedClass);
             }
+
+            // Drop the undo buffer, which may still hold these garbage-marked objects (a compile
+            // inside blueprint.compile_bpir's transaction records them). It reports them with
+            // AllowEliminatingReferences(false), so the next GC keeps the garbage CDO alive yet
+            // nulls the class's eliminable ClassDefaultObject; the GC after that reaches the CDO
+            // from the buffer and fatals "Invalid object in GC" ("Class pointer is invalid or CDO
+            // is invalid"). Engine asset deletion resets the buffer too (ObjectTools.cpp:3502).
+            // Reset cannot run inside an open transaction or an undo/redo.
+            if (GEditor && !GIsTransacting && !GUndo)
+            {
+                GEditor->ResetTransaction(
+                    NSLOCTEXT("PinWright", "DiscardTestBlueprint", "PinWright test Blueprint discard"));
+            }
         }
 #endif
 

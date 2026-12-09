@@ -62,14 +62,14 @@ Reverse index for public PinWright docs and high-value MCP wiki overlay topics. 
 | ue-engine-api | [wiki-src/audio.authoring](wiki-src/audio.authoring.md) |
 | mgir | [IR authoring guide](ir-authoring.md), [wiki-src/material.mgir](wiki-src/material.mgir.md) |
 | substrate | [wiki-src/material.mgir](wiki-src/material.mgir.md) |
-| pwmodel | [pwmodel format reference](pwmodel-format.md), [pwmodel design](pwmodel-design.md), [floating geometry audit](floating-geometry-audit.md), [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md), [wiki-src/model](wiki-src/model.md) |
+| pwmodel | [pwmodel format reference](pwmodel-format.md), [pwmodel design](pwmodel-design.md), [floating geometry audit](floating-geometry-audit.md), [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md), [ADR 0002: sdf implicit solid](adr/0002-sdf-implicit-solid.md), [pwmodel gap vs bpy and sculta](research/pwmodel-gap-vs-bpy-sculta-2026-12.md), [hub as pwmodel audit](research/hub-as-pwmodel-audit-2026-12.md), [wiki-src/model](wiki-src/model.md) |
 | pwanim | [pwanim format reference](pwanim-format.md), [pwanim animation format](pwanim-animation-format.md) |
 | model | [pwmodel format reference](pwmodel-format.md), [pwmodel design](pwmodel-design.md), [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md), [wiki-src/model](wiki-src/model.md) |
 | pwskel | [pwskel format reference](pwskel-format.md), [wiki-src/skeleton](wiki-src/skeleton.md) |
 | file-format | [pwanim format reference](pwanim-format.md), [pwmodel format reference](pwmodel-format.md), [pwmodel design](pwmodel-design.md), [pwskel format reference](pwskel-format.md) |
 | static-mesh | [pwmodel format reference](pwmodel-format.md), [pwmodel design](pwmodel-design.md), [geometry audit component winding](geometry-audit-component-winding.md), [geometry audit z-fighting](geometry-audit-z-fighting.md), [z-fighting fixer plan](geometry-audit-z-fighting-fixer.md), [z-fighting audit completion review](geometry-audit-z-fighting-review.md), [wiki-src/model](wiki-src/model.md) |
 | skeleton | [pwanim format reference](pwanim-format.md), [pwskel format reference](pwskel-format.md), [wiki-src/skeleton](wiki-src/skeleton.md) |
-| adr | [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md), [pwmodel design](pwmodel-design.md) |
+| adr | [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md), [ADR 0002: sdf implicit solid](adr/0002-sdf-implicit-solid.md), [pwmodel design](pwmodel-design.md) |
 | memory | [test organization](test-organization.md) |
 | asset-registry | [wiki-src/niagara](wiki-src/niagara.md) |
 | niagara | [wiki-src/niagara](wiki-src/niagara.md), [wiki-src/niagara.graph](wiki-src/niagara.graph.md), [wiki-src/effect](wiki-src/effect.md) |

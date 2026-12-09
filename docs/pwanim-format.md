@@ -128,6 +128,7 @@ Shared lexical, value, and generic source-shape failures use `PWSRC_*` codes:
 | `PWSRC_UNSUPPORTED_VERSION` | The header version is not supported. |
 | `PWSRC_UNEXPECTED_TOKEN` | A token is not valid at the current grammar position. |
 | `PWSRC_UNCLOSED_BRACE` | A block was opened but not closed. |
+| `PWSRC_UNCLOSED_BRACKET` | A list's `[` has no matching `]`; anchored to the `[`. |
 | `PWSRC_UNKNOWN_OP` | An operation name is not in the format vocabulary. |
 | `PWSRC_UNKNOWN_PARAM` | A parameter is not accepted by the current operation. |
 | `PWSRC_DUPLICATE_PARAM` | A parameter was supplied more than once. |

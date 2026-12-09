@@ -28,6 +28,12 @@
 - Added: MGIR carries `bTangentSpaceNormal` as a material-level `property` (decompile emits it,
   compile applies it), so a master that outputs a world-space normal (triplanar, derivative bump)
   survives a round trip and can be authored in text; it used to need a follow-up property write.
+- Fixed: the automation suite no longer dies with `Invalid object in GC` after
+  `PinWright.bpir.handler.DelegateSignatureCompileBpirHandler`. Test teardown garbage-marked a
+  discarded Blueprint's generated classes and CDOs while the undo buffer, which a
+  `blueprint.compile_bpir` transaction filled, still held them; the next GC cleared the class's
+  CDO pointer and the one after crashed on the CDO. Teardown now resets the undo buffer whenever it
+  discards a Blueprint, as engine asset deletion does.
 
 ## 1.1.0
 

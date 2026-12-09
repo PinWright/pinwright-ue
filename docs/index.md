@@ -42,6 +42,9 @@ End-user installation and security guidance now live in the plugin [README](../R
 | [pwanim format reference](pwanim-format.md) | Normative `.pwanim` reference: compiled-skeleton references, timebase and key grammar, easing, dense baking, loop seams, RPC surfaces, and the shared and animation-specific diagnostic catalogs. |
 | [pwmodel design](pwmodel-design.md) | Why a generative mesh format is not an IR, the geometry-op extraction and compiler decisions, the data-not-code stance, CAD feature-tree prior art, derived-asset ownership, scope boundaries, and the M1-M3 roadmap. |
 | [ADR 0001: one file, one asset](adr/0001-one-file-one-asset.md) | Decision record: a `.pwmodel` file produces exactly one `.uasset`; options considered and consequences accepted. |
+| [ADR 0002: sdf implicit solid](adr/0002-sdf-implicit-solid.md) | Decision record: the general `sdf` block (implicit fields, marching cubes, bounded QEM, region tiles) for large curved concrete solids instead of a domain-specific op. |
+| [pwmodel gap vs bpy and sculta](research/pwmodel-gap-vs-bpy-sculta-2026-12.md) | Research, 2026-12: what pwmodel lacked against Blender Python and sculta for environment work, and which gaps were closed. |
+| [hub as pwmodel audit](research/hub-as-pwmodel-audit-2026-12.md) | Research, 2026-12: whether a game hub's procedural geometry can be authored as pwmodel, and the features added for it. |
 
 ## Workflow Topics
 
