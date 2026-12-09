@@ -13,12 +13,13 @@ dropped on 2026-12-07 (PinWright 1.2.0); 1.1.x is the last release that supports
 
 Green end to end means: clean compile, full automation suite, stdio-connector unit tests on that
 version's bundled Python, and a clean Rocket packaging gate, measured by the `mcp-version-matrix`
-loop. The 5.5-5.9 range reached the matrix fixpoint on 2026-12-08 at `88347824`: every version
-compiles, passes the connector tests (500 run, 13 platform skips) and the Rocket packaging gate, and
-runs the full suite with 0 failures (5952-5963 tests). Each suite verdict is `COMPLETED_WITH_SKIPS`
-(93-108 skipped), so it is not a clean green: the hosts are blank projects, and the skips are
-host-dependent fixtures (animation round-trips that need a skeletal mesh, OS-input and screenshot
-tests that need an on-screen window). The previous range (5.3-5.8)
+loop. The 5.5-5.9 range reached the matrix fixpoint on 2026-12-09 at `0dc364d0`: every version
+compiles, passes the connector tests and the Rocket packaging gate, and runs the full suite with 0
+failures (5947-5958 tests). Each suite verdict is `COMPLETED_WITH_SKIPS` (48-64 skipped), so it is
+not a clean green: the hosts are blank, unattended projects, and the skips are host-dependent (no
+PIE or game viewport, OS-window and input tests without an on-screen window, `-nosound` audio,
+optional plugins not shipped, engine-version gaps on the older engines). The mannequin fixtures
+load from the engine's MoverExamples plugin, which the test hosts enable. The previous range (5.3-5.8)
 was green between 2026-09-10 and 2026-09-12 (`git log --grep=version-matrix`: 5.3 `96f9f7ef`,
 5.4 `d5dfb11b`, 5.5 `ae04608e`, 5.6 `0b39d4f7`, 5.7 `ac62b0fe`, 5.8 `9b5d37fb`). Linux joined at
 `aa920932` (2026-09-12), which carries the clang fixes and the `PlatformAllowList` of
