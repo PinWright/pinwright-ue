@@ -44,11 +44,24 @@ Treat the asset as **derived**. Editor, `python.execute`, or `geometry.*` edits 
 
 ## What the format cannot express
 
-`loft` has no op and returns `PWSRC_UNKNOWN_OP`. `geometry.loft` does not trace profile outlines: it reads profile ACTORS and skins one **circular** ring per profile, sized from that profile's bounding-box extent. The honest equivalent is `sweep path=[…]` with per-frame rotation and an authored section. A real loft needs a list of profiles (lists of points), which the value grammar cannot hold.
+`loft` takes one authored cross-section per path frame (`sections=[[(u, v), …], …]`, a nested list) and stitches them point for point; see `docs/pwmodel-format.md`, section "`loft`". `geometry.loft` is a different operation: it reads profile ACTORS and skins one **circular** ring per profile, sized from that profile's bounding-box extent.
 
 `sweep`, `extrude_along_spline`, and `array_along_path` are in the op table. They take literal frames `path=[(x, y, z, roll, pitch, yaw), …]`; no spline/actor exists, so `steps` does not resample. Without `profile=`, `sweep` and `extrude_along_spline` use a circle sized from the accumulated mesh bounding box, and both APPEND rather than replace.
 
 Faceted shading uses `split_normals split_angle=0`; there is no `set_per_face_normals` op. See [`model.authoring`](model.authoring.md).
+
+## Measuring and looking at a model
+
+`model.validate` and `model.compile` take the same measurement options; the full contract is `docs/pwmodel-format.md`, section "Analysis queries".
+
+- `contacts: true` adds the part contact graph: every pair of parts closer than the floating tolerance, with `distance` and `intersects`. Distance 0 with `intersects: false` is flush contact.
+- `clearance: [["deck", "rail"]]` returns the minimum distance between two parts and the nearest point on each.
+- `sections: [10, {"z": 40, "part": "deck"}]` slices at a mesh-space height: `loops`, `openChains`, `area` (holes subtracted) and `perimeter`.
+- `reference: {points | obj | asset, tolerance}` measures the model against a reference shape in both directions: `maxDistance`, `outside`, `withinTolerance`.
+- Across files, `model.intersect` lists parts of different `.pwmodel` files that cross or touch, and `model.clearance` measures named pairs and drive lanes. Both compile validate-only in the files' shared origin.
+- A `filePath` run also returns `changes`: the parts whose triangles, closedness, volume or bounds moved since the previous successful run of that file in this editor session, each field as `[before, after]`; unchanged parts collapse to a count.
+
+To look at the result in one image, capture the views with [`render.capture_asset_preview`](render.capture_asset_preview.md) (`views: "sides"`) or [`camera.orbit_shots`](camera.orbit_shots.md) and join the PNGs with [`image.contact_sheet`](image.contact_sheet.md).
 
 ## See also
 

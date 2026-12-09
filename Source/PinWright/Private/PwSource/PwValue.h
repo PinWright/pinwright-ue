@@ -11,7 +11,10 @@ enum class EPwValueType : uint8
     Tuple,
     TupleList,
     String,
-    Identifier
+    Identifier,
+    // `[[…], […]]`: a list whose elements are themselves lists. Each entry of Items is a
+    // TupleList (or, in principle, a deeper NestedList; the param types decide what is legal).
+    NestedList
 };
 
 struct FPwValue
@@ -21,6 +24,9 @@ struct FPwValue
     TArray<double> Tuple;
     TArray<TArray<double>> TupleList;
     FString Text;
+    // Type == NestedList only. Recursive rather than a third parallel member, so any depth
+    // prints and validates from one function (docs/pwmodel-value-system.md, section 1).
+    TArray<FPwValue> Items;
     int32 Line = 0;
     int32 Column = 0;
 };

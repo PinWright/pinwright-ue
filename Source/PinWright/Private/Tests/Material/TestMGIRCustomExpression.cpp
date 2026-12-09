@@ -384,3 +384,104 @@ bool FMGIRStringLiteralEscapeSetTest::RunTest(const FString& Parameters)
 
     return true;
 }
+
+// Struct-array properties: Custom AdditionalOutputs and AdditionalDefines. The decompiler wrote
+// them as `[(OutputName="Out1"),(OutputName="Out2",OutputType=CMOT_Float2)]`, but the compiler
+// split array literals on every comma and the array writer accepted struct elements only as JSON
+// objects, so the document failed its own recompile with PROPERTY_TYPE_MISMATCH. A define whose
+// value holds a comma pins the nesting-aware split; `%c[2]` pins the rebuilt output pins.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMGIRCustomStructArrayPropertiesTest,
+    "PinWright.material.mgir.Custom.StructArrayPropertiesRoundTrip",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FMGIRCustomStructArrayPropertiesTest::RunTest(const FString& Parameters)
+{
+    IrTest::FScratchAsset SourceScratch(TEXT("M_MGIRCustomArraysSource"));
+
+    const FString MGIRText = FString::Printf(
+        TEXT("entry material `%s` {\n")
+        TEXT("    %%s = constant Float1(2) @(-900, 0)\n")
+        TEXT("    %%c = call `/Script/Engine.MaterialExpressionCustom`(S: %%s, ")
+        TEXT("AdditionalDefines: [(DefineName=\"SCALE\",DefineValue=\"3.0\"),(DefineName=\"PICK\",DefineValue=\"max(1, 2)\")], ")
+        TEXT("AdditionalOutputs: [(OutputName=\"Out1\"),(OutputName=\"Out2\",OutputType=CMOT_Float2)], ")
+        TEXT("IncludeFilePaths: [\"/Engine/Private/A, B.ush\"], ")
+        TEXT("Code: \"Out1 = S;\\nOut2 = float2(S, PICK);\\nreturn SCALE * S;\", OutputType: \"CMOT_Float1\") @(-500, 0)\n")
+        TEXT("    output BaseColor: %%c\n")
+        TEXT("    output Roughness: %%c[1]\n")
+        TEXT("    output Metallic: %%c[2].r\n")
+        TEXT("}\n"),
+        *SourceScratch.PackagePath);
+
+    FMGIRCompileOptions CompileOptions;
+    CompileOptions.bRunLayout = false;
+    CompileOptions.bSave = false;
+    const FMGIRCompileResult CompileResult = FMGIRCompiler::Compile(MGIRText, CompileOptions);
+    TestTrue(FString::Printf(TEXT("compile succeeds (code='%s' msg='%s')"),
+        *CompileResult.ErrorCode,
+        *CompileResult.ErrorMessage),
+        CompileResult.bSuccess);
+    if (!CompileResult.bSuccess)
+    {
+        return false;
+    }
+
+    UMaterial* SourceMaterial = LoadObject<UMaterial>(nullptr, *SourceScratch.PackagePath);
+    UMaterialExpressionCustom* Custom = FindCustomExpression(SourceMaterial);
+    TestNotNull(TEXT("compiled Custom expression exists"), Custom);
+    if (!Custom)
+    {
+        return false;
+    }
+
+    TestEqual(TEXT("additional output count"), Custom->AdditionalOutputs.Num(), 2);
+    TestEqual(TEXT("additional define count"), Custom->AdditionalDefines.Num(), 2);
+    TestEqual(TEXT("include path count"), Custom->IncludeFilePaths.Num(), 1);
+    if (Custom->AdditionalOutputs.Num() != 2 || Custom->AdditionalDefines.Num() != 2
+        || Custom->IncludeFilePaths.Num() != 1)
+    {
+        return false;
+    }
+
+    TestEqual(TEXT("first output name"), Custom->AdditionalOutputs[0].OutputName, FName(TEXT("Out1")));
+    TestEqual(TEXT("second output name"), Custom->AdditionalOutputs[1].OutputName, FName(TEXT("Out2")));
+    TestEqual(TEXT("second output type"),
+        static_cast<int32>(Custom->AdditionalOutputs[1].OutputType.GetValue()), static_cast<int32>(CMOT_Float2));
+    TestEqual(TEXT("define holding a comma survives the split"),
+        Custom->AdditionalDefines[1].DefineValue, FString(TEXT("max(1, 2)")));
+    TestEqual(TEXT("include path holding a comma survives the split"),
+        Custom->IncludeFilePaths[0], FString(TEXT("/Engine/Private/A, B.ush")));
+    // return + Out1 + Out2: the pins the editor draws and `%c[n]` addresses.
+    TestEqual(TEXT("output pins rebuilt from AdditionalOutputs"), Custom->Outputs.Num(), 3);
+
+    const FMGIRDecompileResult FirstDecompile = FMGIRDecompiler::DecompileMaterial(SourceMaterial);
+    TestTrue(TEXT("decompile succeeds"), FirstDecompile.bSuccess);
+    if (!FirstDecompile.bSuccess)
+    {
+        return false;
+    }
+    TestTrue(TEXT("decompile wires the second additional output"),
+        FirstDecompile.MGIRText.Contains(TEXT("[2].r")));
+
+    IrTest::FScratchAsset TargetScratch(TEXT("M_MGIRCustomArraysTarget"));
+    const FMGIRCompileResult Recompile = FMGIRCompiler::Compile(
+        IrTest::ReplaceScratchAssetName(FirstDecompile.MGIRText, SourceScratch, TargetScratch),
+        CompileOptions);
+    TestTrue(FString::Printf(TEXT("decompiled text recompiles (code='%s' msg='%s')"),
+        *Recompile.ErrorCode,
+        *Recompile.ErrorMessage),
+        Recompile.bSuccess);
+    if (!Recompile.bSuccess)
+    {
+        return false;
+    }
+
+    UMaterial* TargetMaterial = LoadObject<UMaterial>(nullptr, *TargetScratch.PackagePath);
+    const FMGIRDecompileResult SecondDecompile = FMGIRDecompiler::DecompileMaterial(TargetMaterial);
+    TestTrue(TEXT("second decompile succeeds"), SecondDecompile.bSuccess);
+    const FString FirstCall = ExtractNormalizedCustomCallLine(FirstDecompile.MGIRText);
+    TestTrue(TEXT("first decompile carries AdditionalOutputs"), FirstCall.Contains(TEXT("AdditionalOutputs: [(")));
+    TestEqual(TEXT("the Custom node decompiles identically after a round trip"),
+        ExtractNormalizedCustomCallLine(SecondDecompile.MGIRText), FirstCall);
+
+    return true;
+}

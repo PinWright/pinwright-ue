@@ -296,6 +296,9 @@ namespace PwModelDiagnosticCodes
     // Pooling them here would put this warning on a large fraction of correct documents and get
     // the whole code ignored.
     inline constexpr TCHAR PWMODEL_SELF_INTERSECTING_SURFACE[] = TEXT("PWMODEL_SELF_INTERSECTING_SURFACE");
+    // Warning: a `clearance` pair or a `sections` entry names a part the document does not have.
+    // That one query is skipped; the model itself is unaffected.
+    inline constexpr TCHAR PWMODEL_UNKNOWN_QUERY_PART[] = TEXT("PWMODEL_UNKNOWN_QUERY_PART");
     // Warning: a whole-mesh `extrude` whose `direction` opposes the surface's own facing
     // normal, which produces a slab that is inside out. The engine displaces the ORIGINAL
     // triangles by `direction * distance` keeping their authored winding, so they land on the
@@ -391,6 +394,13 @@ namespace PwModelDiagnosticCodes
     // the finished mesh can see it, which is why it is raised here.
     inline constexpr TCHAR PWMODEL_BOOLEAN_MATERIAL_UNUSED[] = TEXT("PWMODEL_BOOLEAN_MATERIAL_UNUSED");
 
+    // An `sdf` statement spells one value more than one way: two spellings of one field slot
+    // (`top=` and `top_grid=`), or two members of an either/or group (carve `floor` / `depth`,
+    // `radius` / `bank`; mound `at` / `path` / `outline`; `base` on a mound inside a carve, whose
+    // base is the carve floor). Refused rather than ranked, like the aim family: any precedence
+    // would build a solid the document does not describe.
+    inline constexpr TCHAR PWMODEL_FIELD_CONFLICT[] = TEXT("PWMODEL_FIELD_CONFLICT");
+
     // Every part ran, and the merged mesh has no triangles.
     inline constexpr TCHAR PWMODEL_EMPTY_MESH[] = TEXT("PWMODEL_EMPTY_MESH");
     // The merged mesh exceeds GEOM_MAX_TRIANGLES_PER_DYNAMIC_MESH.
@@ -419,6 +429,10 @@ namespace PwModelDiagnosticCodes
     inline constexpr TCHAR PWMODEL_IMPLICIT_DEFAULT_SLOT[] = TEXT("PWMODEL_IMPLICIT_DEFAULT_SLOT");
     // Collision construction failed without a more specific code of its own.
     inline constexpr TCHAR PWMODEL_COLLISION_FAILED[] = TEXT("PWMODEL_COLLISION_FAILED");
+    // A collision element breaks the block's `limits` rule (thinner than min_thickness, a hull
+    // over max_hull_vertices) or the block exceeds max_elements. Anchored to the element, or to
+    // the `limits` line for the count. The RC Cars decision-215 limits, checked at the source.
+    inline constexpr TCHAR PWMODEL_COLLISION_LIMIT[] = TEXT("PWMODEL_COLLISION_LIMIT");
     // The single CreateStaticMesh call failed. The message carries the creator's ERR_*
     // code, so an ASSET_ALREADY_EXISTS refusal reads as a refusal rather than as a crash.
     inline constexpr TCHAR PWMODEL_ASSET_CREATE_FAILED[] = TEXT("PWMODEL_ASSET_CREATE_FAILED");

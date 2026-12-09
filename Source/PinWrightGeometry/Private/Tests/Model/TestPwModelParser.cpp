@@ -2180,3 +2180,118 @@ bool FPwModelParserFrameListTest::RunTest(const FString& Parameters)
 
     return true;
 }
+
+// ============================================================================
+// A list may span lines; a tuple may not
+// ============================================================================
+//
+// docs/pwmodel-format.md, Lexical. Three failure directions, each invisible to the other two:
+// the wrapped list must parse to the SAME values as the one-line spelling (parsing at all is not
+// enough), the newline skip must not leak into ParseTupleBody, and a missing ']' must be named at
+// the '[' without swallowing the statement on the line after it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelParserListSpansLinesTest,
+    "PinWright.Model.Parser.ListSpansLinesTupleDoesNot",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPwModelParserListSpansLinesTest::RunTest(const FString& Parameters)
+{
+    const auto ProfileOf = [](const FPwModelDocument& Document) -> const FPwValue*
+    {
+        return (Document.Parts.Num() == 1 && Document.Parts[0].Ops.Num() > 0)
+            ? Document.Parts[0].Ops[0].Params.Find(TEXT("profile"))
+            : nullptr;
+    };
+
+    FPwModelDocument OneLine;
+    TArray<FPwDiagnostic> OneLineDiagnostics;
+    const bool bOneLine = FPwModelParser::Parse(
+        TEXT("pwmodel 0\n")
+        TEXT("part body {\n")
+        TEXT("    revolve profile=[(10, 0), (12, 5), (8, 20)] steps=12\n")
+        TEXT("}\n"),
+        OneLine, OneLineDiagnostics);
+    PwModelParserTest_ExpectNoErrors(*this, bOneLine, OneLineDiagnostics);
+
+    FPwModelDocument Wrapped;
+    TArray<FPwDiagnostic> WrappedDiagnostics;
+    const bool bWrapped = FPwModelParser::Parse(
+        TEXT("pwmodel 0\n")
+        TEXT("part body {\n")
+        TEXT("    revolve profile=[\n")
+        TEXT("        (10, 0),\n")
+        TEXT("        # a comment line between two elements\n")
+        TEXT("        (12, 5)\n")
+        TEXT("        , (8, 20)\n")
+        TEXT("    ] steps=12\n")
+        TEXT("}\n"),
+        Wrapped, WrappedDiagnostics);
+    PwModelParserTest_ExpectNoErrors(*this, bWrapped, WrappedDiagnostics);
+
+    const FPwValue* Single = ProfileOf(OneLine);
+    const FPwValue* Multi = ProfileOf(Wrapped);
+    if (!Single || !Multi)
+    {
+        AddError(TEXT("both documents carry a revolve with a profile"));
+        return false;
+    }
+    TestTrue(TEXT("the wrapped list carries exactly the points of the one-line spelling"),
+        Single->TupleList == Multi->TupleList);
+    TestTrue(TEXT("a parameter written after the closing ']' still belongs to the op"),
+        Wrapped.Parts[0].Ops[0].Params.Contains(TEXT("steps")));
+
+    // The skip must not reach inside a tuple: a point is still one line.
+    {
+        FPwModelDocument Document;
+        TArray<FPwDiagnostic> Diagnostics;
+        const bool bParsed = FPwModelParser::Parse(
+            TEXT("pwmodel 0\n")
+            TEXT("part body {\n")
+            TEXT("    box size=(10,\n")
+            TEXT("        10, 10)\n")
+            TEXT("}\n"),
+            Document, Diagnostics);
+        TestFalse(TEXT("a tuple broken across lines does not parse"), bParsed);
+        PwModelParserTest_ExpectCode(*this, Diagnostics, PwSourceDiagnosticCodes::PWSRC_UNEXPECTED_TOKEN);
+        TestFalse(TEXT("and is not reported as an unclosed list"),
+            PwModelParserTest_HasCode(Diagnostics, PwSourceDiagnosticCodes::PWSRC_UNCLOSED_BRACKET));
+    }
+
+    // A missing ']' is named at the '[' and the next statement survives.
+    {
+        FPwModelDocument Document;
+        TArray<FPwDiagnostic> Diagnostics;
+        const bool bParsed = FPwModelParser::Parse(
+            TEXT("pwmodel 0\n")                                // 1
+            TEXT("part body {\n")                              // 2
+            TEXT("    box size=(5, 5, 5)\n")                   // 3
+            TEXT("    sweep profile=[(1, 0), (0, 1), (-1, 0),\n") // 4 - '[' at column 19
+            TEXT("        (0, -1)\n")                          // 5 - no ']'
+            TEXT("    bevel distance=1\n")                     // 6
+            TEXT("}\n"),
+            Document, Diagnostics);
+        TestFalse(TEXT("an unclosed list does not parse"), bParsed);
+        const FPwDiagnostic* Unclosed =
+            PwModelParserTest_FindCode(Diagnostics, PwSourceDiagnosticCodes::PWSRC_UNCLOSED_BRACKET);
+        if (!Unclosed)
+        {
+            AddError(FString::Printf(TEXT("expected PWSRC_UNCLOSED_BRACKET. Diagnostics: [%s]"),
+                *JoinPwDiagnostics(Diagnostics)));
+            return false;
+        }
+        TestEqual(TEXT("reported on the line the list was opened on"), Unclosed->Line, 4);
+        TestEqual(TEXT("at the column of the '['"), Unclosed->Column, 19);
+        TestEqual(TEXT("exactly one error: the next line is not reported as a second one"),
+            PwModelParserTest_CountCode(Diagnostics, PwSourceDiagnosticCodes::PWSRC_UNEXPECTED_TOKEN), 0);
+
+        bool bBevelSurvived = false;
+        for (const FPwModelPart& Part : Document.Parts)
+        {
+            for (const FPwOp& Op : Part.Ops)
+            {
+                bBevelSurvived |= (Op.OpName == TEXT("bevel") && Op.Line == 6);
+            }
+        }
+        TestTrue(TEXT("the statement after the unclosed list still parsed"), bBevelSurvived);
+    }
+    return true;
+}

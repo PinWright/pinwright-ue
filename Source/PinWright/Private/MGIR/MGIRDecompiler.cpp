@@ -3,6 +3,7 @@
 #include "MGIR/MGIRDecompiler.h"
 
 
+#include "Algo/StableSort.h"
 #include "IrCore/IrTextUtils.h"
 #include "MGIR/MGIRDynamicInputs.h"
 #include "MGIR/MGIRExpressionUtils.h"
@@ -741,25 +742,33 @@ void AppendFunctionInputsAndOutputs(
     FMGIREmitState& State,
     TArray<FString>& Lines)
 {
+    // Emitted in SortPriority order (the caller's pin order); the compiler turns the line order
+    // back into SortPriority, so `%call[n]` indices survive a round trip.
+    TArray<UMaterialExpressionFunctionOutput*> Outputs;
     for (UMaterialExpression* Expression : Expressions)
     {
         if (UMaterialExpressionFunctionOutput* FunctionOutput = Cast<UMaterialExpressionFunctionOutput>(Expression))
         {
-            if (FunctionOutput->A.Expression)
-            {
-                AppendBodyLine(Lines, FString::Printf(
-                    TEXT("output %s: %s%s"),
-                    *FunctionOutput->OutputName.ToString(),
-                    *FormatInputRef(FunctionOutput->A, State),
-                    *PositionSuffix(FunctionOutput)));
-            }
-            else
-            {
-                AppendBodyLine(Lines, FString::Printf(
-                    TEXT("output %s: <unconnected>%s"),
-                    *FunctionOutput->OutputName.ToString(),
-                    *PositionSuffix(FunctionOutput)));
-            }
+            Outputs.Add(FunctionOutput);
+        }
+    }
+    Algo::StableSortBy(Outputs, [](const UMaterialExpressionFunctionOutput* Output) { return Output->SortPriority; });
+    for (UMaterialExpressionFunctionOutput* FunctionOutput : Outputs)
+    {
+        if (FunctionOutput->A.Expression)
+        {
+            AppendBodyLine(Lines, FString::Printf(
+                TEXT("output %s: %s%s"),
+                *FunctionOutput->OutputName.ToString(),
+                *FormatInputRef(FunctionOutput->A, State),
+                *PositionSuffix(FunctionOutput)));
+        }
+        else
+        {
+            AppendBodyLine(Lines, FString::Printf(
+                TEXT("output %s: <unconnected>%s"),
+                *FunctionOutput->OutputName.ToString(),
+                *PositionSuffix(FunctionOutput)));
         }
     }
 }

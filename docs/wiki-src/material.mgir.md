@@ -80,12 +80,13 @@ entry material `/Game/Materials/M_Glass` {
     property bUseMaterialAttributes: false
     property OpacityMaskClipValue: 0.333300
     property NumCustomizedUVs: 0
+    property bTangentSpaceNormal: true
     %o = constant Float1(0.4)
     output Opacity: %o
 }
 ```
 
-Nine properties are carried. The tokens are `UMaterial`'s own reflected `UPROPERTY` names, resolved through the property system rather than a mapping table, so an MGIR token cannot drift from the engine field it writes:
+Ten properties are carried. The tokens are `UMaterial`'s own reflected `UPROPERTY` names, resolved through the property system rather than a mapping table, so an MGIR token cannot drift from the engine field it writes:
 
 | Property | Values | Why it is carried |
 |---|---|---|
@@ -98,10 +99,11 @@ Nine properties are carried. The tokens are `UMaterial`'s own reflected `UPROPER
 | `bUseMaterialAttributes` | bool | Selects the `MaterialAttributes` root over the individual pins |
 | `OpacityMaskClipValue` | float | The masked cutoff |
 | `NumCustomizedUVs` | int | How many `CustomizedUV` pins are exposed |
+| `bTangentSpaceNormal` | bool | Whether the `Normal` pin is read in tangent space (engine default `true`) or world space. A graph that builds a world-space normal (triplanar sampling, derivative bump, analytic normals) must say `false`, or it shades wrong while compiling green |
 
 Names match case-insensitively and a leading `b` is optional (`UseMaterialAttributes` resolves the same slot as `bUseMaterialAttributes`). Enum values accept the canonical member (`BLEND_Translucent`), the prefix-less short form (`Translucent`), or the scoped form (`EBlendMode::BLEND_Translucent`); booleans accept `true`/`false`/`yes`/`no`/`1`/`0`. `_MAX` and `_NUM` sentinels are refused.
 
-`material.decompile_mgir` emits all nine every time, including ones sitting at their engine default - that is what makes a decompiled document reproduce the material exactly. `material.compile_mgir` applies **only the properties the document names**, in both `Append` and `Extend`, so an absent property leaves the target's current value alone and a hand-written fragment cannot silently reset a master's blend mode.
+`material.decompile_mgir` emits all ten every time, including ones sitting at their engine default - that is what makes a decompiled document reproduce the material exactly. `material.compile_mgir` applies **only the properties the document names**, in both `Append` and `Extend`, so an absent property leaves the target's current value alone and a hand-written fragment cannot silently reset a master's blend mode.
 
 Every `property` line is validated **before the target asset is loaded**. An unknown name fails with `MGIR_UNKNOWN_PROPERTY` and an unresolvable value with `MGIR_BAD_PROPERTY_VALUE`, in both cases without `Append` having emptied the target graph first.
 
@@ -123,6 +125,8 @@ To change an expression that already exists, pick one:
 - **`material.authoring.set_*_parameter_value`** - if the expression is a *parameter* (scalar, vector, texture, static switch), these edit it in place by parameter name.
 - **`material.graph.remove_node` + `add_expression` + `connect_nodes`** - replaces the node. Verbose, and you re-make its wires by hand.
 
+**The `output` lines of an `entry function` block are its pin order.** A caller's `%call[n]` is the n-th `output` line: the compiler stores each line's ordinal as the output's `SortPriority`, which is what the engine orders a function call's output pins by, and the decompiler writes outputs back in that order. Before this, every output was left at priority 0 and the engine's unstable sort picked the order, so `%call[1]` could name the first output instead of the second (seen as a float3 output masked `.a`). Functions authored that way keep the old priorities until they are recompiled.
+
 **Recompiling an `entry function` block in `Append` keeps its pin identity.** A material function's inputs and outputs are addressed by GUID, and a rebuilt pin is a new object with a new GUID — which would silently disconnect every material already saved against the function, without touching those materials and without any error. The compiler captures pin-name → GUID before the clear and hands each rebuilt pin its previous identity back, so a pin that keeps its name keeps its callers. Renaming a pin in the document *is* a new pin: its callers lose that one wire, and the compile names the orphaned pin in `warnings[]` at the moment the disconnection is created — the only point at which it is visible, since the affected materials are not touched and report nothing until they are next loaded. Full contract: [`material.authoring`](material.authoring.md).
 
 There is deliberately no fourth option: **PinWright has no generic "set a property on an existing material expression" verb.** `blueprint.graph.set_node_property` has no material counterpart, so a plain `Constant3Vector` cannot be re-valued in place by any single call. That gap is what made `Extend` look like the right tool for a job it cannot do.
@@ -131,11 +135,11 @@ Adding to an existing graph is unaffected: a document whose symbols are all new 
 
 ## Round-trip is logical, not visual
 
-MGIR (and BPIR, and the Niagara/AnimGraph IRs) guarantee **logical equivalence** of the graph on round-trip — same nodes, same connections, same property values — plus the nine material-level properties listed above. Visual organisation is out of scope: comment boxes, node colors, node order in the editor list, and pure-layout reroute knots are not preserved. If a decompile→compile→decompile cycle drops your hand-placed comment boxes, that is intentional behaviour; do not file it as a bug.
+MGIR (and BPIR, and the Niagara/AnimGraph IRs) guarantee **logical equivalence** of the graph on round-trip — same nodes, same connections, same property values — plus the ten material-level properties listed above. Visual organisation is out of scope: comment boxes, node colors, node order in the editor list, and pure-layout reroute knots are not preserved. If a decompile→compile→decompile cycle drops your hand-placed comment boxes, that is intentional behaviour; do not file it as a bug.
 
-**That guarantee used to be false of the material itself, in silence.** The decompiler emitted the expression graph and nothing else, and the grammar had no syntax for a material-level property, so a translucent two-sided master decompiled and recompiled came back `BLEND_Opaque` / `TwoSided: false` with `blocksCompiled: 1` and no warning — an `Opacity` pin wired into an opaque material, which the renderer discards. An additive or translucent master is the shape to watch: its blend mode and two-sided flag live on the `UMaterial`, not in the expression graph the decompiler walked, so nothing in the emitted document recorded them. Documents pinned before the `property` opcode shipped carry no property lines, so recompiling one still leaves the target at whatever it already was; re-decompile to pick them up.
+**That guarantee used to be false of the material itself, in silence.** The decompiler emitted the expression graph and nothing else, and the grammar had no syntax for a material-level property, so a translucent two-sided master decompiled and recompiled came back `BLEND_Opaque` / `TwoSided: false` with `blocksCompiled: 1` and no warning — an `Opacity` pin wired into an opaque material, which the renderer discards. An additive or translucent master is the shape to watch: its blend mode and two-sided flag live on the `UMaterial`, not in the expression graph the decompiler walked, so nothing in the emitted document recorded them. Documents decompiled before `bTangentSpaceNormal` joined the carried set (2026-12) lack that line, so recompiling one leaves the target's normal space as it was. Documents pinned before the `property` opcode shipped carry no property lines, so recompiling one still leaves the target at whatever it already was; re-decompile to pick them up.
 
-**What is not preserved.** Only the nine properties in the table are carried; every other `UMaterial` field is left at whatever the target already holds. That includes the Nanite override and tessellation/displacement settings, the translucency block beyond `TranslucencyLightingMode` (`TranslucencyPass`, self-shadowing, sort priority, `bScreenSpaceReflections`, `bContactShadows`, `bEnableResponsiveAA`), the advanced material flags (`DitheredLODTransition`, `DitherOpacityMask`, `bCastDynamicShadowAsMasked`, `bAllowNegativeEmissiveColor`, `bHasPixelAnimation`), the `bUsedWith*` usage flags, `SubsurfaceProfile`, `MaterialDecalResponse`, refraction mode and depth bias, the physical material and physical material mask, and the Lightmass settings. Compiling into a **fresh** path therefore leaves those at engine defaults, not at the source material's values. Two further limits:
+**What is not preserved.** Only the ten properties in the table are carried; every other `UMaterial` field is left at whatever the target already holds. That includes the Nanite override and tessellation/displacement settings, the translucency block beyond `TranslucencyLightingMode` (`TranslucencyPass`, self-shadowing, sort priority, `bScreenSpaceReflections`, `bContactShadows`, `bEnableResponsiveAA`), the advanced material flags (`DitheredLODTransition`, `DitherOpacityMask`, `bCastDynamicShadowAsMasked`, `bAllowNegativeEmissiveColor`, `bHasPixelAnimation`), the `bUsedWith*` usage flags, `SubsurfaceProfile`, `MaterialDecalResponse`, refraction mode and depth bias, the physical material and physical material mask, and the Lightmass settings. Compiling into a **fresh** path therefore leaves those at engine defaults, not at the source material's values. Two further limits:
 
 - **Floats are emitted at `SanitizeFloat` precision** (six decimals). A value needing more than that does not survive exactly - true of `OpacityMaskClipValue` and of every numeric expression property.
 - **Under Substrate** (`r.Substrate=1`) with `FrontMaterial` connected, `UMaterial::RebuildShadingModelField` recomputes `ShadingModel`, `MaterialDomain` and sometimes `BlendMode` from the graph after the compile. MGIR writes what the document says and the engine may then overwrite it, so those three are engine-derived rather than round-tripped in that configuration.
@@ -204,6 +208,23 @@ Symbols are unique per document and display names are not, which is why usages r
 ## TArray-typed `UMaterialExpression` properties
 
 The MGIR decompiler whitelist accepts `FArrayProperty` for reflected expression properties. Custom HLSL multi-output, defines, includes, and DynamicParameter channel-names round-trip; previously these were silently dropped. If a round-trip diff surfaces unexpected array properties on other expression types, that is the whitelist now passing them through correctly — not a regression.
+
+An array is a bracket list. A struct element is the struct's Unreal text form, `(Field=Value,...)`, with string fields double-quoted and enum fields bare. A string, name or object element is a double-quoted MGIR literal. Commas inside parentheses, brackets or quotes do not split elements. A Custom node with two extra outputs and two defines:
+
+```text
+%c = call `/Script/Engine.MaterialExpressionCustom`(S: %s,
+        AdditionalDefines: [(DefineName="SCALE",DefineValue="3.0"),(DefineName="PICK",DefineValue="max(1, 2)")],
+        AdditionalOutputs: [(OutputName="Out1"),(OutputName="Out2",OutputType=CMOT_Float2)],
+        IncludeFilePaths: ["/Project/MyFunctions.ush"],
+        Code: "Out1 = S;\nOut2 = float2(S, PICK);\nreturn SCALE * S;", OutputType: "CMOT_Float1")
+output BaseColor: %c
+output Roughness: %c[1]
+output Metallic: %c[2].r
+```
+
+(Shown wrapped for reading; a real document keeps the instruction on one line.) Output `0` is the `return` value and `[n]` is the n-th `AdditionalOutputs` entry. A field left out of a struct element keeps its default: `OutputType` defaults to `CMOT_Float1`. The node's output pins are rebuilt from `AdditionalOutputs` when it is created, so the editor draws them.
+
+Before this fix, the compiler split array literals at every comma and the array writer accepted struct elements only as JSON objects. A decompiled multi-output or `#define` Custom node then failed its own recompile with `PROPERTY_TYPE_MISMATCH` (`expected JSON object for struct property 'CustomDefine'`), and no hand-written text could set either array.
 
 ## See also
 

@@ -259,6 +259,17 @@ namespace GeometryOps
     };
     FOpResult GenerateRamp(UDynamicMesh* TargetMesh, FRampParams& Params, const FTransform& LocalTransform);
 
+    // .pwmodel extrude_polygon - a plan outline extruded along local +Z from 0 to Height, capped.
+    // Either winding; the op orients the outline (AppendSimpleExtrudePolygon wants it counter-
+    // clockwise and builds the solid inside out otherwise). A non-simple outline is refused for
+    // the reason PolygonIsSimple gives. No RPC verb: the format is the only caller.
+    struct FExtrudePolygonParams
+    {
+        TArray<FVector2D> Polygon;
+        double Height = 100.0;
+    };
+    FOpResult GenerateExtrudePolygon(UDynamicMesh* TargetMesh, FExtrudePolygonParams& Params, const FTransform& LocalTransform);
+
     // geometry.revolve - sweeps an open 2D path around the local Z axis. Profile points are
     // (radius, height); fewer than two is not a path, and the op substitutes a demo vase profile
     // IN PLACE so the caller can report what was actually revolved. Steps is echoed, same as the

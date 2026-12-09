@@ -1,0 +1,22 @@
+# Hub toy brick (SourceArt/Hub/build_hub.py brick + studs): the 4 x 2 bricks the bridge
+# pillars stack, 16 cm stud pitch, 12 cm tall, studs 0.3 x pitch in radius and 0.12 x pitch tall.
+#
+# The hub rounds every brick edge with hub_lib.bevelled(w=0.012, seg=2) - 1.2 cm, two segments -
+# and leaves the studs sharp. A part-level `bevel` cannot say that: it would round the studs'
+# rims too. The per-op `bevel=` runs on the box alone, before the studs join the part.
+# Blender's segments=2 (two faces across the round) is bevel_segments=1 here: the count is
+# subdivisions added to the one chamfer face.
+
+pwmodel 0
+
+part brick {
+    box size=(64, 32, 12) at=(0, 0, 6) bevel=1.2 bevel_segments=1 material="Plastic" color=(0.85, 0.12, 0.10, 1)
+    cylinder radius=4.8 height=1.92 segments=16 at=(-24, -8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(-24, 8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(-8, -8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(-8, 8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(8, -8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(8, 8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(24, -8, 12.96) material="Plastic"
+    cylinder radius=4.8 height=1.92 segments=16 at=(24, 8, 12.96) material="Plastic"
+}

@@ -31,6 +31,7 @@
 
 #include "Utils/MeshRebuildRenderGuard.h"
 
+#include "Model/PwModelAnalysis.h"
 #include "Model/PwModelAst.h"
 #include "Model/PwModelCompiler.h"
 #include "Model/PwModelDiagnostic.h"
@@ -43,6 +44,12 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Optional.h"
 #include "Misc/Paths.h"
+#include "Misc/EngineVersionComparison.h"
+#include "Engine/StaticMesh.h"
+#include "GeometryScript/MeshAssetFunctions.h"
+#include "UDynamicMesh.h"
+#include "DynamicMesh/DynamicMesh3.h"
+#include "Model/PwModelShapeOps.h" // PwMeshIO_ParseObjText
 
 namespace
 {
@@ -78,6 +85,246 @@ bool ModelHandler_HasField(const FHandlerContext& Ctx, const TCHAR* Key)
 {
     const TSharedPtr<FJsonObject>& Payload = Ctx.GetRawPayload();
     return Payload.IsValid() && Payload->HasField(Key);
+}
+
+// One `reference` entry: {part?, points?, obj?, asset?, tolerance?, samples?}. points is a list of
+// [x, y, z] in mesh units; obj a project-relative .obj file; asset a UStaticMesh path. At least one
+// of points / obj / asset. GLB and FBX go through asset: import them first, then name the asset.
+bool ModelHandler_ReadReference(const TSharedPtr<FJsonValue>& Entry,
+                                FPwModelCompileOptions::FReferenceRequest& Out, FString& OutError)
+{
+    using namespace UE::Geometry;
+    const TSharedPtr<FJsonObject>* Object = nullptr;
+    if (!Entry.IsValid() || !Entry->TryGetObject(Object))
+    {
+        OutError = TEXT("'reference' is an object or a list of objects: {part, points | obj | asset, tolerance, samples}.");
+        return false;
+    }
+    (*Object)->TryGetStringField(TEXT("part"), Out.Part);
+    (*Object)->TryGetNumberField(TEXT("tolerance"), Out.Tolerance);
+    (*Object)->TryGetNumberField(TEXT("samples"), Out.Samples);
+    Out.Samples = FMath::Clamp(Out.Samples, 1, 200000);
+
+    const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
+    if ((*Object)->TryGetArrayField(TEXT("points"), Points))
+    {
+        for (const TSharedPtr<FJsonValue>& Point : *Points)
+        {
+            const TArray<TSharedPtr<FJsonValue>>* XYZ = nullptr;
+            FVector P;
+            if (!Point.IsValid() || !Point->TryGetArray(XYZ) || XYZ->Num() != 3
+                || !(*XYZ)[0]->TryGetNumber(P.X) || !(*XYZ)[1]->TryGetNumber(P.Y) || !(*XYZ)[2]->TryGetNumber(P.Z))
+            {
+                OutError = TEXT("'reference.points' is a list of [x, y, z] triples.");
+                return false;
+            }
+            Out.Points.Add(P);
+        }
+    }
+
+    FString ObjPath, AssetPath;
+    (*Object)->TryGetStringField(TEXT("obj"), ObjPath);
+    (*Object)->TryGetStringField(TEXT("asset"), AssetPath);
+    if (!ObjPath.IsEmpty())
+    {
+        const FString FullPath = ResolveProjectFilePath(ObjPath);
+        FString Text;
+        TArray<FVector> Vertices;
+        TArray<FIntVector> Triangles;
+        if (FullPath.IsEmpty() || !FFileHelper::LoadFileToString(Text, *FullPath)
+            || !PwMeshIO_ParseObjText(Text, Vertices, Triangles) || Triangles.Num() == 0)
+        {
+            OutError = FString::Printf(TEXT("'reference.obj' could not be read as an OBJ mesh: %s"), *ObjPath);
+            return false;
+        }
+        Out.Mesh = MakeShared<FDynamicMesh3>();
+        for (const FVector& V : Vertices)
+        {
+            Out.Mesh->AppendVertex(V);
+        }
+        for (const FIntVector& T : Triangles)
+        {
+            Out.Mesh->AppendTriangle(T.X, T.Y, T.Z);
+        }
+    }
+    else if (!AssetPath.IsEmpty())
+    {
+        const FString Sanitized = SanitizeProjectRelativePath(AssetPath);
+        UStaticMesh* StaticMesh = Sanitized.IsEmpty() ? nullptr : LoadObject<UStaticMesh>(nullptr, *Sanitized);
+        if (!StaticMesh)
+        {
+            OutError = FString::Printf(TEXT("'reference.asset' is not a StaticMesh: %s"), *AssetPath);
+            return false;
+        }
+        UDynamicMesh* Scratch = NewObject<UDynamicMesh>();
+        FGeometryScriptCopyMeshFromAssetOptions CopyOptions;
+        CopyOptions.bApplyBuildSettings = true;
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 4, 0)
+        CopyOptions.bUseBuildScale = true;
+#endif
+        FGeometryScriptMeshReadLOD ReadLOD;
+        EGeometryScriptOutcomePins Outcome = EGeometryScriptOutcomePins::Failure;
+        UGeometryScriptLibrary_StaticMeshFunctions::CopyMeshFromStaticMesh(
+            StaticMesh, Scratch, CopyOptions, ReadLOD, Outcome, nullptr);
+        if (Outcome != EGeometryScriptOutcomePins::Success)
+        {
+            OutError = FString::Printf(TEXT("'reference.asset' could not be copied to a mesh: %s"), *AssetPath);
+            return false;
+        }
+        Out.Mesh = MakeShared<FDynamicMesh3>(Scratch->GetMeshRef());
+    }
+    if (Out.Points.Num() == 0 && !Out.Mesh.IsValid())
+    {
+        OutError = TEXT("'reference' needs points, obj or asset.");
+        return false;
+    }
+    return true;
+}
+
+// `contacts`, `clearance: [["a","b"], ...]` and `sections: [z | {z, part}, ...]`, shared by compile and
+// validate. Malformed entries are the caller's mistake and refused before anything is built;
+// part names are only checked by the compiler, which knows the parts.
+bool ModelHandler_ReadAnalysisQueries(FHandlerContext& Ctx, FPwModelCompileOptions& Options)
+{
+    Options.bContacts = Ctx.GetBool(TEXT("contacts"), false);
+    if (const TArray<TSharedPtr<FJsonValue>>* Pairs = Ctx.GetArray(TEXT("clearance")))
+    {
+        for (const TSharedPtr<FJsonValue>& Value : *Pairs)
+        {
+            const TArray<TSharedPtr<FJsonValue>>* Names = nullptr;
+            FString A, B;
+            if (!Value.IsValid() || !Value->TryGetArray(Names) || Names->Num() != 2
+                || !(*Names)[0]->TryGetString(A) || !(*Names)[1]->TryGetString(B))
+            {
+                Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS,
+                    TEXT("'clearance' is a list of part-name pairs, e.g. [[\"deck\", \"rail\"]]."));
+                return false;
+            }
+            Options.ClearancePairs.Emplace(A, B);
+        }
+    }
+    if (const TArray<TSharedPtr<FJsonValue>>* Sections = Ctx.GetArray(TEXT("sections")))
+    {
+        for (const TSharedPtr<FJsonValue>& Value : *Sections)
+        {
+            FPwModelCompileOptions::FSectionRequest Request;
+            const TSharedPtr<FJsonObject>* Object = nullptr;
+            bool bOk = Value.IsValid() && Value->TryGetNumber(Request.Z);
+            if (!bOk && Value.IsValid() && Value->TryGetObject(Object))
+            {
+                bOk = (*Object)->TryGetNumberField(TEXT("z"), Request.Z);
+                (*Object)->TryGetStringField(TEXT("part"), Request.Part);
+            }
+            if (!bOk)
+            {
+                Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS,
+                    TEXT("'sections' is a list of heights or {z, part} objects, e.g. [10, {\"z\": 40, \"part\": \"deck\"}]."));
+                return false;
+            }
+            Options.Sections.Add(Request);
+        }
+    }
+    if (ModelHandler_HasField(Ctx, TEXT("reference")))
+    {
+        const TSharedPtr<FJsonValue> Field = Ctx.GetRawPayload()->TryGetField(TEXT("reference"));
+        TArray<TSharedPtr<FJsonValue>> Entries;
+        const TArray<TSharedPtr<FJsonValue>>* AsArray = nullptr;
+        if (Field.IsValid() && Field->TryGetArray(AsArray))
+        {
+            Entries = *AsArray;
+        }
+        else
+        {
+            Entries.Add(Field);
+        }
+        for (const TSharedPtr<FJsonValue>& Entry : Entries)
+        {
+            FString Error;
+            FPwModelCompileOptions::FReferenceRequest Request;
+            if (!ModelHandler_ReadReference(Entry, Request, Error))
+            {
+                Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, Error);
+                return false;
+            }
+            Options.References.Add(MoveTemp(Request));
+        }
+    }
+    return true;
+}
+
+TSharedPtr<FJsonObject> ModelHandler_EmitDistance(const FPwModelCompileResult& CompileResult,
+                                                  const FPwModelPartDistance& Distance, bool bPoints)
+{
+    TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+    Out->SetStringField(TEXT("a"), CompileResult.Parts[Distance.PartA].PartName);
+    Out->SetStringField(TEXT("b"), CompileResult.Parts[Distance.PartB].PartName);
+    Out->SetNumberField(TEXT("distance"), Distance.Distance);
+    Out->SetBoolField(TEXT("intersects"), Distance.bIntersects);
+    if (bPoints)
+    {
+        Out->SetObjectField(TEXT("pointA"), ModelHandler_EmitVector(Distance.PointA));
+        Out->SetObjectField(TEXT("pointB"), ModelHandler_EmitVector(Distance.PointB));
+    }
+    return Out;
+}
+
+// Delta-first: only parts that moved, and only the fields of theirs that moved, each as
+// [before, after]. Unchanged parts collapse to a count.
+TSharedPtr<FJsonObject> ModelHandler_EmitChanges(const TArray<FPwModelPartInfo>& Before,
+                                                 const TArray<FPwModelPartInfo>& After)
+{
+    const PwModelAnalysis::FPartDiff Diff = PwModelAnalysis::DiffParts(Before, After);
+    TSharedPtr<FJsonObject> Out = MakeShared<FJsonObject>();
+    Out->SetNumberField(TEXT("unchanged"), Diff.Unchanged);
+    Out->SetArrayField(TEXT("added"), EmitStringArray(Diff.Added));
+    Out->SetArrayField(TEXT("removed"), EmitStringArray(Diff.Removed));
+    TArray<TSharedPtr<FJsonValue>> Changed;
+    for (const TPair<FPwModelPartInfo, FPwModelPartInfo>& Pair : Diff.Changed)
+    {
+        const FPwModelPartInfo& Was = Pair.Key;
+        const FPwModelPartInfo& Now = Pair.Value;
+        TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+        Entry->SetStringField(TEXT("part"), Now.PartName);
+        auto PairOf = [](TSharedPtr<FJsonValue> A, TSharedPtr<FJsonValue> B)
+        {
+            return TArray<TSharedPtr<FJsonValue>>{A, B};
+        };
+        auto Vec = [](const FVector& V) { return MakeShared<FJsonValueObject>(ModelHandler_EmitVector(V)); };
+        if (Was.MeshTriangleCount != Now.MeshTriangleCount)
+        {
+            Entry->SetArrayField(TEXT("triangles"), PairOf(MakeShared<FJsonValueNumber>(Was.MeshTriangleCount),
+                MakeShared<FJsonValueNumber>(Now.MeshTriangleCount)));
+        }
+        if (Was.bMeshIsClosed != Now.bMeshIsClosed)
+        {
+            Entry->SetArrayField(TEXT("isClosed"), PairOf(MakeShared<FJsonValueBoolean>(Was.bMeshIsClosed),
+                MakeShared<FJsonValueBoolean>(Now.bMeshIsClosed)));
+        }
+        if (PwModelAnalysis::VolumeDiffers(Was.MeshSignedVolume, Now.MeshSignedVolume))
+        {
+            Entry->SetArrayField(TEXT("signedVolume"), PairOf(MakeShared<FJsonValueNumber>(Was.MeshSignedVolume),
+                MakeShared<FJsonValueNumber>(Now.MeshSignedVolume)));
+        }
+        if (PwModelAnalysis::BoundsDiffer(Was.MeshBounds, Now.MeshBounds)
+            && Was.MeshBounds.IsValid != 0 && Now.MeshBounds.IsValid != 0)
+        {
+            Entry->SetArrayField(TEXT("min"), PairOf(Vec(Was.MeshBounds.Min), Vec(Now.MeshBounds.Min)));
+            Entry->SetArrayField(TEXT("max"), PairOf(Vec(Was.MeshBounds.Max), Vec(Now.MeshBounds.Max)));
+            Entry->SetArrayField(TEXT("size"), PairOf(Vec(Was.MeshBounds.GetSize()), Vec(Now.MeshBounds.GetSize())));
+        }
+        Changed.Add(MakeShared<FJsonValueObject>(Entry));
+    }
+    Out->SetArrayField(TEXT("changed"), Changed);
+    return Out;
+}
+
+// The previous successful run's parts per resolved source path, for the `changes` block. Game thread only, like every model verb.
+// ponytail: editor-session memory, not the provenance stamp; persist per-part stats in
+// UPwModelAssetUserData if diffs across editor restarts matter.
+TMap<FString, TArray<FPwModelPartInfo>>& ModelHandler_PreviousParts()
+{
+    static TMap<FString, TArray<FPwModelPartInfo>> Previous;
+    return Previous;
 }
 
 // Resolves a caller-supplied filesystem path. A .pwmodel may live anywhere, so this is
@@ -559,7 +806,8 @@ void ModelHandler_AddDiagnostics(const TSharedPtr<FJsonObject>& Result,
 // One response shape for both compile and validate: a caller that iterates with
 // model.validate and then compiles reads the same fields out of both.
 TSharedPtr<FJsonObject> ModelHandler_ResultToJson(const FPwModelCompileResult& CompileResult,
-                                                  const FModelHandler_DiagnosticView& View)
+                                                  const FModelHandler_DiagnosticView& View,
+                                                  const TArray<FPwModelPartInfo>* PreviousParts = nullptr)
 {
     TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
     Result->SetNumberField(TEXT("version"), CompileResult.Version);
@@ -865,6 +1113,87 @@ TSharedPtr<FJsonObject> ModelHandler_ResultToJson(const FPwModelCompileResult& C
     }
     Result->SetArrayField(TEXT("parts"), PartValues);
 
+    // Analysis (docs/pwmodel-format.md, "Analysis queries"). Each block is absent when it was
+    // not measured, never empty-by-default.
+    if (CompileResult.ContactTolerance >= 0.0)
+    {
+        TSharedPtr<FJsonObject> Contacts = MakeShared<FJsonObject>();
+        Contacts->SetNumberField(TEXT("tolerance"), CompileResult.ContactTolerance);
+        TArray<TSharedPtr<FJsonValue>> Pairs;
+        for (const FPwModelPartDistance& Contact : CompileResult.Contacts)
+        {
+            Pairs.Add(MakeShared<FJsonValueObject>(ModelHandler_EmitDistance(CompileResult, Contact, false)));
+        }
+        Contacts->SetArrayField(TEXT("pairs"), Pairs);
+        Result->SetObjectField(TEXT("contacts"), Contacts);
+    }
+    if (CompileResult.Clearances.Num() > 0)
+    {
+        TArray<TSharedPtr<FJsonValue>> Rows;
+        for (const FPwModelPartDistance& Clearance : CompileResult.Clearances)
+        {
+            Rows.Add(MakeShared<FJsonValueObject>(ModelHandler_EmitDistance(CompileResult, Clearance, true)));
+        }
+        Result->SetArrayField(TEXT("clearance"), Rows);
+    }
+    if (CompileResult.Sections.Num() > 0)
+    {
+        TArray<TSharedPtr<FJsonValue>> Rows;
+        for (const FPwModelSection& Section : CompileResult.Sections)
+        {
+            TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+            Row->SetNumberField(TEXT("z"), Section.Z);
+            if (!Section.Part.IsEmpty())
+            {
+                Row->SetStringField(TEXT("part"), Section.Part);
+            }
+            Row->SetNumberField(TEXT("loops"), Section.Loops);
+            Row->SetNumberField(TEXT("openChains"), Section.OpenChains);
+            Row->SetNumberField(TEXT("segments"), Section.Segments);
+            Row->SetNumberField(TEXT("area"), Section.Area);
+            Row->SetNumberField(TEXT("perimeter"), Section.Perimeter);
+            if (Section.Bounds.bIsValid)
+            {
+                TSharedPtr<FJsonObject> Bounds = MakeShared<FJsonObject>();
+                Bounds->SetObjectField(TEXT("min"), ModelHandler_EmitVector(FVector(Section.Bounds.Min, Section.Z)));
+                Bounds->SetObjectField(TEXT("max"), ModelHandler_EmitVector(FVector(Section.Bounds.Max, Section.Z)));
+                Row->SetObjectField(TEXT("bounds"), Bounds);
+            }
+            Rows.Add(MakeShared<FJsonValueObject>(Row));
+        }
+        Result->SetArrayField(TEXT("sections"), Rows);
+    }
+    if (CompileResult.References.Num() > 0)
+    {
+        TArray<TSharedPtr<FJsonValue>> Rows;
+        for (const FPwModelReferenceDistance& Reference : CompileResult.References)
+        {
+            TSharedPtr<FJsonObject> Row = MakeShared<FJsonObject>();
+            if (!Reference.Part.IsEmpty())
+            {
+                Row->SetStringField(TEXT("part"), Reference.Part);
+            }
+            Row->SetNumberField(TEXT("samples"), Reference.Samples);
+            Row->SetNumberField(TEXT("maxDistance"), Reference.MaxDistance);
+            Row->SetNumberField(TEXT("meanDistance"), Reference.MeanDistance);
+            Row->SetNumberField(TEXT("tolerance"), Reference.Tolerance);
+            Row->SetNumberField(TEXT("outside"), Reference.Outside);
+            Row->SetBoolField(TEXT("withinTolerance"), Reference.Outside == 0);
+            Row->SetObjectField(TEXT("worst"), ModelHandler_EmitVector(Reference.Worst));
+            Row->SetNumberField(TEXT("referenceToModelMax"), Reference.ReferenceToModelMax);
+            if (Reference.ModelToReferenceMax >= 0.0)
+            {
+                Row->SetNumberField(TEXT("modelToReferenceMax"), Reference.ModelToReferenceMax);
+            }
+            Rows.Add(MakeShared<FJsonValueObject>(Row));
+        }
+        Result->SetArrayField(TEXT("reference"), Rows);
+    }
+    if (PreviousParts && CompileResult.bSuccess)
+    {
+        Result->SetObjectField(TEXT("changes"), ModelHandler_EmitChanges(*PreviousParts, CompileResult.Parts));
+    }
+
     // LAST, and the ordering is load-bearing: everything above is the body, so this is the only
     // point at which the body's real size is known and the diagnostic array is not yet in it.
     // The summary AddDiagnostics writes echoes the EFFECTIVE limit, so a fitted response says
@@ -930,7 +1259,15 @@ void ModelHandler_SendOutcome(TResponder& Ctx, FStringView Source,
                               const FModelHandler_DiagnosticView& View,
                               const TOptional<bool>& SaveRequested = TOptional<bool>())
 {
-    TSharedPtr<FJsonObject> Result = ModelHandler_ResultToJson(CompileResult, View);
+    // File sources only: inline text has no identity to diff against, and in an editor shared by
+    // several callers "the previous inline run" is usually someone else's document.
+    TArray<FPwModelPartInfo>* Previous =
+        ResolvedPath.IsEmpty() ? nullptr : ModelHandler_PreviousParts().Find(ResolvedPath);
+    TSharedPtr<FJsonObject> Result = ModelHandler_ResultToJson(CompileResult, View, Previous);
+    if (CompileResult.bSuccess && !ResolvedPath.IsEmpty())
+    {
+        ModelHandler_PreviousParts().Add(ResolvedPath, CompileResult.Parts);
+    }
     // The resolved source file, not the spelling the caller typed. The provenance stamp is
     // derived from it (ModelHandler_ProvenancePath), so a caller cannot reason about whether a
     // later recompile will need overwrite without knowing which file was read.
@@ -1170,6 +1507,25 @@ REGISTER_RPC_HANDLER("model.compile", "model",
             "Print only diagnostics of one severity: 'error', 'warning', or 'all'. Those are the two severities "
             "the compiler produces. Filtered-out diagnostics are still counted in 'diagnosticSummary', so this "
             "cannot turn a failing compile into a clean-looking one.", "all"),
+        RPC_PARAM_DEF("contacts", "boolean",
+            "Add the part contact graph: 'contacts.pairs' lists every pair of parts closer than 'contacts.tolerance' "
+            "(the floating check's tolerance) with their distance and whether they intersect. Opt-in because a "
+            "many-part model has many pairs and the response has an inline budget.", "false"),
+        RPC_PARAM_OPT("clearance", "array",
+            "Part-name pairs to measure, e.g. [[\"deck\", \"rail\"]]. Each answers in 'clearance' with the minimum "
+            "distance between the two parts' triangles, whether they intersect, and the nearest point on each. "
+            "Distance 0 with intersects:false is flush contact. An unknown name is a PWMODEL_UNKNOWN_QUERY_PART "
+            "warning and that pair is skipped."),
+        RPC_PARAM_OPT("sections", "array",
+            "Horizontal slices: mesh-space heights, or {z, part} to cut one part, e.g. [10, {\"z\": 40, \"part\": "
+            "\"deck\"}]. Each answers in 'sections' with loops, openChains, area (holes subtracted), perimeter and "
+            "the slice's bounds. Area is only a cross-section while openChains is 0."),
+        RPC_PARAM_OPT("reference", "any",
+            "Distance to a reference shape: {part?, points? | obj? | asset?, tolerance?=1, samples?=2000}, or a "
+            "list of them. points are [x, y, z] in mesh units; obj is a project-relative .obj read as-is (no axis "
+            "conversion); asset a StaticMesh path (import GLB/FBX first). Answers in 'reference' with maxDistance, "
+            "meanDistance, outside (samples farther than tolerance), withinTolerance, the worst point, and "
+            "referenceToModelMax / modelToReferenceMax for the two directions."),
         RPC_PARAM_DEF("collapseDiagnostics", "boolean",
             "Fold repeated diagnostics sharing a severity, code and part into one entry carrying 'occurrences' "
             "and a bounded 'occurrenceSites' list of their line/column pairs. On by default: one authoring "
@@ -1235,6 +1591,10 @@ REGISTER_RPC_HANDLER("model.compile", "model",
     }
 
     FPwModelCompileOptions Options;
+    if (!ModelHandler_ReadAnalysisQueries(Ctx, Options))
+    {
+        return true;
+    }
     Options.OutputAssetPath = OutputPath;
     Options.SourcePath = ModelHandler_ProvenancePath(ResolvedPath);
     Options.bOverwrite = Ctx.GetBool(TEXT("overwrite"), false);
@@ -1304,6 +1664,25 @@ REGISTER_RPC_HANDLER("model.validate", "model",
             "Print only diagnostics of one severity: 'error', 'warning', or 'all'. Those are the two severities "
             "the compiler produces. Filtered-out diagnostics are still counted in 'diagnosticSummary', so this "
             "cannot turn a failing document into a clean-looking one.", "all"),
+        RPC_PARAM_DEF("contacts", "boolean",
+            "Add the part contact graph: 'contacts.pairs' lists every pair of parts closer than 'contacts.tolerance' "
+            "(the floating check's tolerance) with their distance and whether they intersect. Opt-in because a "
+            "many-part model has many pairs and the response has an inline budget.", "false"),
+        RPC_PARAM_OPT("clearance", "array",
+            "Part-name pairs to measure, e.g. [[\"deck\", \"rail\"]]. Each answers in 'clearance' with the minimum "
+            "distance between the two parts' triangles, whether they intersect, and the nearest point on each. "
+            "Distance 0 with intersects:false is flush contact. An unknown name is a PWMODEL_UNKNOWN_QUERY_PART "
+            "warning and that pair is skipped."),
+        RPC_PARAM_OPT("sections", "array",
+            "Horizontal slices: mesh-space heights, or {z, part} to cut one part, e.g. [10, {\"z\": 40, \"part\": "
+            "\"deck\"}]. Each answers in 'sections' with loops, openChains, area (holes subtracted), perimeter and "
+            "the slice's bounds. Area is only a cross-section while openChains is 0."),
+        RPC_PARAM_OPT("reference", "any",
+            "Distance to a reference shape: {part?, points? | obj? | asset?, tolerance?=1, samples?=2000}, or a "
+            "list of them. points are [x, y, z] in mesh units; obj is a project-relative .obj read as-is (no axis "
+            "conversion); asset a StaticMesh path (import GLB/FBX first). Answers in 'reference' with maxDistance, "
+            "meanDistance, outside (samples farther than tolerance), withinTolerance, the worst point, and "
+            "referenceToModelMax / modelToReferenceMax for the two directions."),
         RPC_PARAM_DEF("collapseDiagnostics", "boolean",
             "Fold repeated diagnostics sharing a severity, code and part into one entry carrying 'occurrences' "
             "and a bounded 'occurrenceSites' list of their line/column pairs. On by default: one authoring "
@@ -1355,6 +1734,10 @@ REGISTER_RPC_HANDLER("model.validate", "model",
     }
 
     FPwModelCompileOptions Options;
+    if (!ModelHandler_ReadAnalysisQueries(Ctx, Options))
+    {
+        return true;
+    }
     // Never stamped (bValidateOnly creates no asset), but SourcePath means one thing across
     // both verbs: the value a stamp would carry.
     Options.SourcePath = ModelHandler_ProvenancePath(ResolvedPath);
@@ -1422,6 +1805,10 @@ REGISTER_RPC_HANDLER("model.describe_ops", "model",
             AllNames.AddUnique(Name);
         }
         for (const FString& Name : PwModelOpTable::NamesInContext(EPwModelOpContext::Skin))
+        {
+            AllNames.AddUnique(Name);
+        }
+        for (const FString& Name : PwModelOpTable::NamesInContext(EPwModelOpContext::Sdf))
         {
             AllNames.AddUnique(Name);
         }

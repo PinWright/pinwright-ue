@@ -1,0 +1,21 @@
+# Hub ford stepping slabs (SourceArt/Hub/build_hub.py build_ford, inner `stone`): three slabs of a
+# ford's stone row, each a four-cornered top at FREE heights over a 4.5 cm thickness, every edge
+# chamfered 6 mm.
+#
+# The hub's stone() writes eight vertices and six quads and hands them to bmesh bevel; a box
+# cannot say that, because no two top corners sit at the same height and the outline follows
+# the ford's curving centre line. `hexahedron` takes the eight corners as written: the bottom
+# ring first, then the top ring in the same order. `bevel=0.6` is the hub's `bev`, run on that
+# slab alone before it joins the part; Blender's segments=1 is a flat chamfer, which is
+# bevel_segments=0 (the default) here.
+#
+# Corner positions are illustrative, in cm, taken from one end of a ford row; the hub derives
+# them from the ford's spline, half-width and a seeded jitter.
+
+pwmodel 0
+
+part slabs {
+    hexahedron bevel=0.6 material="FordStone" corners=[(0, -21, -3.3), (28.5, -20, -3.7), (28, 19, -2.9), (0, 20, -3.5), (0, -21, 1.2), (28.5, -20, 0.8), (28, 19, 1.6), (0, 20, 1)]
+    hexahedron bevel=0.6 material="FordStone" corners=[(29.5, -20, -3.8), (58, -21.5, -3.2), (57.5, 20.5, -3.6), (29, 19, -3), (29.5, -20, 0.7), (58, -21.5, 1.3), (57.5, 20.5, 0.9), (29, 19, 1.5)]
+    hexahedron bevel=0.6 material="FordStone" corners=[(59, -21.5, -3.4), (88, -20.5, -3.9), (88.5, 19.5, -3.1), (58.5, 20.5, -3.7), (59, -21.5, 1.1), (88, -20.5, 0.6), (88.5, 19.5, 1.4), (58.5, 20.5, 0.8)]
+}

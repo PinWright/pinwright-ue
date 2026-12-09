@@ -140,3 +140,11 @@ It is there because a luminance-shaped difference can be entirely explained by e
 Georeferences are optional. Without them the verb still compares pixels and still refuses mismatched dimensions; it simply cannot tell you the two frames are the same ground.
 
 **A failed write is not clean.** The side-by-side is written first, so a failed difference write leaves `<prefix>_side_by_side.png` on disk with no difference image beside it and no statistics reported. The error names that file in the message and in `partialOutputs[]`; it is never deleted for you.
+
+### image.contact_sheet
+
+Join several image files into one grid PNG, so one picture shows every view of a subject.
+
+Cells are the size of the largest input; each input is centred unscaled in its cell on a dark grey ground, in row-major order. `columns` defaults to `ceil(sqrt(N))`, so four views make a 2x2 sheet and six make 3x2. Each cell is labelled with its `label`, else its file's base name; `labels: false` leaves the pixels untouched. `cells[]` reports each input's pixel rectangle on the sheet, so a mark found on the sheet maps back to its source file.
+
+The usual input is a capture set: `render.capture_asset_preview` with `views: "sides"` or `camera.orbit_shots` returns one PNG per view, and the `shots[].path` values go straight into `images`. The sheet is a derived artifact: an existing `outputPath` is replaced. Refused past 64 inputs or a 8192x8192-pixel sheet.

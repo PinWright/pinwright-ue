@@ -111,6 +111,8 @@ bool FMGIRMaterialPropertyRoundTripTest::RunTest(const FString& Parameters)
     SourceMaterial->TranslucencyLightingMode = TLM_SurfacePerPixelLighting;
     SourceMaterial->OpacityMaskClipValue = 0.75f;
     SourceMaterial->NumCustomizedUVs = 3;
+    // Off the engine default (true), so the round trip has to carry it rather than recreate it.
+    SourceMaterial->bTangentSpaceNormal = 0;
     TestNotNull(TEXT("source constant created"), AddConstantWiredToOpacity(SourceMaterial, 0.5f));
 
     const FMGIRDecompileResult DecompileResult = FMGIRDecompiler::DecompileMaterial(SourceMaterial);
@@ -132,6 +134,8 @@ bool FMGIRMaterialPropertyRoundTripTest::RunTest(const FString& Parameters)
         DecompileResult.MGIRText.Contains(TEXT("property ShadingModel: MSM_ThinTranslucent")));
     TestTrue(TEXT("decompile emits the material domain"),
         DecompileResult.MGIRText.Contains(TEXT("property MaterialDomain: MD_Surface")));
+    TestTrue(TEXT("decompile emits the normal space"),
+        DecompileResult.MGIRText.Contains(TEXT("property bTangentSpaceNormal: false")));
 
     // Pre-create the target at UMaterial's defaults so the assertions below are a measured
     // before/after, not a comparison against an asset the compiler happened to make.
@@ -144,6 +148,7 @@ bool FMGIRMaterialPropertyRoundTripTest::RunTest(const FString& Parameters)
     }
     TestEqual(TEXT("target starts opaque"), static_cast<int32>(PreexistingTarget->BlendMode.GetValue()), static_cast<int32>(BLEND_Opaque));
     TestEqual(TEXT("target starts one-sided"), static_cast<int32>(PreexistingTarget->TwoSided), 0);
+    TestEqual(TEXT("target starts with a tangent-space normal"), static_cast<int32>(PreexistingTarget->bTangentSpaceNormal), 1);
 
     const FString TargetMGIR = IrTest::ReplaceScratchAssetName(
         DecompileResult.MGIRText,
@@ -178,6 +183,9 @@ bool FMGIRMaterialPropertyRoundTripTest::RunTest(const FString& Parameters)
         static_cast<int32>(TargetMaterial->MaterialDomain.GetValue()), static_cast<int32>(MD_Surface));
     TestEqual(TEXT("opacity mask clip value round-trips"), TargetMaterial->OpacityMaskClipValue, 0.75f);
     TestEqual(TEXT("customized UV count round-trips"), TargetMaterial->NumCustomizedUVs, 3);
+    // A world-space normal graph (triplanar, derivative bump) read as tangent space shades
+    // wrong with every compile field reporting success.
+    TestEqual(TEXT("normal space round-trips"), static_cast<int32>(TargetMaterial->bTangentSpaceNormal), 0);
     TestEqual(TEXT("stored shading model round-trips"),
         static_cast<int32>(ReadStoredShadingModel(TargetMaterial)), static_cast<int32>(MSM_ThinTranslucent));
 

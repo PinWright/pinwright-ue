@@ -15,6 +15,7 @@
 #include "DynamicMesh/DynamicMesh3.h"
 #include "Misc/EngineVersionComparison.h"
 #include "Misc/ScopeExit.h"
+#include "Algo/Reverse.h"
 #include "UDynamicMesh.h"
 
 #if __has_include("GeometryScript/GeometryScriptTypes.h")
@@ -876,6 +877,44 @@ FOpResult GenerateRamp(UDynamicMesh* TargetMesh, FRampParams& Params, const FTra
 
     UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendSimpleExtrudePolygon(
         TargetMesh, Options, LocalTransform, RampPolygon, Params.Width, 0, true,
+        EGeometryScriptPrimitiveOriginMode::Base, nullptr);
+
+    FinishOp(TargetMesh, Result);
+    return Result;
+}
+
+FOpResult GenerateExtrudePolygon(UDynamicMesh* TargetMesh, FExtrudePolygonParams& Params, const FTransform& LocalTransform)
+{
+    FOpResult Result;
+    if (!BeginOp(TargetMesh, Result)) return Result;
+
+    // Refused at the input, the only place the defect is detectable: the engine's ear clipper
+    // caps a non-simple outline with overlapping triangles and reports success (see
+    // PolygonIsSimple, and GenerateRamp for the same guard).
+    FString PolygonReason;
+    if (!PolygonIsSimple(Params.Polygon, PolygonReason))
+    {
+        return FOpResult::FailIn(Result, ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+            TEXT("extrude_polygon outline is not a cappable outline: %s"), *PolygonReason));
+    }
+    if (Params.Height <= 0.0)
+    {
+        return FOpResult::FailIn(Result, ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+            TEXT("extrude_polygon height must be positive; got %.4f"), Params.Height));
+    }
+
+    // Orientation is not a guess, so it is repaired rather than refused: both windings name the
+    // same region, and the engine wants the counter-clockwise one (positive shoelace area, the
+    // orientation GenerateRamp's outline already has).
+    TArray<FVector2D> Outline = Params.Polygon;
+    if (PolygonSignedArea(Outline) < 0.0)
+    {
+        Algo::Reverse(Outline);
+    }
+
+    FGeometryScriptPrimitiveOptions Options;
+    UGeometryScriptLibrary_MeshPrimitiveFunctions::AppendSimpleExtrudePolygon(
+        TargetMesh, Options, LocalTransform, Outline, static_cast<float>(Params.Height), 0, true,
         EGeometryScriptPrimitiveOriginMode::Base, nullptr);
 
     FinishOp(TargetMesh, Result);

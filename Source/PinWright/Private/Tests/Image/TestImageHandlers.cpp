@@ -1034,3 +1034,95 @@ bool FPwImageCompareMeasuresTest::RunTest(const FString& Parameters)
     }
     return true;
 }
+
+// ============================================================================
+// image.contact_sheet: inputs land centred in equal cells at the reported rectangles
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwImageContactSheetLayoutTest,
+    "PinWright.image.contact_sheet.InputsLandCentredInEqualCellsAtTheReportedRectangles",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FPwImageContactSheetLayoutTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightImage;
+
+    const FString Scratch = PwImageHandlerMakeScratchDir();
+    ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Scratch, false, true); };
+
+    // Three sizes, so the cell is the largest extent on each axis (6 x 6) and two inputs are
+    // centred with an offset. Three inputs default to two columns, leaving one empty cell.
+    struct FInput { int32 Width; int32 Height; FColor Color; };
+    const FInput Inputs[] = {
+        {4, 4, FColor(255, 0, 0, 255)}, {6, 2, FColor(0, 255, 0, 255)}, {2, 6, FColor(0, 0, 255, 255)}};
+    TArray<TSharedPtr<FJsonValue>> Images;
+    for (int32 Index = 0; Index < static_cast<int32>(UE_ARRAY_COUNT(Inputs)); ++Index)
+    {
+        FBitmap Bitmap;
+        FString Err;
+        FString ErrCode;
+        MakeBitmap(Inputs[Index].Width, Inputs[Index].Height, Inputs[Index].Color, Bitmap, Err);
+        const FString Path = Scratch / FString::Printf(TEXT("view%d.png"), Index);
+        if (!TestTrue(TEXT("input written"), SaveBitmapPng(Path, Bitmap, ErrCode, Err)))
+        {
+            return false;
+        }
+        Images.Add(MakeShared<FJsonValueString>(Path));
+    }
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetArrayField(TEXT("images"), Images);
+    Payload->SetBoolField(TEXT("labels"), false);
+    Payload->SetStringField(TEXT("outputPath"), Scratch / TEXT("sheet.png"));
+
+    FTestResponseCapture Capture;
+    if (!TestTrue(TEXT("image.contact_sheet is registered"),
+            InvokeHandlerWithCapture(TEXT("image.contact_sheet"), Payload, Capture))
+        || !TestTrue(*FString::Printf(TEXT("succeeded: %s %s"), *Capture.ErrorCode, *Capture.Message),
+            Capture.bSuccess))
+    {
+        return false;
+    }
+
+    int32 Columns = 0;
+    int32 Rows = 0;
+    Capture.Result->TryGetNumberField(TEXT("columns"), Columns);
+    Capture.Result->TryGetNumberField(TEXT("rows"), Rows);
+    TestEqual(TEXT("two columns for three inputs"), Columns, 2);
+    TestEqual(TEXT("two rows"), Rows, 2);
+
+    FBitmap Sheet;
+    FString ErrCode;
+    FString ErrMsg;
+    if (!TestTrue(TEXT("sheet reads back"), LoadBitmap(Scratch / TEXT("sheet.png"), Sheet, ErrCode, ErrMsg)))
+    {
+        return false;
+    }
+    TestEqual(TEXT("sheet width"), Sheet.Width, 12);
+    TestEqual(TEXT("sheet height"), Sheet.Height, 12);
+
+    const TArray<TSharedPtr<FJsonValue>>* Cells = nullptr;
+    if (!TestTrue(TEXT("cells reported"), Capture.Result->TryGetArrayField(TEXT("cells"), Cells)) || !Cells
+        || !TestEqual(TEXT("one cell per input"), Cells->Num(), 3))
+    {
+        return false;
+    }
+    const FIntPoint ExpectedOrigins[] = {{1, 1}, {6, 2}, {2, 6}};
+    for (int32 Index = 0; Index < 3; ++Index)
+    {
+        const TSharedPtr<FJsonObject> Cell = (*Cells)[Index]->AsObject();
+        const int32 X = static_cast<int32>(Cell->GetNumberField(TEXT("x")));
+        const int32 Y = static_cast<int32>(Cell->GetNumberField(TEXT("y")));
+        TestEqual(*FString::Printf(TEXT("cell %d x"), Index), X, ExpectedOrigins[Index].X);
+        TestEqual(*FString::Printf(TEXT("cell %d y"), Index), Y, ExpectedOrigins[Index].Y);
+        // First and last pixel of the reported rectangle carry the input's colour.
+        TestEqual(*FString::Printf(TEXT("cell %d first pixel"), Index),
+            Sheet.Pixels[Y * Sheet.Width + X], Inputs[Index].Color);
+        const int32 LastX = X + Inputs[Index].Width - 1;
+        const int32 LastY = Y + Inputs[Index].Height - 1;
+        TestEqual(*FString::Printf(TEXT("cell %d last pixel"), Index),
+            Sheet.Pixels[LastY * Sheet.Width + LastX], Inputs[Index].Color);
+    }
+    TestEqual(TEXT("the empty cell is ground"), Sheet.Pixels[11 * Sheet.Width + 11], FColor(32, 32, 32, 255));
+    TestEqual(TEXT("centring margin is ground"), Sheet.Pixels[0], FColor(32, 32, 32, 255));
+    return true;
+}

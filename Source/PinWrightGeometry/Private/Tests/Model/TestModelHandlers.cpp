@@ -183,6 +183,13 @@ FString ModelHandlersTest_SampleValue(const FString& Type, const TArray<FString>
     // the whole shape of the feature. Both components inside their domains: the order is whole
     // and at least 1, and the amplitudes total 0.31, under the radial ceiling of 1.
     if (Type == TEXT("harmonic_list")) { return TEXT("[(3, 0.2, 0), (5, 0.11, 90)]"); }
+    // Three sections, to agree with the three-frame frame_list sample above: `loft` takes one
+    // section per frame. The parser does not check the count (the compiler does), so a mismatch
+    // would not fail this round-trip; they are kept equal so the synthesized loft also compiles.
+    if (Type == TEXT("section_list"))
+    {
+        return TEXT("[[(0, 0), (10, 0), (10, 10), (0, 10)], [(0, 0), (6, 0), (6, 6), (0, 6)], [(0, 0), (3, 0), (3, 3), (0, 3)]]");
+    }
     return FString();
 }
 
@@ -407,9 +414,48 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
         }
     }
 
+    // The implicit-solid vocabulary (Model/PwModelSdf.h) lives inside an `sdf` block, and each of
+    // its field slots is an either/or over four spellings (`z`, `z_plane`, `z_points`, `z_grid`)
+    // that no single parameter can publish as `required`. So the sample adds one spelling per
+    // group the op needs, and gives every block a body its own vocabulary accepts. The `sdf`
+    // generator itself gets a region the parser can accept (the generic vector4 sample is empty).
+    const bool bSdfContext = Context == TEXT("sdf");
+    if (Context == TEXT("part") && Name == TEXT("sdf"))
+    {
+        return TEXT("pwmodel 0\npart body {\n    sdf voxel=10 region=(0, 0, 100, 100) {\n        heightfield z=0\n    }\n}\n");
+    }
+    if (bSdfContext)
+    {
+        static const TMap<FString, FString> GroupSamples = {
+            { TEXT("heightfield"), TEXT(" z=0") },
+            { TEXT("prism"), TEXT(" top=10") },
+            { TEXT("carve"), TEXT(" floor=-50 radius=20") },
+            { TEXT("mound"), TEXT(" at=(5, 5)") },
+            { TEXT("flat"), TEXT(" z=-60") },
+        };
+        if (const FString* Extra = GroupSamples.Find(Name))
+        {
+            Statement += *Extra;
+        }
+    }
+
     if (bAcceptsBlock)
     {
-        Statement += TEXT(" {\n        box size=(50, 50, 50)\n    }");
+        Statement += !bSdfContext ? TEXT(" {\n        box size=(50, 50, 50)\n    }")
+            : Name == TEXT("carve") ? TEXT(" {\n        mound at=(5, 5) height=10 radius=5\n    }")
+            : TEXT(" {\n        sphere at=(0, 0, 0) radius=10\n    }");
+    }
+
+    if (bSdfContext)
+    {
+        // flat is legal only inside a carve block.
+        if (Name == TEXT("flat"))
+        {
+            Statement = FString::Printf(TEXT("carve outline=[(0, 0), (100, 0), (100, 100)] floor=-50 radius=20 {\n        %s\n    }"), *Statement);
+        }
+        return FString::Printf(
+            TEXT("pwmodel 0\npart body {\n    sdf voxel=10 region=(0, 0, 100, 100) {\n        heightfield z=0\n        %s\n    }\n}\n"),
+            *Statement);
     }
 
     if (Context == TEXT("collision"))
@@ -435,7 +481,7 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
     if (Context != TEXT("part"))
     {
         OutError = FString::Printf(
-            TEXT("model.describe_ops reports op '%s' in context '%s'. Only 'part', 'collision' and 'skin' entries can be ")
+            TEXT("model.describe_ops reports op '%s' in context '%s'. Only 'part', 'collision', 'skin' and 'sdf' entries can be ")
             TEXT("synthesised as a statement; teach this test the new context rather than skipping the entry."),
             *Name, *Context);
         return FString();
@@ -1639,8 +1685,8 @@ bool FModelDescribeOpsIndexStaysInlineTest::RunTest(const FString& Parameters)
     return true;
 }
 
-// An op legal in both contexts is two entries, because its parameters differ between them -
-// collapsing them would publish one parameter list that is wrong in one of the two places.
+// An op legal in several contexts is one entry per context, because its parameters differ between them -
+// collapsing them would publish one parameter list that is wrong in the others.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FModelDescribeOpsNarrowsToOneOpTest,
     "PinWright.Model.Handlers.DescribeOpsNarrowsToOneOp",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -1672,12 +1718,14 @@ bool FModelDescribeOpsNarrowsToOneOpTest::RunTest(const FString& Parameters)
         return true;
     }
 
-    // Two, because that is the claim: one entry per context, not one collapsed entry and not a
-    // context emitted twice. The per-entry checks below are all satisfied by a duplicate.
-    TestEqual(TEXT("box narrows to exactly one entry per context"), Ops->Num(), 2);
+    // Three (part, collision, sdf), because that is the claim: one entry per context, not one
+    // collapsed entry and not a context emitted twice. The per-entry checks below are all
+    // satisfied by a duplicate.
+    TestEqual(TEXT("box narrows to exactly one entry per context"), Ops->Num(), 3);
 
     bool bSawPart = false;
     bool bSawCollision = false;
+    bool bSawSdf = false;
     for (const TSharedPtr<FJsonValue>& Value : *Ops)
     {
         const TSharedPtr<FJsonObject>* Op = nullptr;
@@ -1689,10 +1737,12 @@ bool FModelDescribeOpsNarrowsToOneOpTest::RunTest(const FString& Parameters)
             FString(TEXT("box")));
         bSawPart |= (*Op)->GetStringField(TEXT("context")) == TEXT("part");
         bSawCollision |= (*Op)->GetStringField(TEXT("context")) == TEXT("collision");
+        bSawSdf |= (*Op)->GetStringField(TEXT("context")) == TEXT("sdf");
     }
 
     TestTrue(TEXT("box is reported in the part context"), bSawPart);
     TestTrue(TEXT("box is reported in the collision context"), bSawCollision);
+    TestTrue(TEXT("box is reported in the sdf context"), bSawSdf);
     return true;
 }
 
@@ -1847,6 +1897,10 @@ bool FModelDescribeOpsVocabularyParsesTest::RunTest(const FString& Parameters)
         else if (Context == TEXT("skin"))
         {
             OpContext = EPwModelOpContext::Skin;
+        }
+        else if (Context == TEXT("sdf"))
+        {
+            OpContext = EPwModelOpContext::Sdf;
         }
         else if (Context != TEXT("part"))
         {

@@ -2,9 +2,12 @@
 
 #include "Model/PwModelCompiler.h"
 
+#include "Model/PwModelAnalysis.h"
 #include "Model/PwModelAst.h"
 #include "Model/PwModelCollision.h"
 #include "Model/PwModelParser.h"
+#include "Model/PwModelSdf.h"
+#include "Model/PwModelShapeOps.h"
 #include "PwSource/PwSkeletonRef.h"
 #include "PwSource/PwSuggest.h"
 #include "PwSource/PwValueRead.h"
@@ -235,6 +238,47 @@ GeometryOps::FFaceSelectionSpec ReadFaceSelection(const TMap<FString, FPwValue>&
     return Faces;
 }
 
+// The region the set_material / delete_faces ops select: the face ops' face_direction /
+// face_angle_tolerance and bevel's filter_box_min / _max, read the same way.
+PwModelShapeOps::FRegion ReadRegion(const TMap<FString, FPwValue>& Params)
+{
+    PwModelShapeOps::FRegion Region;
+    const GeometryOps::FFaceSelectionSpec Faces = ReadFaceSelection(Params);
+    Region.bHasDirection = Faces.bHasDirection;
+    Region.Direction = Faces.Direction;
+    Region.AngleTolerance = Faces.AngleTolerance;
+    if (HasValue(Params, TEXT("filter_box_min")) && HasValue(Params, TEXT("filter_box_max")))
+    {
+        Region.bHasBox = true;
+        Region.Box = FBox(GetVector3(Params, TEXT("filter_box_min"), FVector::ZeroVector),
+            GetVector3(Params, TEXT("filter_box_max"), FVector::ZeroVector));
+    }
+    return Region;
+}
+
+// `sections=[[(u, v), …], …]`, one point list per section. The parser has checked the shape.
+TArray<TArray<FVector2D>> ReadSections(const TMap<FString, FPwValue>& Params, const TCHAR* Name)
+{
+    TArray<TArray<FVector2D>> Sections;
+    const FPwValue* Value = FindValue(Params, Name);
+    if (!Value || Value->Type != EPwValueType::NestedList)
+    {
+        return Sections;
+    }
+    for (const FPwValue& Item : Value->Items)
+    {
+        TArray<FVector2D>& Section = Sections.AddDefaulted_GetRef();
+        for (const TArray<double>& Point : Item.TupleList)
+        {
+            if (Point.Num() >= 2)
+            {
+                Section.Add(FVector2D(Point[0], Point[1]));
+            }
+        }
+    }
+    return Sections;
+}
+
 GeometryOps::EPolyOperationArea ReadPolyOperationArea(
     const TMap<FString, FPwValue>& Params, GeometryOps::EPolyOperationArea Fallback)
 {
@@ -351,15 +395,14 @@ GeometryOps::FWarpFrameSpec ReadWarpFrame(
     return Frame;
 }
 
-// The upper bound on an authored path, read out of GeometryOps::SplinePathStepCount rather than
-// re-typed. That function is the RPC front-end's buffer sizer and is exported so a second front
-// end can size the same way - but this front end does not SAMPLE anything, because the frames are
-// written literally in the document. What is left to share is the bound itself: clamping a step
-// count of MAX_int32 answers the ceiling, and a path is steps+1 frames. Read through the call so
-// widening the clamp widens this with it.
+// The upper bound on an authored path. It used to be read out of GeometryOps::SplinePathStepCount
+// (257 frames), the RPC verbs' spline SAMPLER - but this front end samples nothing: the frames are
+// written literally in the document and handed to the ops as-is, and neither op clamps the count.
+// The borrowed bound refused a closed rim of a few hundred points, which cannot be split into
+// several sweeps without losing the loop. 4096 is a document-size guard, not a geometric limit.
 int32 MaxAuthoredPathFrames()
 {
-    return GeometryOps::SplinePathStepCount(TNumericLimits<int32>::Max()) + 1;
+    return 4096;
 }
 
 // The shape check the two SWEEPS need on a `path=`, as an FOpResult so it reports through
@@ -387,7 +430,7 @@ GeometryOps::FOpResult ValidatePathFrames(const TArray<FTransform>& Frames, cons
     if (Frames.Num() > MaxAuthoredPathFrames())
     {
         return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
-            FString::Printf(TEXT("'%s' carries %d frames; the sweep path is bounded at %d (GeometryOps::SplinePathStepCount)"),
+            FString::Printf(TEXT("'%s' carries %d frames; the authored sweep path is bounded at %d frames"),
                 ParamName, Frames.Num(), MaxAuthoredPathFrames()));
     }
     return GeometryOps::FOpResult::Ok();
@@ -1047,6 +1090,8 @@ private:
     // material IDs to match. Runs inside MergeParts, before the padding below it.
     void MoveImplicitDefaultSlotLast(UDynamicMesh* Merged);
     bool ValidateMergedMesh(UDynamicMesh* Merged);
+    void AnalyzeParts(UDynamicMesh* Merged);
+    int32 FindQueryPart(const FString& Name, const TCHAR* Query);
     bool ApplySkinWeights(const FPwModelDocument& Document, UDynamicMesh* Merged);
     bool CheckSkinFreshness(UDynamicMesh* Merged, const TCHAR* StageName);
     bool BuildCollisionGeometry(const FPwModelDocument& Document, UDynamicMesh* Merged,
@@ -1548,6 +1593,30 @@ bool FCompiler::DispatchGenerator(const FPwOp& Op, UDynamicMesh* Scratch, const 
         OutResult = GeometryOps::GenerateRamp(Scratch, Params, Local);
         return true;
     }
+    if (Name == TEXT("extrude_polygon"))
+    {
+        GeometryOps::FExtrudePolygonParams Params;
+        Params.Polygon = GetPointList2(P, TEXT("polygon"));
+        Params.Height = GetNumber(P, TEXT("height"), Params.Height);
+        OutResult = GeometryOps::GenerateExtrudePolygon(Scratch, Params, Local);
+        return true;
+    }
+    if (Name == TEXT("loft"))
+    {
+        const TArray<FTransform> Frames = GetFrameList(P, TEXT("path"));
+        OutResult = ValidatePathFrames(Frames, TEXT("path"));
+        if (OutResult.bSuccess)
+        {
+            OutResult = PwModelShapeOps::GenerateLoft(Scratch, ReadSections(P, TEXT("sections")), Frames,
+                GetBool(P, TEXT("closed_path"), false), GetBool(P, TEXT("cap"), true), Local);
+        }
+        return true;
+    }
+    if (Name == TEXT("hexahedron"))
+    {
+        OutResult = PwModelShapeOps::GenerateHexahedron(Scratch, GetPointList3(P, TEXT("corners")), Local);
+        return true;
+    }
     if (Name == TEXT("revolve"))
     {
         GeometryOps::FRevolveParams Params;
@@ -1562,6 +1631,11 @@ bool FCompiler::DispatchGenerator(const FPwOp& Op, UDynamicMesh* Scratch, const 
         {
             WarnOnRevolveProfileReversed(Op, Scratch, Local);
         }
+        return true;
+    }
+    if (Name == TEXT("sdf"))
+    {
+        OutResult = PwModelSdf::Generate(Op, Scratch, Local, Options.SourcePath);
         return true;
     }
     if (Name == TEXT("procedural_mesh"))
@@ -2007,6 +2081,28 @@ bool FCompiler::RunGenerator(const FPwOp& Op, UDynamicMesh* Mesh, bool bNested)
     {
         Scratch->MarkAsGarbage();
         return false;
+    }
+
+    // Per-op bevel (docs/pwmodel-format.md "Per-op bevel"): on this op's geometry alone, before
+    // it joins the part and before tagging, so the chamfer faces take the op's slot like every
+    // other face it made and nothing already in the part is touched.
+    if (HasValue(Op.Params, TEXT("bevel")))
+    {
+        GeometryOps::FBevelParams BevelParams;
+        BevelParams.Distance = GetNumber(Op.Params, TEXT("bevel"), BevelParams.Distance);
+        BevelParams.Subdivisions = GetInt(Op.Params, TEXT("bevel_segments"), 0);
+        const GeometryOps::FOpResult BevelResult = GeometryOps::Bevel(Scratch.Get(), BevelParams);
+        ReportOpResult(Op, BevelResult);
+        if (!BevelResult.bSuccess)
+        {
+            Scratch->MarkAsGarbage();
+            return false;
+        }
+    }
+    else if (HasValue(Op.Params, TEXT("bevel_segments")))
+    {
+        Warn(PwModelDiagnosticCodes::PWMODEL_STAGE_WARNING, Op,
+            TEXT("bevel_segments has no effect without bevel=; write the bevel width as well."));
     }
 
     // procedural_mesh appends nothing by design. Tagging an empty scratch would allocate a
@@ -3005,6 +3101,47 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
         GeometryOps::FDeleteTriangleParams Params;
         Params.TriangleIndex = GetInt(P, TEXT("index"), Params.TriangleIndex);
         OutResult = GeometryOps::DeleteTriangle(Mesh, Params);
+        return true;
+    }
+    if (Name == TEXT("set_material"))
+    {
+        const FString SlotName = GetString(P, TEXT("material"));
+        if (SlotName.IsEmpty())
+        {
+            OutResult = GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_ARGUMENT,
+                TEXT("set_material needs a non-empty material= slot name"));
+            return true;
+        }
+        if (SlotName == DefaultSlotName)
+        {
+            bDefaultSlotExplicitlyTagged = true;
+        }
+        OutResult = PwModelShapeOps::SetMaterialInRegion(Mesh, ReadRegion(P), ResolveSlot(SlotName));
+        return true;
+    }
+    if (Name == TEXT("delete_faces"))
+    {
+        OutResult = PwModelShapeOps::DeleteFacesInRegion(Mesh, ReadRegion(P));
+        return true;
+    }
+    if (Name == TEXT("vertex_color_ramp"))
+    {
+        GeometryOps::EColorChannels Channels = GeometryOps::EColorChannels::All;
+        if (HasValue(P, TEXT("channels")))
+        {
+            FString ChannelError;
+            if (!GeometryOps::ParseColorChannels(GetString(P, TEXT("channels")), Channels, ChannelError))
+            {
+                OutResult = GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_ARGUMENT, ChannelError);
+                return true;
+            }
+        }
+        const FString AxisName = GetIdentifier(P, TEXT("axis"), TEXT("z"));
+        const int32 Axis = AxisName == TEXT("x") ? 0 : AxisName == TEXT("y") ? 1 : 2;
+        OutResult = PwModelShapeOps::VertexColorRamp(Mesh, Axis,
+            GetNumber(P, TEXT("start"), 0.0), GetNumber(P, TEXT("end"), 0.0),
+            GetColor(P, TEXT("start_color"), FLinearColor::White),
+            GetColor(P, TEXT("end_color"), FLinearColor::Black), Channels);
         return true;
     }
     if (Name == TEXT("set_vertex_color"))
@@ -4630,6 +4767,156 @@ void FCompiler::MoveImplicitDefaultSlotLast(UDynamicMesh* Merged)
     SlotNames.Add(FString(DefaultSlotName));
 }
 
+int32 FCompiler::FindQueryPart(const FString& Name, const TCHAR* Query)
+{
+    TArray<FString> Names;
+    for (const FPwModelPartInfo& Part : Result.Parts)
+    {
+        Names.Add(Part.PartName);
+    }
+    const int32 Index = Names.IndexOfByKey(Name);
+    if (Index == INDEX_NONE)
+    {
+        TArray<FString> Suggestions;
+        const FString Closest = PwSuggest::Closest(Name, TArrayView<const FString>(Names));
+        if (!Closest.IsEmpty())
+        {
+            Suggestions.Add(Closest);
+        }
+        AddDiagnostic(EPwSeverity::Warning, PwModelDiagnosticCodes::PWMODEL_UNKNOWN_QUERY_PART, -1, -1,
+            FString::Printf(TEXT("The %s query names part '%s', which this document does not have; that query was skipped."),
+                Query, *Name),
+            FString(), MoveTemp(Suggestions));
+    }
+    return Index;
+}
+
+// Contact graph, clearance and sections, on the merged mesh while MergedTriangleToPart still
+// names every triangle's part. See docs/pwmodel-format.md, "Analysis queries".
+void FCompiler::AnalyzeParts(UDynamicMesh* Merged)
+{
+    const UE::Geometry::FDynamicMesh3& Mesh = Merged->GetMeshRef();
+    PwModelAnalysis::FPartTrees Trees(Mesh, MergedTriangleToPart, Result.Parts.Num());
+
+    if (Options.bContacts && Result.Parts.Num() >= 2 && Result.FloatingGeometry.bMeasured)
+    {
+        const double Tolerance = Result.FloatingGeometry.Tolerance;
+        Result.ContactTolerance = Tolerance;
+        for (int32 A = 0; A < Result.Parts.Num(); ++A)
+        {
+            for (int32 B = A + 1; B < Result.Parts.Num(); ++B)
+            {
+                const FBox& BoxA = Result.Parts[A].MeshBounds;
+                const FBox& BoxB = Result.Parts[B].MeshBounds;
+                if (BoxA.IsValid == 0 || BoxB.IsValid == 0 || !BoxA.ExpandBy(Tolerance).Intersect(BoxB))
+                {
+                    continue;
+                }
+                FPwModelPartDistance Contact;
+                if (Trees.Measure(A, B, Tolerance, Contact) && Contact.Distance <= Tolerance)
+                {
+                    Contact.PointA = Contact.PointB = FVector::ZeroVector;
+                    Result.Contacts.Add(Contact);
+                }
+            }
+        }
+    }
+
+    for (const TPair<FString, FString>& Pair : Options.ClearancePairs)
+    {
+        const int32 A = FindQueryPart(Pair.Key, TEXT("clearance"));
+        const int32 B = FindQueryPart(Pair.Value, TEXT("clearance"));
+        FPwModelPartDistance Clearance;
+        if (A != INDEX_NONE && B != INDEX_NONE
+            && Trees.Measure(A, B, TNumericLimits<double>::Max(), Clearance))
+        {
+            Result.Clearances.Add(Clearance);
+        }
+    }
+
+    for (const FPwModelCompileOptions::FSectionRequest& Request : Options.Sections)
+    {
+        int32 Part = INDEX_NONE;
+        if (!Request.Part.IsEmpty())
+        {
+            Part = FindQueryPart(Request.Part, TEXT("section"));
+            if (Part == INDEX_NONE)
+            {
+                continue;
+            }
+        }
+        FPwModelSection Section = PwModelAnalysis::MeasureSection(Mesh,
+            [this, Part](int32 TriangleID)
+            {
+                const int32* Owner = MergedTriangleToPart.Find(TriangleID);
+                return Part == INDEX_NONE || (Owner && *Owner == Part);
+            },
+            Request.Z);
+        Section.Part = Request.Part;
+        Result.Sections.Add(MoveTemp(Section));
+    }
+
+    for (const FPwModelCompileOptions::FReferenceRequest& Request : Options.References)
+    {
+        int32 Part = INDEX_NONE;
+        if (!Request.Part.IsEmpty())
+        {
+            Part = FindQueryPart(Request.Part, TEXT("reference"));
+            if (Part == INDEX_NONE)
+            {
+                continue;
+            }
+        }
+        const auto InPart = [this, Part](int32 TriangleID)
+        {
+            const int32* Owner = MergedTriangleToPart.Find(TriangleID);
+            return Part == INDEX_NONE || (Owner && *Owner == Part);
+        };
+
+        TArray<FVector> ReferencePoints = Request.Points;
+        if (Request.Mesh.IsValid())
+        {
+            ReferencePoints.Append(PwModelShapeOps::SampleSurface(*Request.Mesh, Request.Samples,
+                [](int32) { return true; }));
+        }
+        const PwModelShapeOps::FDistanceStats ToModel =
+            PwModelShapeOps::MeasurePointsToMesh(Mesh, InPart, ReferencePoints, Request.Tolerance);
+
+        FPwModelReferenceDistance& Answer = Result.References.AddDefaulted_GetRef();
+        Answer.Part = Request.Part;
+        Answer.Tolerance = Request.Tolerance;
+        Answer.Samples = ToModel.Samples;
+        Answer.MaxDistance = ToModel.Max;
+        Answer.MeanDistance = ToModel.Mean;
+        Answer.Outside = ToModel.Outside;
+        Answer.Worst = ToModel.Worst;
+        Answer.ReferenceToModelMax = ToModel.Max;
+        if (Request.Mesh.IsValid())
+        {
+            const PwModelShapeOps::FDistanceStats ToReference = PwModelShapeOps::MeasurePointsToMesh(
+                *Request.Mesh, [](int32) { return true; },
+                PwModelShapeOps::SampleSurface(Mesh, Request.Samples, InPart), Request.Tolerance);
+            Answer.ModelToReferenceMax = ToReference.Max;
+            Answer.Samples += ToReference.Samples;
+            Answer.Outside += ToReference.Outside;
+            Answer.MeanDistance = Answer.Samples > 0
+                ? (ToModel.Mean * ToModel.Samples + ToReference.Mean * ToReference.Samples) / Answer.Samples
+                : 0.0;
+            if (ToReference.Max > Answer.MaxDistance)
+            {
+                Answer.MaxDistance = ToReference.Max;
+                Answer.Worst = ToReference.Worst;
+            }
+        }
+    }
+
+    if (Options.bKeepMesh)
+    {
+        Result.Mesh = MakeShared<UE::Geometry::FDynamicMesh3>(Mesh);
+        Result.TriangleToPart = MergedTriangleToPart;
+    }
+}
+
 void FCompiler::MergeParts(TArray<TStrongObjectPtr<UDynamicMesh>>& PartMeshes, UDynamicMesh* Merged)
 {
     PartIndexMappings.Reset();
@@ -4793,50 +5080,110 @@ bool FCompiler::ValidateCrossPartUVChannel(
 
     TSet<uint64> PartPairs;
     TSet<int32> InvolvedParts;
+    // The answer is WHICH PART PAIRS overlap, so it is computed per pair with an early exit:
+    // one UV-space tree per part, the smaller part's triangles queried against the larger
+    // part's tree, stopping at the first positive-area overlap. Memory is O(T) and a pair that
+    // overlaps costs about one query. This used to be one FindAllSelfIntersections over the
+    // whole UV mesh, which STORES every overlapping triangle pair before any were filtered to
+    // cross-part ones - O(T^2) records whenever islands share UV space, the normal case for
+    // generators that each emit their own 0..1 layout. 2,649 boxes (32k triangles) in five
+    // parts reached 78 GB and the editor was killed.
     UVMesh->ProcessMesh([&](const UE::Geometry::FDynamicMesh3& Mesh)
     {
-        const TFunction<bool(UE::Geometry::FIntrTriangle3Triangle3d&)> IntersectFn =
-            [](UE::Geometry::FIntrTriangle3Triangle3d& Intr)
-            {
-                Intr.SetReportCoplanarIntersection(true);
-                if (!UE::Geometry::FDynamicMeshAABBTree3::TriangleIntersection(Intr)
-                    || Intr.Quantity < 3)
-                {
-                    return false;
-                }
-
-                UE::Geometry::FPolygon2d Intersection;
-                for (int32 PointIndex = 0; PointIndex < Intr.Quantity; ++PointIndex)
-                {
-                    Intersection.AppendVertex(
-                        FVector2d(Intr.Points[PointIndex].X, Intr.Points[PointIndex].Y));
-                }
-                return Intersection.Area() != 0.0;
-            };
-
-        UE::Geometry::FDynamicMeshAABBTree3 Tree(&Mesh, /*bAutoBuild=*/true);
-        const MeshIntersection::FIntersectionsQueryResult Hits =
-            Tree.FindAllSelfIntersections(
-                /*bIgnoreTopoConnected=*/true,
-                UE::Geometry::IMeshSpatial::FQueryOptions(), IntersectFn);
-
-        for (const MeshIntersection::FPolygonIntersection& Hit : Hits.Polygons)
+        const auto PositiveAreaOverlap = [&Mesh](int32 TriangleA, int32 TriangleB)
         {
-            const int32* PartA = MergedTriangleToPart.Find(Hit.TriangleID[0]);
-            const int32* PartB = MergedTriangleToPart.Find(Hit.TriangleID[1]);
-            if (PartA == nullptr || PartB == nullptr || *PartA == *PartB)
+            UE::Geometry::FTriangle3d A;
+            UE::Geometry::FTriangle3d B;
+            Mesh.GetTriVertices(TriangleA, A.V[0], A.V[1], A.V[2]);
+            Mesh.GetTriVertices(TriangleB, B.V[0], B.V[1], B.V[2]);
+            UE::Geometry::FIntrTriangle3Triangle3d Intr(A, B);
+            Intr.SetReportCoplanarIntersection(true);
+            if (!UE::Geometry::FDynamicMeshAABBTree3::TriangleIntersection(Intr)
+                || Intr.Quantity < 3)
             {
-                continue;
+                return false;
             }
 
-            const int32 First = FMath::Min(*PartA, *PartB);
-            const int32 Second = FMath::Max(*PartA, *PartB);
-            const uint64 PairKey =
-                (static_cast<uint64>(static_cast<uint32>(First)) << 32)
-                | static_cast<uint64>(static_cast<uint32>(Second));
-            PartPairs.Add(PairKey);
-            InvolvedParts.Add(First);
-            InvolvedParts.Add(Second);
+            UE::Geometry::FPolygon2d Intersection;
+            for (int32 PointIndex = 0; PointIndex < Intr.Quantity; ++PointIndex)
+            {
+                Intersection.AppendVertex(
+                    FVector2d(Intr.Points[PointIndex].X, Intr.Points[PointIndex].Y));
+            }
+            return Intersection.Area() != 0.0;
+        };
+
+        const int32 NumParts = Document.Parts.Num();
+        TArray<TArray<int32>> PartTriangles;
+        PartTriangles.SetNum(NumParts);
+        for (const int32 TriangleID : Mesh.TriangleIndicesItr())
+        {
+            const int32* Part = MergedTriangleToPart.Find(TriangleID);
+            if (Part && PartTriangles.IsValidIndex(*Part))
+            {
+                PartTriangles[*Part].Add(TriangleID);
+            }
+        }
+        TArray<TUniquePtr<UE::Geometry::FDynamicMeshAABBTree3>> Trees;
+        Trees.SetNum(NumParts);
+        for (int32 Part = 0; Part < NumParts; ++Part)
+        {
+            if (PartTriangles[Part].Num() > 0)
+            {
+                Trees[Part] = MakeUnique<UE::Geometry::FDynamicMeshAABBTree3>(&Mesh, false);
+                Trees[Part]->Build(PartTriangles[Part]);
+            }
+        }
+
+        // Strict 2D box overlap: a positive-area intersection lies inside both boxes' open
+        // intersection. Z is ignored - every UV vertex is at 0, so the boxes are flat.
+        bool bOverlap = false;
+        int32 QueryTriangle = INDEX_NONE;
+        UE::Geometry::FAxisAlignedBox3d QueryBox;
+        UE::Geometry::FDynamicMeshAABBTree3::FTreeTraversal Traversal;
+        Traversal.NextBoxF = [&](const UE::Geometry::FAxisAlignedBox3d& Box, int)
+        {
+            return !bOverlap
+                && Box.Max.X > QueryBox.Min.X && Box.Min.X < QueryBox.Max.X
+                && Box.Max.Y > QueryBox.Min.Y && Box.Min.Y < QueryBox.Max.Y;
+        };
+        Traversal.NextTriangleF = [&](int OtherTriangle)
+        {
+            bOverlap = bOverlap || PositiveAreaOverlap(QueryTriangle, OtherTriangle);
+        };
+
+        for (int32 PartA = 0; PartA < NumParts; ++PartA)
+        {
+            for (int32 PartB = PartA + 1; PartB < NumParts; ++PartB)
+            {
+                if (!Trees[PartA].IsValid() || !Trees[PartB].IsValid())
+                {
+                    continue;
+                }
+                const bool bASmaller = PartTriangles[PartA].Num() <= PartTriangles[PartB].Num();
+                const int32 Small = bASmaller ? PartA : PartB;
+                const int32 Large = bASmaller ? PartB : PartA;
+                bOverlap = false;
+                for (const int32 TriangleID : PartTriangles[Small])
+                {
+                    QueryTriangle = TriangleID;
+                    FVector3d V0, V1, V2;
+                    Mesh.GetTriVertices(TriangleID, V0, V1, V2);
+                    QueryBox = UE::Geometry::FAxisAlignedBox3d(V0, V1, V2);
+                    Trees[Large]->DoTraversal(Traversal);
+                    if (bOverlap)
+                    {
+                        break;
+                    }
+                }
+                if (bOverlap)
+                {
+                    PartPairs.Add((static_cast<uint64>(static_cast<uint32>(PartA)) << 32)
+                        | static_cast<uint64>(static_cast<uint32>(PartB)));
+                    InvolvedParts.Add(PartA);
+                    InvolvedParts.Add(PartB);
+                }
+            }
         }
     });
     UVMesh->MarkAsGarbage();
@@ -5796,6 +6143,9 @@ void FCompiler::Run(FStringView Source)
         Merged->MarkAsGarbage();
         return;
     }
+
+    // Measurements only; nothing here can fail the compile.
+    AnalyzeParts(Merged.Get());
 
     // Stage 6a/6b/6c - solve smooth weights, overwrite rigid partitions, then perform the
     // exhaustive final coverage gate.

@@ -21,7 +21,9 @@ enum class EPwParamType : uint8
     PointList3,
     PointList4,
     FrameList,
-    HarmonicList
+    HarmonicList,
+    // [[(u, v), …], […], …] - one closed cross-section per entry (`loft sections=`).
+    SectionList
 };
 
 struct FPwParamSpec
@@ -55,6 +57,7 @@ inline const TCHAR* PwParamTypeToString(EPwParamType Type)
     case EPwParamType::PointList4: return TEXT("point_list4");
     case EPwParamType::FrameList:  return TEXT("frame_list");
     case EPwParamType::HarmonicList: return TEXT("harmonic_list");
+    case EPwParamType::SectionList: return TEXT("section_list");
     default:                        return TEXT("unknown");
     }
 }
@@ -65,6 +68,7 @@ inline const TCHAR* PwParamTypeTupleShape(EPwParamType Type)
     {
     case EPwParamType::FrameList:    return TEXT(" (x, y, z, roll, pitch, yaw)");
     case EPwParamType::HarmonicList: return TEXT(" (order, amplitude, phase)");
+    case EPwParamType::SectionList:  return TEXT(" (u, v)");
     default:                         return TEXT("");
     }
 }
@@ -78,6 +82,7 @@ inline const TCHAR* PwValueTypeToString(EPwValueType Type)
     case EPwValueType::TupleList:  return TEXT("a list of tuples");
     case EPwValueType::String:     return TEXT("a quoted string");
     case EPwValueType::Identifier: return TEXT("a bare identifier");
+    case EPwValueType::NestedList: return TEXT("a list of lists");
     case EPwValueType::None:       return TEXT("no value");
     default:                       return TEXT("something else");
     }

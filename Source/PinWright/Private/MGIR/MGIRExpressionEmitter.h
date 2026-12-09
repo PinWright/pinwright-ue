@@ -71,6 +71,8 @@ struct FMGIRRootOutputSpec
     FString OutputName;
     FString SourceReference;
     FVector2D Position = FVector2D::ZeroVector;
+    // Function blocks only: the output's declaration ordinal, stored as its SortPriority.
+    int32 SortPriority = 0;
 };
 
 struct FMGIREmitResult

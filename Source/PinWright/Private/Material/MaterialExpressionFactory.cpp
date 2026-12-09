@@ -10,6 +10,7 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
+#include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionFunctionInput.h"
 #include "Materials/MaterialExpressionFunctionOutput.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
@@ -370,6 +371,13 @@ FCreateResult FMaterialExpressionFactory::Create(
         // load and the caller's wire into this pin is dropped without a compile error.
         FunctionInput->ConditionallyGenerateId(false);
     }
+    else if (UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(NewExpr))
+    {
+        // A Custom node's output pins are derived from AdditionalOutputs, but only by
+        // PostEditChangeProperty, which a reflected write above does not run. Left alone the
+        // node keeps the single class-default pin: `%c[1]` wires to a pin the editor never draws.
+        Custom->RebuildOutputs();
+    }
 
     if (Material->GetEditorOnlyData())
     {
@@ -476,6 +484,10 @@ FCreateResult FMaterialExpressionFactory::Create(
         // See the UMaterial overload above: an input pin without a persistent Id disconnects
         // every already-saved caller of this function on its next load.
         FunctionInput->ConditionallyGenerateId(false);
+    }
+    else if (UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(NewExpr))
+    {
+        Custom->RebuildOutputs(); // See the UMaterial overload above.
     }
 
     if (Function->GetEditorOnlyData())

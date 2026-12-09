@@ -11,6 +11,7 @@
 // half of the pipeline and rejected by the other.
 #include "Handlers/Geometry/GeometryClampDomains.h"
 #include "Model/PwModelCollision.h"
+#include "Model/PwModelSdf.h"
 #include "PwSource/PwParseCursor.h"
 #include "PwSource/PwToken.h"
 #include "PwSource/PwSuggest.h"
@@ -587,12 +588,46 @@ TArray<FPwModelOpSpec> BuildOpTable()
             TEXT("Extents along local X, Y and Z; the slope rises along Y.")),
     }));
 
+    // A plan outline extruded straight up. Format-only, like array_along_path: no geometry.* verb
+    // carries it. Base-placed rather than centre-placed because the outline is written in plan
+    // where the author wants it and the prism stands on it - the same "own layout" family as
+    // revolve and stairs, which take no origin either.
+    Ops.Add(MakeGenerator(TEXT("extrude_polygon"), TEXT("A plan outline extruded straight up into a capped prism: the outline lies in local X-Y exactly as written and the prism spans z 0 to height, so at= moves the BASE, not the centre. Either winding is accepted and oriented by the op. A non-simple outline (crossing edges, coincident points, no area) is refused, because the engine caps it with overlapping triangles and reports success. No holes: subtract a second extrude_polygon for one."), {
+        MakeRequired(TEXT("polygon"), EPwModelParamType::PointList2,
+            TEXT("Outline [(x, y), …] in local X-Y, at least 3 points, either winding. Do not repeat the first point as the last.")),
+        MakeParam(TEXT("height"), EPwModelParamType::Number, TEXT("100"),
+            TEXT("Extrusion along local +Z, from z 0. Must be positive.")),
+    }));
+
     Ops.Add(MakeGenerator(TEXT("revolve"), TEXT("A surface of revolution swept from a 2D profile."), {
         MakeRequired(TEXT("profile"), EPwModelParamType::PointList2,
             TEXT("Profile points [(x, y), …] revolved around the local Z axis: x is the RADIUS, y is the height. THE DIRECTION YOU WALK IT DECIDES THE FACING. The sweep keeps the winding the point order gives it, so the section must be traversed COUNTER-CLOCKWISE in that (x, y) plane - up the OUTER face, over the top, back down the INNER face, which is the enclosed material staying on your left. Walked the other way the solid comes out uniformly inside out and renders identically from every angle: isClosed, boundaryEdges, orientationConsistent, degenerates, the triangle count and the bounds are all unchanged and only health.signedVolume goes negative, which is what PWMODEL_REVOLVE_PROFILE_REVERSED reports at this line. The lathed silhouette that starts ON the axis obeys the same rule, but its figure looks nothing like a closed off-axis section, so do not read the direction off one to write the other.")),
         MakeParam(TEXT("angle"), EPwModelParamType::Number, TEXT("360"), TEXT("Revolution sweep in degrees.")),
         MakeParam(TEXT("steps"), EPwModelParamType::Integer, TEXT("16"), TEXT("Revolution steps. Clamped to 2-256 with a warning, or to 3-256 at angle=360 - its default - where the sweep closes and 2 cannot close it (8 triangles, 10 boundary edges, 6 degenerates). 0 or less takes the default 16.")),
         MakeParam(TEXT("capped"), EPwModelParamType::Bool, TEXT("true"), TEXT("Close an OPEN profile by capping its two ends to the REVOLVE AXIS - what turns a lathed silhouette into a solid. It is not about the ends of a partial sweep, and at angle=360 it is the flag that decides whether a bore stays open. A CLOSED SECTION - a ring, tube, rim or flange, written by repeating the first point as the last - needs no axis cap at all: the surface closes on itself, and the op detects the repeated endpoint, drops it, sweeps the section closed and warns that it did. On such a profile `capped` then means only the two ends of a partial sweep, and does nothing at angle=360.")),
+    }));
+
+    // One authored cross-section per path frame. Hand-rolled (the engine has no profile-blending
+    // loft) and format-only like extrude_polygon. A generator rather than an appending modifier
+    // like sweep: it carries its whole shape explicitly, so it may open a part and takes the
+    // generator tags (material=, color=). docs/pwmodel-format.md "loft".
+    Ops.Add(MakeGenerator(TEXT("loft"), TEXT("A surface through one closed cross-section per path frame, stitched point for point. Section i lies in frame i's local Y-Z plane exactly as sweep's profile does (u is the frame's Y, v its Z). Every section must carry the same number of points; nothing is resampled. Faces outward whichever way the sections are walked. One polygroup for the side and one per cap, so per-op bevel= and a later bevel chamfer only the cap rims."), {
+        MakeRequired(TEXT("path"), EPwModelParamType::FrameList,
+            TEXT("Frames [(x, y, z, roll, pitch, yaw), …], part-local, at least 2 (3 with closed_path), at most 4096. Unlike sweep, frames need not advance along their own +X: a frame only places its section, so a lathe-like loft can keep every frame at the origin and turn it by yaw.")),
+        MakeRequired(TEXT("sections"), EPwModelParamType::SectionList,
+            TEXT("One closed cross-section [(u, v), …] per frame, in the same order, each at least 3 points and all the same length. Do not repeat the first point as the last. A section must be a simple polygon.")),
+        MakeParam(TEXT("closed_path"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("Stitch the last section back to the first, making a ring with no ends (a trampoline pad, a tyre). Do not repeat the first frame as the last.")),
+        MakeParam(TEXT("cap"), EPwModelParamType::Bool, TEXT("true"),
+            TEXT("Close the two end sections with flat caps. Ignored with closed_path=true, which has no ends.")),
+    }));
+
+    // Eight explicit corners: the ford slab with four free top heights, a sloped ramp brick, a
+    // plank on a slope. Built as a unit box whose vertices are moved trilinearly onto the
+    // corners, so it keeps the box's one polygroup per face (bevel works) and its topology.
+    Ops.Add(MakeGenerator(TEXT("hexahedron"), TEXT("A six-faced solid from eight explicit corners: a box whose corners may each sit anywhere, so faces may be non-planar (each quad is split into two triangles) and non-rectangular. One polygroup per face, like box. Either winding is accepted and oriented by the op. Refused when the solid folds over or turns inside out at any corner."), {
+        MakeRequired(TEXT("corners"), EPwModelParamType::PointList3,
+            TEXT("Exactly 8 points, part-local: the bottom ring of four first, then the top ring in the SAME order, so corner 4 sits over corner 0. Either winding.")),
     }));
 
     Ops.Add(MakeGenerator(TEXT("procedural_mesh"), TEXT("An explicitly empty mesh, to be built up with append_vertex / append_triangle / append_buffers."), {}));
@@ -964,7 +999,7 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeUvChannelParam(TEXT("UV channel to write.")),
         MakeRequiredEnum(TEXT("mode"), TEXT("Projection to use."),
             { TEXT("box"), TEXT("planar"), TEXT("cylindrical"), TEXT("xatlas"), TEXT("patch_builder"), TEXT("layout") }),
-        MakeParam(TEXT("scale"), EPwModelParamType::Vector2, TEXT("(1, 1)"), TEXT("Projection scale. box / planar / cylindrical only.")),
+        MakeParam(TEXT("scale"), EPwModelParamType::Vector2, TEXT("(1, 1)"), TEXT("box / planar / cylindrical only: the SIZE of the projection box in uu, not a factor - UV = position / scale, framed at the part-local origin. (1, 1) is one UV tile per uu; (100, 100) is one tile per metre.")),
         MakeParam(TEXT("split_angle"), EPwModelParamType::Number, TEXT("45"), TEXT("Seam angle for mode=cylindrical.")),
         MakeParam(TEXT("max_iterations"), EPwModelParamType::Integer, TEXT("2"), TEXT("Solver iterations for mode=xatlas.")),
 
@@ -1060,6 +1095,49 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("color"), EPwModelParamType::Vector4, TEXT("(1, 1, 1, 1)"), TEXT("Color as (r, g, b, a).")),
         MakeParam(TEXT("set_all"), EPwModelParamType::Bool, TEXT("false"), TEXT("Write every vertex instead of one.")),
         MakeParam(TEXT("channels"), EPwModelParamType::String, TEXT("rgba"), TEXT("Which components of color actually land: any combination of r, g, b, a. \"a\" writes only alpha and leaves an RGB tint intact.")),
+    }));
+
+    // Region edits. The selection vocabulary is the one the face ops and bevel already publish:
+    // face_direction / face_angle_tolerance (extrude, inset, …) and filter_box_min / _max (bevel).
+    // A triangle is selected when its normal is within the angle AND its centroid is inside the
+    // box; a selector left out does not narrow.
+    const auto RegionParams = []()
+    {
+        return TArray<FPwModelParamSpec>{
+            MakeParam(TEXT("face_direction"), EPwModelParamType::Vector3, TEXT(""),
+                TEXT("Select only triangles whose face normal points this way.")),
+            MakeParam(TEXT("face_angle_tolerance"), EPwModelParamType::Number, TEXT("45"),
+                TEXT("Maximum normal deviation in degrees for face_direction.")),
+            MakeParam(TEXT("filter_box_min"), EPwModelParamType::Vector3, TEXT(""),
+                TEXT("Lower corner of a part-local box; a triangle is selected when its centroid is inside. Both corners or neither.")),
+            MakeParam(TEXT("filter_box_max"), EPwModelParamType::Vector3, TEXT(""),
+                TEXT("Upper corner of the box.")),
+        };
+    };
+
+    {
+        FPwModelOpSpec SetMaterial = MakeModifier(TEXT("set_material"),
+            TEXT("Move the selected triangles of the accumulated part onto a material slot. Needs face_direction or a filter box; a selection that matches nothing warns."),
+            RegionParams());
+        AcceptMaterialSlot(SetMaterial, TEXT("Material slot the selected triangles move to. Required."));
+        SetMaterial.Params.Last().bRequired = true;
+        // It writes the IDs itself; the generic append-and-retag path must leave them alone.
+        SetMaterial.bSelfTagsMaterial = true;
+        Ops.Add(MoveTemp(SetMaterial));
+    }
+
+    Ops.Add(MakeModifier(TEXT("delete_faces"),
+        TEXT("Delete the selected triangles of the accumulated part, and any vertex left unused. Needs face_direction or a filter box. The result is usually open: a hidden-face cull, not a modelling cut."),
+        RegionParams()));
+
+    Ops.Add(MakeModifier(TEXT("vertex_color_ramp"), TEXT("Write a linear colour ramp along one part-local axis into the vertex colour overlay: start_color at start and below, end_color at end and above."), {
+        MakeEnum(TEXT("axis"), TEXT("z"), TEXT("Part-local axis the ramp runs along."), AxisValues()),
+        MakeRequired(TEXT("start"), EPwModelParamType::Number, TEXT("Coordinate on axis where the ramp starts.")),
+        MakeRequired(TEXT("end"), EPwModelParamType::Number, TEXT("Coordinate on axis where the ramp ends. Must differ from start; may be below it.")),
+        MakeParam(TEXT("start_color"), EPwModelParamType::Vector4, TEXT("(1, 1, 1, 1)"), TEXT("Colour at start.")),
+        MakeParam(TEXT("end_color"), EPwModelParamType::Vector4, TEXT("(0, 0, 0, 1)"), TEXT("Colour at end.")),
+        MakeParam(TEXT("channels"), EPwModelParamType::String, TEXT("rgba"),
+            TEXT("Which components land: any combination of r, g, b, a. The others keep what they carried.")),
     }));
 
     // The one op that MEASURES the accumulated geometry instead of moving it. It has to live in
@@ -1327,6 +1405,55 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("detect_capsules"), EPwModelParamType::Bool, TEXT("false"), TEXT("Emit capsules where the shape is capsular.")),
     }));
 
+    // Decision-215 parity for the RC Cars collision builder (RCCollisionBuild FRCCollisionLimits):
+    // a cooked MeshPart takes its BodySetup without re-running that builder, so the limits are
+    // checked here, at the element that breaks them.
+    Ops.Add(MakeCollisionElement(TEXT("limits"), TEXT("Refuse elements a downstream collision contract would reject: any element thinner than min_thickness, a hull with more than max_hull_vertices vertices, or more than max_elements elements in all. Not an element itself; at most one per block."), {
+        MakeParam(TEXT("min_thickness"), EPwModelParamType::Number, TEXT("2"),
+            TEXT("Minimum extent of every element along its thinnest direction: a box's smallest size, a sphere's or capsule's diameter, a hull's narrowest width across its face planes.")),
+        MakeParam(TEXT("max_hull_vertices"), EPwModelParamType::Integer, TEXT("64"),
+            TEXT("Maximum vertices of one convex element (hull, convex, auto).")),
+        MakeParam(TEXT("max_elements"), EPwModelParamType::Integer, TEXT("256"),
+            TEXT("Maximum collision elements in the block.")),
+    }));
+
+    // ---- Implicit solids --------------------------------------------------------
+    //
+    // `sdf` is an ordinary generator whose block is read in the sdf context, not the part one.
+    // Its statements are rows of their own context, built by Model/PwModelSdf.cpp.
+    {
+        FPwModelOpSpec Sdf = MakeGenerator(TEXT("sdf"),
+            TEXT("An implicit solid: the statements in its block combine signed-distance shapes (heightfield, prism, carve, mound, box, sphere, capsule; union / subtract / intersection blocks) in order, the field is sampled every `voxel` inside `region` and meshed by marching tetrahedra, then optionally quadric-simplified. Open where the solid reaches the region's sides or bottom. See pwmodel-format.md \"Implicit solids\"."), {
+            MakeRanged(TEXT("voxel"), EPwModelParamType::Number, TEXT(""), 0.001, 1.0e6,
+                TEXT("Sample spacing on all three axes. Surface detail finer than about one voxel is lost; cost grows with the cube of 1/voxel.")),
+            MakeRequired(TEXT("region"), EPwModelParamType::Vector4,
+                TEXT("(x0, y0, x1, y1): the X-Y extent sampled, inclusive, in part-local units. The Z extent is derived from the statements and snapped to the voxel lattice, so neighbouring regions on one lattice share their boundary vertices.")),
+            MakeRanged(TEXT("reduce"), EPwModelParamType::Number, TEXT("0"), 0.0, 0.999,
+                TEXT("Fraction of the sampled triangles quadric simplification may remove; 0 keeps them all. An upper bound: no collapse moves the surface more than a tenth of a voxel, so curves and edges keep their density. Vertices on the region boundary never move, so adjacent regions still meet exactly.")),
+        });
+        Sdf.Params[0].bRequired = true;
+        Sdf.Params[0].Default.Reset();
+        Sdf.bAcceptsBlock = true;
+        Ops.Add(MoveTemp(Sdf));
+    }
+    PwModelSdf::AppendOpSpecs(Ops);
+
+    // Per-op bevel on the closed generators whose polygroups are their faces. The bevel runs on the
+    // op's own geometry before it joins the part, so a later stud or a neighbouring brick is
+    // never touched and a part may mix widths. docs/pwmodel-format.md "Per-op bevel".
+    for (FPwModelOpSpec& Spec : Ops)
+    {
+        if (Spec.Context == EPwModelOpContext::Part
+            && (Spec.Name == TEXT("box") || Spec.Name == TEXT("ramp")
+                || Spec.Name == TEXT("extrude_polygon") || Spec.Name == TEXT("hexahedron")))
+        {
+            Spec.Params.Add(MakeParam(TEXT("bevel"), EPwModelParamType::Number, TEXT(""),
+                TEXT("Bevel every edge of THIS op's geometry by this width before it joins the part, like a bevel op run on the primitive alone. Faces the bevel creates take the op's material=.")));
+            Spec.Params.Add(MakeParam(TEXT("bevel_segments"), EPwModelParamType::Integer, TEXT("0"),
+                TEXT("Rounding subdivisions across the per-op bevel; 0 is a flat chamfer. Only with bevel=.")));
+        }
+    }
+
     // ---- Skin rules (model-level) ------------------------------------------
 
     Ops.Add(MakeOp(TEXT("smooth"), EPwModelOpContext::Skin,
@@ -1364,6 +1491,7 @@ const TCHAR* PwModelParamTypeToString(EPwModelParamType Type)
     case EPwModelParamType::PointList4: return TEXT("point_list4");
     case EPwModelParamType::FrameList:  return TEXT("frame_list");
     case EPwModelParamType::HarmonicList: return TEXT("harmonic_list");
+    case EPwModelParamType::SectionList: return TEXT("section_list");
     default:                            return TEXT("unknown");
     }
 }
@@ -1378,6 +1506,7 @@ const TCHAR* PwModelParamTypeTupleShape(EPwModelParamType Type)
     {
     case EPwModelParamType::FrameList:    return TEXT(" (x, y, z, roll, pitch, yaw)");
     case EPwModelParamType::HarmonicList: return TEXT(" (order, amplitude, phase)");
+    case EPwModelParamType::SectionList:  return TEXT(" (u, v)");
     default:                              return TEXT("");
     }
 }
@@ -1389,6 +1518,7 @@ const TCHAR* PwModelOpContextToString(EPwModelOpContext Context)
     case EPwModelOpContext::Part:      return TEXT("part");
     case EPwModelOpContext::Collision: return TEXT("collision");
     case EPwModelOpContext::Skin:      return TEXT("skin");
+    case EPwModelOpContext::Sdf:       return TEXT("sdf");
     default:                           return TEXT("unknown");
     }
 }
@@ -1784,6 +1914,7 @@ EPwParamType PwModelToSourceParamType(EPwModelParamType Type)
     case EPwModelParamType::PointList4: return EPwParamType::PointList4;
     case EPwModelParamType::FrameList:  return EPwParamType::FrameList;
     case EPwModelParamType::HarmonicList: return EPwParamType::HarmonicList;
+    case EPwModelParamType::SectionList: return EPwParamType::SectionList;
     default:                            return EPwParamType::Number;
     }
 }
@@ -1815,11 +1946,22 @@ struct FPwModelParserImpl : public FPwParseCursor
             // the collision vocabulary instead of the part vocabulary.
             return Context == EPwModelOpContext::Collision ? Owner.PartSink : *this;
         }
+
+        // An `sdf` block switches to the sdf vocabulary, and everything nested in it stays there.
+        virtual IPwStatementSink& NestedSinkFor(const FPwOp& Op) override
+        {
+            if (Context == EPwModelOpContext::Part && Op.OpName == TEXT("sdf"))
+            {
+                return Owner.SdfSink;
+            }
+            return NestedSink();
+        }
     };
 
     FStatementSink PartSink;
     FStatementSink CollisionSink;
     FStatementSink SkinSink;
+    FStatementSink SdfSink;
 
     // Set while inside a part so every diagnostic raised there carries its name.
     FString CurrentPart;
@@ -1839,6 +1981,7 @@ struct FPwModelParserImpl : public FPwParseCursor
         , PartSink(*this, EPwModelOpContext::Part)
         , CollisionSink(*this, EPwModelOpContext::Collision)
         , SkinSink(*this, EPwModelOpContext::Skin)
+        , SdfSink(*this, EPwModelOpContext::Sdf)
     {
         ScopeLabel = TEXT("part");
     }
@@ -2206,7 +2349,7 @@ struct FPwModelParserImpl : public FPwParseCursor
             Error(PwSourceDiagnosticCodes::PWSRC_BAD_BLOCK, At,
                 FString::Printf(TEXT("Op '%s' does not take a { … } block."), *Op.OpName));
         }
-        else if (!bHadBlock && Spec->bAcceptsBlock)
+        else if (!bHadBlock && Spec->bAcceptsBlock && !Spec->bBlockOptional)
         {
             Error(PwSourceDiagnosticCodes::PWSRC_BAD_BLOCK, At,
                 FString::Printf(TEXT("Op '%s' requires a { … } block holding the geometry it operates on."), *Op.OpName));
@@ -2215,6 +2358,14 @@ struct FPwModelParserImpl : public FPwParseCursor
         ValidateSourceParams(At, Op.OpName, Spec->Params, Op.Params, Spec->bBoolean);
 
         ValidateAimParams(Op, *Spec, At);
+
+        PwModelSdf::Validate(Op, Context, [this](const TCHAR* Code, int32 Line, int32 Column, FString Message)
+        {
+            FPwToken Where;
+            Where.Line = Line;
+            Where.Column = Column;
+            Error(Code, Where, MoveTemp(Message));
+        });
 
         // Both spellings of "which material do these triangles use" on one op. Only one can be
         // honoured: `material=` allocates a slot from the model-wide table and rewrites every
@@ -2606,7 +2757,8 @@ struct FPwModelParserImpl : public FPwParseCursor
                     FirstAuto = &Element;
                 }
             }
-            else if (PwModelOpTable::Find(Element.OpName, EPwModelOpContext::Collision))
+            else if (Element.OpName != TEXT("limits")   // a rule over the elements, not one
+                && PwModelOpTable::Find(Element.OpName, EPwModelOpContext::Collision))
             {
                 ++ExplicitCount;
             }

@@ -29,7 +29,10 @@ enum class EPwModelOpContext : uint8
 {
     Part,
     Collision,
-    Skin
+    Skin,
+    // Statements inside an `sdf { … }` block (Model/PwModelSdf.h): implicit-solid primitives
+    // and combinators, evaluated as signed distance rather than run as mesh ops.
+    Sdf
 };
 
 // What `from=` / `to=` supplies to a generator BESIDES placement and direction: which of the op's
@@ -99,7 +102,13 @@ enum class EPwModelParamType : uint8
     // component has a domain of its own - an order must be integral and 1 or more - and that
     // check is keyed on the TYPE here rather than on the op's name, so a second op taking
     // harmonics gets it by declaring the parameter.
-    HarmonicList
+    HarmonicList,
+
+    // [[(u, v), …], […], …] - a list of closed CROSS-SECTIONS, one per path frame (`loft`). The
+    // only nested-list type. Named for what an entry means on the FrameList reasoning: the
+    // shape check is the parser's, the counts (sections, points, equal lengths, one per frame)
+    // are the op's, because they are geometry.
+    SectionList
 };
 
 // Wire name for the type, shared by diagnostics and model.describe_ops so an author sees
@@ -180,10 +189,14 @@ struct FPwModelOpSpec
     // geometry rather than modifying it. PWMODEL_PART_NEEDS_PRIMITIVE derives from this.
     bool bGenerator = false;
 
-    // Takes a `{ … }` block. Every op that accepts one also requires one: a boolean with
-    // no tool mesh and a `hull` with no body are both meaningless, so both spellings of
-    // the mistake report PWSRC_BAD_BLOCK.
+    // Takes a `{ … }` block. An op that accepts one also requires one unless bBlockOptional:
+    // a boolean with no tool mesh and a `hull` with no body are both meaningless, so both
+    // spellings of the mistake report PWSRC_BAD_BLOCK.
     bool bAcceptsBlock = false;
+
+    // With bAcceptsBlock: the block may be omitted. `carve` is the one such op - its block only
+    // adds floor mounds.
+    bool bBlockOptional = false;
 
     // Accepts material=, the model-wide slot tag. True on the geometry-producing ops only, and
     // set with the parameter itself by AcceptMaterialSlot so the two cannot drift: the parser's

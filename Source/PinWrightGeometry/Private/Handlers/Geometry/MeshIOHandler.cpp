@@ -935,3 +935,9 @@ REGISTER_RPC_HANDLER("geometry.import_stl", "geometry",
         ReadMeshIOAllowPartial(Ctx));
     return true;
 }
+
+// The one OBJ reader, exposed for model.validate's reference check (Model/PwModelShapeOps.h).
+bool PwMeshIO_ParseObjText(const FString& Text, TArray<FVector>& OutVertices, TArray<FIntVector>& OutTriangles)
+{
+    return MeshIOParseObjText(Text, OutVertices, OutTriangles);
+}

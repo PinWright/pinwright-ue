@@ -45,6 +45,10 @@ struct FSpec
 //   NumCustomizedUVs
 //     - how many CustomizedUV pins exist. The decompiler emits `output CustomizedUV<n>`
 //       lines; at the default 0 those pins are not exposed and the wires read as absent.
+//   bTangentSpaceNormal
+//     - whether the Normal pin is read in tangent or world space. A graph that computes a
+//       world-space normal (triplanar sampling, derivative bump, analytic normals) shades
+//       wrong at the engine default `true`, with nothing in the compile saying so.
 // Anything not listed is documented as not preserved in docs/wiki-src/material.mgir.md.
 const FSpec Specs[] =
 {
@@ -57,6 +61,7 @@ const FSpec Specs[] =
     { TEXT("bUseMaterialAttributes"),    EKind::Bool,  nullptr },
     { TEXT("OpacityMaskClipValue"),      EKind::Float, nullptr },
     { TEXT("NumCustomizedUVs"),          EKind::Int,   nullptr },
+    { TEXT("bTangentSpaceNormal"),       EKind::Bool,  nullptr },
 };
 
 FProperty* FindMaterialProperty(const FSpec& Spec)

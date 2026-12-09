@@ -14,7 +14,7 @@ Section of the unified format plan. Decisions in
 
 | Item | Verdict | Ground |
 |---|---|---|
-| Nested list-of-lists | **Build.** New value kind `NestedList`, one param constraint `profile_list`, one op `loft` | Only unreachable modelling capability; no engine call exists either, so the op is hand-rolled |
+| Nested list-of-lists | **Built (2026-12).** Value kind `NestedList`, param constraint `section_list` (planned as `profile_list`), generator `loft` with `sections=` (planned as `profiles=`); see pwmodel-format.md "`loft`" | Only unreachable modelling capability; no engine call exists either, so the op is hand-rolled |
 | Maps (UDIM resolutions) | **Build, no new value kind.** A map literal is a list of pairs; new param constraint `int_map` over the existing `TupleList` | `TMap<int32,int32>` needs a *literal*, not a container. `[(1001, 2048), …]` already parses today |
 | Named-resource handles (weight maps) | **Build.** New op `weight_map`, name→handle resolution, 6 new params on `simplify_mesh` | `FindOrAddMeshWeightMap` / `GetWeightMapHandle` exist; spatial selectors author values without vertex identity |
 | Object-valued `key = { … }` | **Closed on technical ground** | The shape it uniquely serves — an array of *heterogeneous* structs — does not occur anywhere in the reachable engine surface. Falsifier stated below |
@@ -25,6 +25,12 @@ Section of the unified format plan. Decisions in
 ---
 
 ## 1. Nested lists, and the `loft` they unlock
+
+> **Implemented 2026-12, with deviations.** `loft` shipped as a generator (it opens a part and takes
+> `material=`/`color=`), with `sections=` of type `section_list`, `closed_path=` and `cap=`; sections
+> are always closed rings; the count and length rules are `PWMODEL_OP_FAILED` from the op rather
+> than parser `PWSRC_BAD_VALUE`; and frames need not advance along +X. The current contract is
+> pwmodel-format.md, section "`loft`". The design below is kept as the record.
 
 ### What is true today
 
@@ -359,7 +365,7 @@ ceiling is 257 frames (`PwModelCompiler.cpp:279-288`, read out of
 and an undiffable one — which matters precisely because a stable diff is the review mechanism for
 a git-tracked source format.
 
-**Fix: let a bracketed list span lines. Tuples still may not.**
+**Fix: let a bracketed list span lines. Tuples still may not.** (Implemented 2026-12-09, with `PWSRC_UNCLOSED_BRACKET`; the authored path ceiling is now 4096 frames.)
 
 - In `ParseValue`'s bracket loop, `SkipNewlines()` after `[`, after each `,`, and before `]`.
 - `ParseTupleBody` (`:1508-1538`) is untouched: `(` … `)` stays on one line, so the

@@ -9,6 +9,26 @@
 - Changed: `insights.export_trace` is editor-only on every engine; game and packaged processes no
   longer offer it, because launcher UE 5.5/5.6 lack precompiled TraceAnalysis for game targets.
 
+- Fixed: MGIR compiles struct-array expression properties, so a Custom node with
+  `AdditionalOutputs` or `AdditionalDefines` survives its own decompile and can be written by
+  hand: `AdditionalOutputs: [(OutputName="Out1"),(OutputName="Out2",OutputType=CMOT_Float2)]`.
+  Array literals used to be split at every comma and struct elements were accepted only as JSON
+  objects, so the recompile failed with `PROPERTY_TYPE_MISMATCH`. Array elements now split at
+  top-level commas, a struct element given as text is imported with the engine's text import, and a
+  created Custom node rebuilds its output pins, so `%c[n]` names a pin the editor draws.
+- Fixed: `model.validate` / `model.compile` on a multi-part model with thousands of components
+  no longer runs the editor out of memory. The cross-part UV overlap check stored every
+  overlapping UV triangle pair before keeping only the cross-part ones. Boxes all share one UV
+  layout, so that was O(T²): 2,649 boxes in five parts reached 78 GB. It now tests each part pair
+  with an early exit. The floating check builds only the component pairs within link tolerance,
+  not all N² of them. Diagnostics and floating fields are unchanged.
+- Fixed: an MGIR `entry function` block sets each `output` line's `SortPriority` to its declaration
+  ordinal and decompiles outputs in that order, so `%call[n]` is the n-th `output` line. All outputs
+  used to share priority 0 and the engine's unstable sort could swap them in callers.
+- Added: MGIR carries `bTangentSpaceNormal` as a material-level `property` (decompile emits it,
+  compile applies it), so a master that outputs a world-space normal (triplanar, derivative bump)
+  survives a round trip and can be authored in text; it used to need a follow-up property write.
+
 ## 1.1.0
 
 - Changed: no namespace is experimental any more; every public namespace is `core` (`pipeline`

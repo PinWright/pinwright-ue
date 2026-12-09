@@ -3615,7 +3615,7 @@ bool FPwModelCompilerValidateChecksMaterialBindingsTest::RunTest(const FString& 
 // would compile clean and quietly produce a tube through the mesh's bounding box instead of the
 // path the author wrote, while ExtrudeAlongSpline produces nothing at all. One frame in an
 // ARRAY is a legitimate single placement, and its bound is ArrayAlongPath's own
-// ValidateArrayCount (1..100) rather than the sweeps' 2..257.
+// ValidateArrayCount (1..100) rather than the sweeps' 2..4096.
 //
 // Pinned because a future reader who believes the comment and "unifies" the two checks breaks
 // exactly one of these two cases, and neither is visible in any count.

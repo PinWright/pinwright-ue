@@ -972,13 +972,13 @@ bool FPwModelCollisionUnknownEntryListsTableTest::RunTest(const FString& Paramet
     // NamesInContext - the same call that builds the message - makes the check a round-trip
     // through one source: an entry dropped from the table disappears from both sides and the
     // loop still passes, and a table that returned nothing at all would run zero assertions and
-    // report green. These six are the collision vocabulary the format documents; adding a
-    // seventh is meant to fail here, and the fix is to add it to this line.
+    // report green. These seven are the collision vocabulary the format documents; adding an
+    // eighth is meant to fail here, and the fix is to add it to this line.
     const TArray<FString> Expected = {
-        TEXT("auto"), TEXT("box"), TEXT("capsule"), TEXT("convex"), TEXT("hull"), TEXT("sphere") };
+        TEXT("auto"), TEXT("box"), TEXT("capsule"), TEXT("convex"), TEXT("hull"), TEXT("limits"), TEXT("sphere") };
 
     const TArray<FString> Published = PwModelOpTable::NamesInContext(EPwModelOpContext::Collision);
-    TestEqual(*FString::Printf(TEXT("the op table publishes six collision entries: [%s]"),
+    TestEqual(*FString::Printf(TEXT("the op table publishes seven collision entries: [%s]"),
         *FString::Join(Published, TEXT(", "))), Published.Num(), Expected.Num());
 
     for (const FString& Name : Expected)

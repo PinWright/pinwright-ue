@@ -579,6 +579,7 @@ FMGIREmitResult FMGIRExpressionEmitter::WireRootOutput(const FMGIRRootOutputSpec
         }
 
         FunctionOutput->OutputName = FName(*Spec.OutputName);
+        FunctionOutput->SortPriority = Spec.SortPriority;
         // Conditional, never forced — same reason as the FunctionInput case in
         // RegisterExpression: a forced regenerate mints a new GUID and disconnects every caller
         // already saved against the output of this name.

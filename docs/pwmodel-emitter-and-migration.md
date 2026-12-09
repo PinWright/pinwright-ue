@@ -99,6 +99,8 @@ The nested list-of-lists kind makes it strictly worse: a `loft` over 4 profiles 
 
 ### 3.2 The change
 
+(Implemented 2026-12-09. The code landed in the shared `PwParseCursor.cpp`, so the diagnostic is `PWSRC_UNCLOSED_BRACKET`, not `PWMODEL_`. A comment line inside a list is accepted; there is still no emitter to preserve it.)
+
 - Tokenizer: **no change**. It already emits `Newline` tokens.
 - `ParseValue`, `OpenBracket` arm (`PwModelParser.cpp:1567-1600`): replace the `Check(Newline) → error` guard with "skip `Newline` tokens" at three points — before an element, after a comma, before `]`.
 - Tuple guard at `:1516-1520` **stays an error**. Tuples remain atomic; a point is one line.

@@ -1473,25 +1473,42 @@ namespace MeshAudit
             int32 ComponentB = INDEX_NONE;
             double LowerBound = TNumericLimits<double>::Max();
         };
-        TArray<FPairCandidate> Candidates;
-        for (int32 A = 0; A < InOutComponents.Num(); ++A)
+        // Only pairs whose boxes lie within the link tolerance are candidates, found by a sweep
+        // over box min X: memory is O(links), not O(N^2). Every pair was enumerated, stored and
+        // sorted before, plus queried beyond the tolerance while it could improve an endpoint's
+        // nearest distance - 3.5M stored pairs at 2,649 components. Those far queries are not
+        // needed: the classifier reads a non-main component's nearest distance only across the
+        // main-island boundary, and the main-island pass below measures exactly that against
+        // the whole island.
+        // ponytail: one-axis sweep, still O(N^2) box tests (no storage) when every box shares
+        // one X band; a grid hash is the upgrade if that ever shows in a profile.
+        TArray<int32> ByMinX;
+        for (int32 Index = 0; Index < InOutComponents.Num(); ++Index)
         {
-            if (!Trees[A].IsValid())
+            if (Trees[Index].IsValid() && InOutComponents[Index].Bounds.IsValid)
             {
-                continue;
+                ByMinX.Add(Index);
             }
-            for (int32 B = A + 1; B < InOutComponents.Num(); ++B)
+        }
+        ByMinX.Sort([&InOutComponents](int32 A, int32 B)
+        {
+            return InOutComponents[A].Bounds.Min.X < InOutComponents[B].Bounds.Min.X;
+        });
+        TArray<FPairCandidate> Candidates;
+        for (int32 I = 0; I < ByMinX.Num(); ++I)
+        {
+            const FBox& BoxI = InOutComponents[ByMinX[I]].Bounds;
+            for (int32 J = I + 1; J < ByMinX.Num()
+                 && InOutComponents[ByMinX[J]].Bounds.Min.X - BoxI.Max.X <= LinkTolerance; ++J)
             {
-                if (!Trees[B].IsValid())
+                const double Gap = MeshAuditBoxGap(BoxI, InOutComponents[ByMinX[J]].Bounds);
+                if (Gap <= LinkTolerance)
                 {
-                    continue;
+                    FPairCandidate& Candidate = Candidates.AddDefaulted_GetRef();
+                    Candidate.ComponentA = FMath::Min(ByMinX[I], ByMinX[J]);
+                    Candidate.ComponentB = FMath::Max(ByMinX[I], ByMinX[J]);
+                    Candidate.LowerBound = Gap;
                 }
-
-                FPairCandidate& Candidate = Candidates.AddDefaulted_GetRef();
-                Candidate.ComponentA = A;
-                Candidate.ComponentB = B;
-                Candidate.LowerBound = MeshAuditBoxGap(
-                    InOutComponents[A].Bounds, InOutComponents[B].Bounds);
             }
         }
         Candidates.Sort([](const FPairCandidate& A, const FPairCandidate& B)
@@ -1507,21 +1524,8 @@ namespace MeshAudit
             return A.ComponentB < B.ComponentB;
         });
 
-        // Preserve every possible graph link. Beyond the link tolerance, query only while the
-        // AABB lower bound can still improve either endpoint's exact nearest distance.
-        TArray<double> NearestDistance;
-        NearestDistance.Init(Infinite, InOutComponents.Num());
         for (const FPairCandidate& Candidate : Candidates)
         {
-            const bool bCouldLink = Candidate.LowerBound <= LinkTolerance;
-            const bool bCouldImproveNearest =
-                Candidate.LowerBound <= NearestDistance[Candidate.ComponentA]
-                || Candidate.LowerBound <= NearestDistance[Candidate.ComponentB];
-            if (!bCouldLink && !bCouldImproveNearest)
-            {
-                continue;
-            }
-
             UE::Geometry::IMeshSpatial::FQueryOptions QueryOptions;
             QueryOptions.MaxDistance = Infinite;
             double Distance = Infinite;
@@ -1536,10 +1540,6 @@ namespace MeshAudit
             Record.ComponentA = Candidate.ComponentA;
             Record.ComponentB = Candidate.ComponentB;
             Record.Distance = Distance;
-            NearestDistance[Candidate.ComponentA] =
-                FMath::Min(NearestDistance[Candidate.ComponentA], Distance);
-            NearestDistance[Candidate.ComponentB] =
-                FMath::Min(NearestDistance[Candidate.ComponentB], Distance);
         }
 
         // A detached component can be closer to another detached component than to the body.

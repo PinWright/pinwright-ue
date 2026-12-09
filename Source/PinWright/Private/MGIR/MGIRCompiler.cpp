@@ -97,10 +97,11 @@ TSharedPtr<FJsonValue> LiteralToJsonValue(const FString& Literal)
     if (Trimmed.StartsWith(TEXT("[")) && Trimmed.EndsWith(TEXT("]")))
     {
         TArray<TSharedPtr<FJsonValue>> Values;
-        FString Inner = Trimmed.Mid(1, Trimmed.Len() - 2);
-        TArray<FString> Parts;
-        Inner.ParseIntoArray(Parts, TEXT(","), false);
-        for (const FString& Part : Parts)
+        // Split at top-level commas only: the decompiler writes struct elements as ExportText
+        // `(Name="A",Type=X)` and string elements as quoted literals, both of which carry commas.
+        // A plain comma split cut `[(OutputName="A",OutputType=CMOT_Float2)]` into halves, so no
+        // struct array (Custom AdditionalOutputs / AdditionalDefines) could be compiled.
+        for (const FString& Part : FIrTextUtils::SmartSplit(Trimmed.Mid(1, Trimmed.Len() - 2), TEXT(',')))
         {
             Values.Add(LiteralToJsonValue(Part));
         }
@@ -925,12 +926,18 @@ FMGIRCompileResult CompileBlockInstructions(
         }
     }
 
-    for (const FMGIRPendingOutput& Output : PendingOutputs)
+    // A function call orders its output pins by SortPriority, and the engine's sort is not
+    // stable, so outputs left at the default 0 come out in an arbitrary order and `%call[1]`
+    // can name a different pin than the second `output` line. The declaration order is the
+    // priority, which makes `[n]` the n-th `output` line.
+    for (int32 OutputIndex = 0; OutputIndex < PendingOutputs.Num(); ++OutputIndex)
     {
+        const FMGIRPendingOutput& Output = PendingOutputs[OutputIndex];
         FMGIREmitResult WireResult = Emitter.WireRootOutput({
             Output.OutputName,
             Output.SourceReference,
             Output.Position,
+            OutputIndex,
         });
         if (!WireResult.IsSuccess())
         {

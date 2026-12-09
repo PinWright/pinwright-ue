@@ -25,6 +25,8 @@
 #include "Handlers/Geometry/MeshAuditUtils.h"
 #include "Utils/AssetSaveState.h"
 
+namespace UE { namespace Geometry { class FDynamicMesh3; } }
+
 struct FPwModelCompileOptions
 {
     // A single /Game/... ASSET path, not a directory: one file yields one asset.
@@ -46,6 +48,83 @@ struct FPwModelCompileOptions
     // Runs every stage except asset creation. Counts are still reported, so this is the
     // surface for iterating on a document before committing an asset.
     bool bValidateOnly = false;
+
+    // Analysis queries, measured on the merged mesh after stage 4 and answered in the result
+    // whether or not an asset is written (docs/pwmodel-format.md, "Analysis queries").
+    // Part names are matched exactly; an unknown name is a PWMODEL_UNKNOWN_QUERY_PART warning
+    // and that one query is skipped.
+    bool bContacts = false;
+    TArray<TPair<FString, FString>> ClearancePairs;
+    struct FSectionRequest
+    {
+        // Mesh-space height of the horizontal cutting plane.
+        double Z = 0.0;
+        // Empty: the whole merged mesh.
+        FString Part;
+    };
+    TArray<FSectionRequest> Sections;
+
+    // Reference distance (docs/pwmodel-format.md "Reference distance"): how far the compiled
+    // surface sits from a reference one. Points are reference-surface samples in mesh space;
+    // Mesh, when given, also measures the other way (compiled samples to the reference), which is
+    // what catches geometry the reference does not have.
+    struct FReferenceRequest
+    {
+        // Empty: the whole merged mesh. Unknown: PWMODEL_UNKNOWN_QUERY_PART, request skipped.
+        FString Part;
+        TArray<FVector> Points;
+        TSharedPtr<UE::Geometry::FDynamicMesh3> Mesh;
+        double Tolerance = 1.0;
+        int32 Samples = 2000;
+    };
+    TArray<FReferenceRequest> References;
+
+    // Keep a copy of the merged mesh and its triangle-to-part map in the result, for the
+    // cross-file queries (model.intersect / model.clearance). Validate-only callers only.
+    bool bKeepMesh = false;
+};
+
+// One answered FReferenceRequest. Distances are mesh units; ModelToReferenceMax is -1 when the
+// request carried no reference mesh.
+struct FPwModelReferenceDistance
+{
+    FString Part;
+    double Tolerance = 0.0;
+    int32 Samples = 0;
+    double MaxDistance = 0.0;
+    double MeanDistance = 0.0;
+    int32 Outside = 0;
+    FVector Worst = FVector::ZeroVector;
+    double ReferenceToModelMax = 0.0;
+    double ModelToReferenceMax = -1.0;
+};
+
+// Minimum distance between two parts of the merged mesh. Distance 0 with bIntersects false is
+// flush contact: the engine's triangle-triangle test does not report coplanar touching.
+struct FPwModelPartDistance
+{
+    int32 PartA = INDEX_NONE;
+    int32 PartB = INDEX_NONE;
+    double Distance = 0.0;
+    bool bIntersects = false;
+    FVector PointA = FVector::ZeroVector;
+    FVector PointB = FVector::ZeroVector;
+};
+
+// A horizontal slice at Z. Loops are closed cut curves; OpenChains are curves that end at an open
+// boundary or a non-manifold edge, and while any exist Area is not a cross-section area.
+// Area is |sum of signed loop areas|: a ring reports outer minus hole, and parts overlapping at
+// the plane are counted once each.
+struct FPwModelSection
+{
+    double Z = 0.0;
+    FString Part;
+    int32 Loops = 0;
+    int32 OpenChains = 0;
+    int32 Segments = 0;
+    double Area = 0.0;
+    double Perimeter = 0.0;
+    FBox2D Bounds = FBox2D(ForceInit);
 };
 
 // Informational only. A part is a named sub-region of the single output mesh; it is not
@@ -275,6 +354,24 @@ struct FPwModelCompileResult
     // Spatial isolation report from the shared component walk. Warnings remain warnings, and
     // intentionally floating parts are marked suppressed in the rows rather than disappearing.
     MeshAudit::FFloatingReport FloatingGeometry;
+
+    // Part contact graph (Options.bContacts): every pair of parts closer than ContactTolerance,
+    // the floating check's tolerance, so "touching" here and "not floating" there are the same
+    // distance. PointA/B are left zero; ask for a clearance to get the witness points.
+    // ContactTolerance is -1 when the graph was not requested or not measured (fewer than two
+    // parts, or the run never reached stage 4).
+    TArray<FPwModelPartDistance> Contacts;
+    double ContactTolerance = -1.0;
+
+    // Answers to Options.ClearancePairs and Options.Sections, in request order, minus any
+    // request naming an unknown part.
+    TArray<FPwModelPartDistance> Clearances;
+    TArray<FPwModelSection> Sections;
+    TArray<FPwModelReferenceDistance> References;
+
+    // Options.bKeepMesh: the merged mesh after stage 4 and each of its triangles' part index.
+    TSharedPtr<UE::Geometry::FDynamicMesh3> Mesh;
+    TMap<int32, int32> TriangleToPart;
 
     // The slot table, in the model-wide FIRST-USE order the created asset's section list takes.
     // `MaterialSlots` is this array's length and stays for callers that only want the count.

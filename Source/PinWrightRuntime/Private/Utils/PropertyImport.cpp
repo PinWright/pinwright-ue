@@ -754,6 +754,19 @@ bool ApplyJsonValueToArrayDirect(FArrayProperty* AP, void* DirectArrayValue,
             // Each JSON-object element recurses field-by-field, mirroring the
             // nested struct-property branch above. Required for arrays like
             // UMaterialExpressionCustom::AdditionalOutputs (FCustomOutput).
+            // A string element is the struct's ExportText `(Field=Value,...)`, the form the IR
+            // decompilers write for bracket-list arrays; ImportText is its exact inverse. An
+            // array inner sits at offset 0, so the element pointer is its own container.
+            if (V->Type == EJson::String)
+            {
+                FString ImportError;
+                if (!ImportTextToProperty(ElemPtr, Inner, V->AsString().TrimStartAndEnd(), ImportError))
+                {
+                    OutError = FString::Printf(TEXT("Array element %d: %s"), i, *ImportError);
+                    return false;
+                }
+                continue;
+            }
             if (V->Type != EJson::Object)
             {
                 OutError = FString::Printf(

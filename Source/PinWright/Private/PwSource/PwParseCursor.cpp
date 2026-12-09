@@ -220,8 +220,44 @@ bool FPwParseCursor::ParseValue(FPwValue& Out)
         return ParseTupleBody(Out.Tuple);
 
     case EPwTokenType::OpenBracket:
-        Advance();
+    {
+        // A LIST MAY SPAN LINES; A TUPLE MAY NOT (docs/pwmodel-format.md, Lexical). A line break
+        // is skipped after '[', after each ',' and before ']'; ParseTupleBody keeps its own
+        // single-line guard, so a point is still one line and the one-statement-per-line recovery
+        // model holds everywhere outside a list.
+        //
+        // The cost of the widening is a missing ']': it no longer ends at the line break, so
+        // without care it would run into the next statement and be reported there. It is caught
+        // where a line STARTS with something that cannot continue the list, reported at the '['
+        // the way PWSRC_UNCLOSED_BRACE is reported at its '{', and the cursor is put back on the
+        // line break it skipped - so the caller's SkipToNextLine consumes only that break and the
+        // next statement parses as written instead of being swallowed.
+        const FPwToken OpenBracket = Advance();
         Out.Type = EPwValueType::TupleList;
+
+        // The index of the first line break skipped, or INDEX_NONE when none was.
+        const auto SkipBreaks = [this]()
+        {
+            const int32 Before = Pos;
+            SkipNewlines();
+            return Pos != Before ? Before : INDEX_NONE;
+        };
+        const auto Unclosed = [this, &OpenBracket](int32 ResumeAt)
+        {
+            const FString Found = AtEnd()
+                ? FString(TEXT("the file ends"))
+                : FString::Printf(TEXT("line %d starts with %s, which cannot continue the list"),
+                    Peek().Line, PwTokenTypeToString(Peek().Type));
+            Error(PwSourceDiagnosticCodes::PWSRC_UNCLOSED_BRACKET, OpenBracket,
+                FString::Printf(TEXT("This '[' is never closed: %s. Add the missing ']'."), *Found));
+            if (ResumeAt != INDEX_NONE)
+            {
+                Pos = ResumeAt;
+            }
+            return false;
+        };
+
+        int32 Break = SkipBreaks();
         if (Consume(EPwTokenType::CloseBracket))
         {
             return true;
@@ -229,27 +265,46 @@ bool FPwParseCursor::ParseValue(FPwValue& Out)
 
         while (true)
         {
-            if (Check(EPwTokenType::Newline) || AtEnd())
+            // A list of LISTS (`loft sections=[[…], […]]`): decided by the first element and held
+            // for the rest, so a list never mixes tuples and lists. An empty `[]` stays a TupleList,
+            // so no existing parameter changes meaning.
+            if (Check(EPwTokenType::OpenBracket) && Out.TupleList.Num() == 0)
             {
-                UnexpectedToken(TEXT("',' or ']' - a list may not span lines"));
-                return false;
+                FPwValue Item;
+                if (!ParseValue(Item))
+                {
+                    return false;
+                }
+                Out.Type = EPwValueType::NestedList;
+                Out.Items.Add(MoveTemp(Item));
+            }
+            else
+            {
+                if (!Check(EPwTokenType::OpenParen) || Out.Type == EPwValueType::NestedList)
+                {
+                    if (AtEnd() || (Break != INDEX_NONE && !Check(EPwTokenType::CloseBracket)))
+                    {
+                        return Unclosed(Break);
+                    }
+                    UnexpectedToken(Out.Type == EPwValueType::NestedList
+                        ? TEXT("'[' - this list holds lists, so every element is a list")
+                        : TEXT("'(' - a list holds tuples"));
+                    return false;
+                }
+                Advance();
+
+                TArray<double> Tuple;
+                if (!ParseTupleBody(Tuple))
+                {
+                    return false;
+                }
+                Out.TupleList.Add(MoveTemp(Tuple));
             }
 
-            if (!Consume(EPwTokenType::OpenParen))
-            {
-                UnexpectedToken(TEXT("'(' - a list holds tuples"));
-                return false;
-            }
-
-            TArray<double> Tuple;
-            if (!ParseTupleBody(Tuple))
-            {
-                return false;
-            }
-            Out.TupleList.Add(MoveTemp(Tuple));
-
+            Break = SkipBreaks();
             if (Consume(EPwTokenType::Comma))
             {
+                Break = SkipBreaks();
                 continue;
             }
 
@@ -258,9 +313,20 @@ bool FPwParseCursor::ParseValue(FPwValue& Out)
                 return true;
             }
 
+            if (Break != INDEX_NONE && (Check(EPwTokenType::OpenParen) || Check(EPwTokenType::OpenBracket)))
+            {
+                UnexpectedToken(TEXT("',' between the list elements on these two lines"));
+                return false;
+            }
+            if (AtEnd() || Break != INDEX_NONE)
+            {
+                return Unclosed(Break);
+            }
+
             UnexpectedToken(TEXT("',' or ']'"));
             return false;
         }
+    }
 
     default:
         UnexpectedToken(TEXT("a value"));
@@ -501,6 +567,38 @@ void FPwParseCursor::ValidateValue(const FString& Owner, const FPwParamSpec& Spe
             break;
         }
 
+        case EPwParamType::SectionList:
+        {
+            // Shape only: a list of lists of (u, v). Counts (how many sections, how many points,
+            // equal lengths) are geometry and belong to the op that reads them.
+            if (Value.Type != EPwValueType::NestedList)
+            {
+                BadValue(Value, Owner, Spec);
+                break;
+            }
+            for (int32 Section = 0; Section < Value.Items.Num(); ++Section)
+            {
+                const FPwValue& Item = Value.Items[Section];
+                if (Item.Type != EPwValueType::TupleList)
+                {
+                    Error(PwSourceDiagnosticCodes::PWSRC_BAD_VALUE, PwParseCursor_ValueToken(Item),
+                        FString::Printf(TEXT("Section %d of '%s' on '%s' must be a list of (u, v) points, but found %s."),
+                            Section, *Spec.Name, *Owner, PwValueTypeToString(Item.Type)));
+                    break;
+                }
+                const int32 Bad = Item.TupleList.IndexOfByPredicate(
+                    [](const TArray<double>& Point) { return Point.Num() != 2; });
+                if (Bad != INDEX_NONE)
+                {
+                    Error(PwSourceDiagnosticCodes::PWSRC_BAD_TUPLE_ARITY, PwParseCursor_ValueToken(Item),
+                        FString::Printf(TEXT("Point %d of section %d of '%s' on '%s' expects 2 components (u, v), but found %d."),
+                            Bad, Section, *Spec.Name, *Owner, Item.TupleList[Bad].Num()));
+                    break;
+                }
+            }
+            break;
+        }
+
         default:
             break;
         }
@@ -681,7 +779,7 @@ bool FPwParseCursor::ParseOpStatement(FPwOp& OutOp, bool bIsFirstInList,
     {
         const FPwToken BraceToken = Advance();
         bHadBlock = true;
-        IPwStatementSink& Nested = Sink.NestedSink();
+        IPwStatementSink& Nested = Sink.NestedSinkFor(OutOp);
         ParseOpList(OutOp.Children, BraceToken, Nested);
     }
 

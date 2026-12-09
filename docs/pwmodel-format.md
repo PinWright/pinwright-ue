@@ -92,7 +92,9 @@ gets loops and math while the committed artifact stays enumerable. That builder 
 the committed artifact is still the text.
 
 The format also does not define materials (it binds them — MGIR owns material graphs), does not
-place anything in a world, and does not describe terrain.
+place anything in a world, and does not describe terrain. [`sdf`](#implicit-solids-sdf) can stand a
+solid on a height grid, but the grid stays an external data file; the format describes the solid
+built on it, not the samples.
 
 ## Example
 
@@ -142,12 +144,29 @@ collision {
 | String | Double-quoted. Escapes: `\\`, `\"`, `\n`, `\r`, `\t`. Nothing else is an escape. |
 | Tuple | `(a, b, c)` — a fixed-arity list of numbers. |
 | List | `[(…), (…)]` — a list of tuples. |
+| Nested list | `[[(…), …], [(…), …]]` — a list of lists of tuples. The first element decides: a list whose first element is `[` holds only lists, and a `(` after it is an error. `[]` stays an empty list of tuples. The line rules below apply at every depth. Only `section_list` (`loft sections=`) takes one. |
 | Frame list | `[(x, y, z, roll, pitch, yaw), …]` — a list of 6-tuples, position + rotation. A `List` at the lexical level; the type `frame_list` is what constrains its entries. |
 | Harmonic list | `[(order, amplitude, phase), …]` — a list of 3-tuples, one azimuthal harmonic term each. A `List` at the lexical level; the type `harmonic_list` is what constrains its entries, and it is the only list type whose **first component has a domain of its own** — an `order` must be a whole number of at least 1. |
 | Punctuation | `{ } ( ) [ ] = ,` |
-| Newline | **Significant.** One statement per line; there is no statement terminator. A block's `{` must therefore open on its header line — a `{` on the next line is a new statement, not that construct's block. |
+| Newline | **Significant.** One statement per line; there is no statement terminator. A block's `{` must therefore open on its header line — a `{` on the next line is a new statement, not that construct's block. The one exception is inside a list's `[ … ]`, below. |
 
-Whitespace inside a line is insignificant. A tuple or list may not span lines.
+Whitespace inside a line is insignificant. **A list may span lines; a tuple may not.** Inside
+`[ … ]` a line break is skipped after `[`, after a comma and before `]`, and a `#` comment line
+between elements is allowed, so a long path, profile or buffer can be written one element per line:
+
+```
+sweep profile=[(0, 0), (10, 0), (10, 40)] path=[
+    (0, 0, 0, 0, 0, 0),
+    (100, 0, 0, 0, 0, 0),   # each frame is still one tuple on one line
+    (180, 30, 0, 0, 0, 20)
+]
+```
+
+A tuple stays atomic: `(x, y,` followed by a line break is `PWSRC_UNEXPECTED_TOKEN`. A list whose
+`]` is missing is `PWSRC_UNCLOSED_BRACKET`, anchored to the `[`: the parser reports it as soon as a
+line begins with something that cannot continue the list, and resumes parsing at that line, so the
+statement after it is not lost. Two element lines with no comma between them are still
+`PWSRC_UNEXPECTED_TOKEN` at the second element.
 
 The exponent rule is the reason the tokenizer is purpose-built rather than shared with the IR
 layer: `FIrTokenizer`'s number scanner stops before `e` (`IrTokenizer.cpp:54-82`), so `1e-5` would
@@ -310,7 +329,7 @@ rest take no origin choice at all, and the one `Base` in the family is `Base` on
 | `box`, `sphere`, `cylinder`, `cone`, `capsule`, `torus`, `arch` | centre | `EGeometryScriptPrimitiveOriginMode::Center`, passed explicitly on every call. |
 | `pipe` | centre | No origin enum exists on its path — the revolved profile spans `-height/2 … +height/2` by construction. |
 | `plane`, `disc`, `ring` | centre of the flat surface, in local X-Y | No origin parameter. |
-| `stairs`, `spiral_stairs`, `revolve` | the generator's own layout | No origin parameter. |
+| `stairs`, `spiral_stairs`, `revolve`, `extrude_polygon` | the generator's own layout | No origin parameter. `extrude_polygon` keeps its outline where it was written in local X-Y and extrudes from z `0` to `height`. |
 | `ramp` | base **on the extrusion axis** | `OriginMode::Base` puts the extrusion span at `0 … width` along local Z; the ramp *profile* is separately corner-at-origin in local X-Y. A different construction, not a "sits on the ground" convention. |
 
 **"The generator's own layout" measured, for the two that trip authors up.** Both from single-op
@@ -434,6 +453,30 @@ transient meshes; no actor is ever spawned.
 
 **The first op in a part must be a generator** — there is nothing to modify otherwise
 (`PWMODEL_PART_NEEDS_PRIMITIVE`). An empty part is a warning.
+
+### `extrude_polygon`
+
+A plan outline extruded straight up: the shape of a kerb, a planter, a building footprint or a
+block of lettering.
+
+```
+extrude_polygon polygon=[(0, 0), (400, 0), (400, 120), (150, 300), (0, 300)] height=45 at=(0, 0, 10)
+```
+
+The outline lies in local X-Y exactly as written and the prism spans z `0 … height`, so `at=`
+moves the base, not the centre. Either winding is accepted; the op orients the outline itself, so
+an outline traced clockwise does not come out inside out. Both ends are capped, and the result is a
+closed solid.
+
+**A non-simple outline is refused**, naming the offending points: crossing edges, two coincident
+consecutive points, or an outline that encloses no area. The engine call behind it
+(`AppendSimpleExtrudePolygon`) caps by ear clipping and, when it finds no ear, emits a forced
+triangle anyway, so a bad outline would otherwise compile to a closed mesh with overlapping cap
+triangles and report success (the same guard `ramp` applies). Do not repeat the first point as the
+last. `height` must be positive. There are no holes: cut one with a nested
+`subtract { extrude_polygon … }`.
+
+There is no `geometry.*` verb behind it, like `array_along_path`.
 
 ### Path-driven ops
 
@@ -579,8 +622,11 @@ requires `path=`. **Neither ever resamples an authored `path=`**: the frames are
 `geometry.sweep` runs when its spline actor resolves to nothing. `extrude_along_spline` **requires**
 `path=`, because it has no fallback and produces nothing without one. A `path=` that is present but
 carries fewer than 2 frames is `PWMODEL_OP_FAILED`, not a silent fall back to a shape the document
-does not describe; the ceiling is **257 frames**, which is the 256-step spline sampler's reach
-(`GeometryOps::SplinePathStepCount`) and is read out of that function rather than re-typed.
+does not describe; the ceiling is **4096 frames**. It used to be 257, read out of the RPC verbs'
+256-step spline sampler (`GeometryOps::SplinePathStepCount`), which this front-end never calls:
+the frames are written literally. That borrowed bound refused a closed rim of a few hundred points,
+which cannot be split without losing the loop, so the authored ceiling is now its own constant
+(`MaxAuthoredPathFrames` in `PwModelCompiler.cpp`). The RPC sampler is unchanged.
 
 `array_along_path` is the third member of the `array_linear` / `array_radial` family and the only
 one with no `geometry.*` verb behind it (`geometry.duplicate_along_spline` duplicates *actors* and
@@ -598,29 +644,102 @@ writing the first example to use the op:
   — lands that offset away from it. On `array_along_path` this is usually the difference between
   copies that sit on a surface and copies buried inside it, and it fails silently: the compile is
   clean and the copies are simply somewhere else.
-- **The frame list must be on ONE LINE.** The [Lexical](#lexical) section already says a
-  tuple or list may not span lines, and this is where that rule is felt: a frame is six numbers,
-  `array_along_path` takes up to 100 and `extrude_along_spline` up to 257, so a real path is a
-  single line thousands of characters long. A list broken across lines is
-  `PWSRC_UNEXPECTED_TOKEN` naming a missing `,` or `]`, reported at the end of the first line.
-  Past a handful of frames, generate the line rather than typing it.
+- **Write a long frame list one frame per line.** A list may span lines (see [Lexical](#lexical));
+  each frame is a tuple and stays on one line. `array_along_path` takes up to 100 frames and the
+  two sweeps up to 4096, so a real path written on one line is thousands of characters long and
+  undiffable. Past a handful of frames, generate the text rather than typing it.
 
-### `loft` is not in the op table
+### `loft`
 
-`loft` reports `PWSRC_UNKNOWN_OP`, and this is a deliberate omission rather than a gap waiting on
-a value kind.
+One authored cross-section per path frame, stitched point for point: a trampoline pad whose
+seams pinch the profile at some azimuths and not others, a rope whose lobes turn, a hull whose
+stations change shape. `revolve` and `sweep` carry ONE profile; `loft` carries one per frame.
 
-`geometry.loft` does not blend between authored profiles. It reads each profile actor's **world
-location** and its mesh's **bounding-box extent**, derives a **circular** cross-section from
-`Profiles[0].Extent` — the first profile's, and no other's — and sweeps that one circle through the
-locations. Ported honestly it would be "sweep a bounding-box circle through a list of points",
-which `sweep path=[…]` already does with a rotation per frame, an authored `profile=`, twist and
-scale. Ported under the name `loft` it would promise cross-section blending the code does not have.
+```
+loft path=[(0, 0, 0, 0, 0, 0), (40, 0, 0, 0, 0, 0), (90, 0, 0, 0, 0, 0)] sections=[
+    [(-10, -10), (10, -10), (10, 10), (-10, 10)],
+    [(-14, -8), (14, -8), (14, 8), (-14, 8)],
+    [(-6, -6), (6, -6), (6, 6), (-6, 6)]
+]
+```
 
-A real loft needs a list of profiles — a list of lists of points — and `FPwModelValue` carries
-`Tuple` and `TupleList` and nothing deeper, so it has no literal. That is the one shape the value
-grammar still cannot hold, and a nested-list value kind is **deferred past `pwmodel 0`**: adding
-one before a real model has exercised the kinds that exist would freeze a shape nothing has used.
+- **Section `i` lies in frame `i`'s local Y-Z plane**, exactly as `sweep`'s profile does: a point
+  `(u, v)` lands at the frame's `(0, u, v)`. Unlike `sweep`, a frame only places its section, so
+  frames need not advance along their own +X. A lathe-like loft keeps every frame at the origin and
+  turns it by yaw (`Examples/pwmodel/hub/hub_trampoline_pad.pwmodel`).
+- **Every section has the same number of points, at least 3**, and is a simple polygon. Nothing is
+  resampled: point `k` of one section joins point `k` of the next. Do not repeat the first point as
+  the last. A count mismatch, a short or non-simple section, or a section count that differs from
+  the frame count is `PWMODEL_OP_FAILED` naming the section.
+- `closed_path=true` joins the last section back to the first (a ring: at least 3 frames, do not
+  repeat the first frame). Otherwise `cap=true` (the default) closes both ends with flat caps.
+- The op orients the surface outward whichever way the sections are walked. One polygroup for the
+  side and one per cap, so per-op `bevel=` and a later `bevel` chamfer only the cap rims. UVs are
+  in metres: u along the section, v along the path.
+- `loft` is a **generator**, not an appending modifier like `sweep`: it carries its whole shape, opens
+  a part, and takes `material=` and `color=`.
+
+`geometry.loft` is unrelated: it reads profile actors and skins one circular ring per actor, sized
+from that actor's bounding box. Nothing in `loft` corresponds to it.
+
+### `hexahedron`
+
+A six-faced solid from eight explicit corners: a box whose corners may each sit anywhere. The ford
+slab with four free top heights, a sloped brick, a plank on a slope.
+
+```
+hexahedron bevel=0.6 corners=[(0, -21, -3.3), (28.5, -20, -3.7), (28, 19, -2.9), (0, 20, -3.5), (0, -21, 1.2), (28.5, -20, 0.8), (28, 19, 1.6), (0, 20, 1.0)]
+```
+
+The bottom ring of four comes first, then the top ring **in the same order**, so corner 4 sits
+over corner 0. Either winding is accepted. It is built as a unit box whose vertices are moved
+trilinearly onto the corners, so it has the box's topology and one polygroup per face; a
+non-planar face is split along its diagonal. A solid that folds over or is flat at any corner
+(a top ring walked the other way, two corners swapped) is `PWMODEL_OP_FAILED` naming the corners,
+and so is any count other than 8.
+
+### Per-op bevel
+
+`box`, `ramp`, `extrude_polygon` and `hexahedron` take `bevel=<width>` and
+`bevel_segments=<n>`. The bevel runs on that op's own geometry before it joins the part, as if a
+`bevel distance=<width> subdivisions=<n>` ran on the primitive alone, so a later stud, a
+neighbouring brick, or a second slab in the same part is never touched and one part may mix
+widths:
+
+```
+box size=(64, 32, 12) at=(0, 0, 6) bevel=1.2 bevel_segments=1
+cylinder radius=4.8 height=1.92 at=(-24, -8, 12.96)     # sharp: added after the bevel
+```
+
+`bevel_segments` counts subdivisions ADDED to the one chamfer face, so 0 is a flat chamfer and
+Blender's `segments=2` is `bevel_segments=1`. The faces the bevel creates take the op's
+`material=`. `bevel_segments` without `bevel=` does nothing and is a `PWMODEL_STAGE_WARNING`. A bevel
+that cannot be built fails the op. A part-level `bevel` later in the part still chamfers every
+polygroup edge it finds, including the ones a per-op bevel made.
+
+### Region edits
+
+`set_material` and `delete_faces` act on the triangles of the accumulated part that a region
+selects. The selectors are the ones the face ops and `bevel` already use:
+
+| Selector | Selects a triangle when |
+|---|---|
+| `face_direction=(x, y, z)` with `face_angle_tolerance=` (degrees, default 45) | its face normal is within the angle of the direction |
+| `filter_box_min=` and `filter_box_max=` (part-local, both or neither) | its centroid is inside the box |
+
+Selectors combine: with both, a triangle must pass both. A region with neither is
+`PWMODEL_OP_FAILED`; a region that matches nothing is a `PWMODEL_STAGE_WARNING` and changes
+nothing.
+
+```
+box size=(100, 100, 100) material="Body"
+set_material face_direction=(0, 0, 1) material="Top"
+delete_faces filter_box_min=(-60, -60, -55) filter_box_max=(60, 60, -45)   # the hidden underside
+```
+
+`set_material` moves the selected triangles to the slot (creating it like any `material=`).
+`delete_faces` removes them and any vertex left unused: it is a hidden-face cull, and the part is
+usually open afterwards, which mesh health reports.
 
 ### Nested blocks
 
@@ -1262,6 +1381,127 @@ Both come from the ops layer's own declared table, whose test **runs** each op a
 below, at its ceiling, one above and at zero, and fails when a declared row stops matching what
 the op does. They are not a third hand-written list.
 
+## Implicit solids (`sdf`)
+
+`sdf` is a generator whose block holds **signed-distance statements** instead of mesh ops. The
+statements build one solid in order; the compiler samples it every `voxel` units inside `region`,
+meshes the zero surface by marching tetrahedra, and removes up to the fraction `reduce` of the
+triangles by quadric simplification; no collapse moves the surface more than a tenth of a voxel, so
+`reduce` is an upper bound that flat ground reaches and curves and edges do not. It is for solids that are short as distances and long as meshes: pools,
+bowls, banked turns, berms, ramps set into a lower level, rocks, caves, overhangs. Rationale and
+rejected alternatives: [ADR 0002](adr/0002-sdf-implicit-solid.md). Per-statement parameters come
+from `model.describe_ops` like every other op; the statements are its `sdf` context.
+
+```
+part ground {
+    sdf voxel=5 region=(0, 0, 1000, 1000) reduce=0.9 {
+        heightfield z_grid="grids/ground.npy"
+        prism outline=[(100, 100), (900, 100), (900, 450), (100, 450)] top=40 replace=true
+        prism outline=[(300, 150), (600, 150), (600, 350), (300, 350)] top_plane=(40, 0.15, 0) replace=true
+        carve outline=[(200, 550), (800, 550), (800, 900), (200, 900)] floor=-180 radius=120 {
+            mound path=[(350, 700), (650, 750)] height=90 radius=80
+        }
+        subtract blend=10 {
+            sphere at=(900, 950, 0) radius=60
+        }
+    }
+    uv channel=0 mode=box scale=(100, 100)
+}
+```
+
+`sdf` is an ordinary generator: `material=`, `color=`, `at=` / `rotate=` / `scale=` and the
+aim parameters apply to its finished mesh, and the ops after it in the part (here `uv`) run on that
+mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
+
+| Statement | Solid | Combines |
+|---|---|---|
+| `heightfield z…` | everything below the field | union |
+| `prism outline= top… [bottom…] [replace=]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
+| `carve outline= [rim…] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [{ flat … mound … }]` | the pocket below the rim | removes it |
+| `flat outline= z… radius=` (inside `carve` only) | a flat terrace of the carve floor | lowers the floor to it |
+| `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve`: raises the floor) |
+| `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
+| `union { … }`, `subtract { … }`, `intersection { … }` with `blend=` | the block's own solid, built from empty | union / removal / intersection, smoothed over `blend` |
+
+**Order is priority.** Each statement applies to the solid built so far in its block. A later
+`prism replace=true` wins where outlines overlap, which is how a pit or a lower deck sits inside a
+higher one: a plain union can only add. A `replace` prism clears its column exactly at its outline,
+so its walls sit on the outline; where it meets earlier solid, a strip one voxel either side of the
+outline re-adds that solid below the lower of the two tops, so flush levels join without a crack.
+(With `bottom`, that strip also keeps up to one voxel of earlier solid inside the outline under the
+lower top.)
+
+**The deck.** Each block tracks the *deck height*: the top of the last `heightfield` or `prism`
+statement containing the point. A `carve` with no `rim` spelling uses it as the rim, and a standalone
+`mound` with no `base` stands on it. Where no statement covers a point there is no deck, and a
+deck-relative carve or mound does nothing there. Combinator blocks start from the enclosing deck
+and their own changes to it stay inside them.
+
+**Fields.** Every height, floor, depth or radius slot has four spellings, exactly one of which is
+written: `top=40` (constant), `top_plane=(z0, gx, gy)` (z0 + gx·x + gy·y), `top_points=[(x, y, v), …]`
+(inverse squared distance, the distance floored at 0.1 units; one point is a constant) and
+`top_grid="file.npy"`. A grid file is a 2-D float32 or float64 `.npy` array, row index along +Y and
+column along +X, values in document units, with a sidecar of the same name and a `.json` extension
+holding `{"x0": …, "y0": …, "cell": …}`: the position of element [0, 0] and the spacing. Sampling is
+bilinear; outside the grid the edge value holds. A relative path resolves against the source file's
+directory, so inline `text=` source needs absolute paths. Large surveys belong in such files, not
+inlined: the text stays editable and the grid is edited as the data it is.
+
+**`carve`.** `u` is the distance inside the rim outline and `v` the height above the rim. The wall
+is vertical from the rim down to the top of a circular transition of `radius` that is tangent to
+the floor at depth `D = rim − floor` (or `depth`); where `D < radius` the arc meets the rim
+directly. `bank=` replaces the arc with a straight slope of that many degrees. Floor, depth and
+radius are fields, so a pocket can deepen and tighten along its length. `radius_outline=(r0, r1, …)`
+gives the radius per wall instead: one value per outline point, linear along each segment, read from
+the segment nearest the point, so a wall whose points share a value has one constant radius. Repeat a
+corner point to change the radius there without a transition. `radius_by_depth=[(depth, radius), …]`
+reads the radius from the floor depth under each point instead (linear between rows, held beyond the
+ends). `flat` statements in the block cut flat terraces into the floor: inside its outline the floor is
+the flat's `z`, outside it rises on a circular arc of the flat's `radius` until it meets the carve
+floor; the floor is the lowest of the carve's own and every flat's, and mounds then raise it. Mounds in its block raise
+the floor (the highest wins at each point); a mound tall enough to clear the rim leaves an island of
+deck. Two pockets meeting make a spine or hip where their walls cross.
+`edge=` rounds the rim itself, where the wall meets the deck, to a circular arc of that radius
+(bullnose or pool coping).
+
+**Sharp edges and the lattice.** Smooth surfaces (planes, arcs, cosine shoulders) mesh to within a
+small fraction of a voxel (measured: 0.02 voxel at the 95th percentile, normals within 3°). A sharp
+edge that does not run along the lattice does not: the mesher cuts it into a saw-tooth up to about
+half a voxel deep, with face normals off by 40° and more, which shading shows. Give every edge that
+will be looked at a radius of at least 2 voxels (`edge=` on a carve rim, `blend=` on a subtract or
+intersection block; at 2 voxels the error falls to 0.17 voxel and the normals to 15°), or a voxel
+small enough that half of it is invisible. `prism` edges have no radius and stay sharp.
+
+**Outlines** are `[(x, y), …]` polygons of at least three points, either winding (mirrored
+coordinate frames need no reordering), filled even-odd; repeating the first point at the end is
+allowed.
+
+**Region and lattice.** Samples sit at `x0 + i·voxel`, `y0 + j·voxel`. The Z range is derived from
+the statements, padded by six voxels and **snapped to the global lattice** (multiples of `voxel`),
+so two files whose regions share an edge and whose corners lie on one lattice sample the same
+points there. `reduce` never moves a vertex on the region boundary. Together these make adjacent
+tiles meet exactly: split a large site into one file per tile to stay under the triangle cap
+(`PWMODEL_MESH_TOO_LARGE`). The lattice is limited to 64 M samples (one float each, 256 MB); a larger
+one fails naming its size.
+
+**Open and closed.** Where the solid reaches a region side or the region bottom the surface stops
+there, so a ground tile is an **open surface**: expect `PWMODEL_MESH_NOT_CLOSED`, and gate it on
+manifold, consistent orientation, zero self-intersections, one component and every boundary edge
+on a region side. A solid that stays inside its region (a rock, a sphere) comes out closed and takes
+the ordinary `isClosed && signedVolume > 0` gate. Marching tetrahedra have no ambiguous cases, so the
+surface has no holes inside the region.
+
+**Determinism.** Sampling runs in parallel but each column is written by one task, and meshing
+walks the lattice in order on one thread, so the same text produces the same vertices and triangles
+in the same order.
+
+Statement-level mistakes are parse errors: two spellings of one value, or two members of an
+either/or group (`floor` / `depth`, `radius` / `bank`, `at` / `path` / `outline`, a `base` on a
+mound inside a carve) are `PWMODEL_FIELD_CONFLICT`; a missing one is `PWSRC_MISSING_PARAM`; anything
+but `flat` or `mound` inside `carve`, and `flat` anywhere else, is `PWSRC_UNKNOWN_OP`; an outline under three points or a region with
+`x1 <= x0` is `PWSRC_BAD_VALUE`. An unreadable grid, an empty result or an oversized lattice fails the
+op with `PWMODEL_OP_FAILED` on its line.
+
 ## Materials
 
 ```
@@ -1363,6 +1603,15 @@ Distinct channels are applied in source order; a duplicate channel is `PWSRC_BAD
 and `felt` parts each create channel-1 islands with `patch_builder auto_pack=false`, then one
 model-level `uv_layout channel=1 texture_resolution=64` performs the final merged packing.
 
+**For `box`, `planar` and `cylindrical`, `scale=` is the SIZE of the projection box in uu, not a
+factor**: the engine divides each position by it (`UV = position / scale`), and the frame sits at
+the part-local origin, unrotated. `scale=(1, 1)` is therefore one UV tile per uu, and
+`scale=(100, 100)` is one tile per metre, which is how to put a texture photographed at a known
+real size onto the mesh at that size. Because the frame is part-local, a texture lines up across
+parts only when their part-local origins coincide (no part `at=`), and it moves with the asset when
+the asset is placed. A material that samples world position is the alternative when it must stay
+fixed in the world.
+
 **Channels are indexed 0–7**, matching Unreal; a channel outside that range is `PWSRC_BAD_VALUE`.
 Every channel present on the merged mesh carries into the `UStaticMesh` ungated.
 
@@ -1443,6 +1692,18 @@ the error worst in the darks. Do not round-trip precise values through it.
 
 There is exactly one overlay; vertex colors are not indexed layers.
 
+`vertex_color_ramp` writes a linear ramp along one part-local axis into that overlay: a grass
+tint fading up a stem, a wet band at the foot of a wall, a gradient a material reads as a mask.
+
+```
+vertex_color_ramp axis=z start=0 end=40 start_color=(0.2, 0.3, 0.1, 1) end_color=(1, 1, 1, 1) channels="rgb"
+```
+
+Corners at or below `start` get `start_color`, at or above `end` get `end_color`, and between
+them the two are lerped. `end` may be below `start`; equal values are `PWMODEL_OP_FAILED`.
+`channels` picks which components land (any of `r`, `g`, `b`, `a`); the others keep what they
+carried, so two ramps can fill two channels. Corners that carried no colour start white.
+
 ## Lightmap
 
 ```
@@ -1497,6 +1758,7 @@ Collision is model-level for the same reason as `lightmap`: `UBodySetup` is per-
 | `capsule` | `radius=`, `height=`, `at=`, `rotate=` | `FKSphylElem` |
 | `hull { <ops> }` | an inline block of geometry ops | `FKConvexElem` — **the block's result is hulled; concavity is discarded** |
 | `convex points=[…]` | explicit hull vertices | `FKConvexElem`, exact |
+| `limits` | `min_thickness=` (2), `max_hull_vertices=` (64), `max_elements=` (256) | nothing: a rule the other elements are checked against, see [`limits`](#limits) |
 | `auto` | `method=`, `max_hulls_per_component=`, `simplify_to=`, `detect_boxes=`, `detect_spheres=`, `detect_capsules=` (`max_hulls=` is the accepted old spelling) | Geometry Script collision generation |
 
 Element `at=` / `rotate=` are in **mesh space** — the merged mesh, after every part transform.
@@ -1514,6 +1776,31 @@ Length = max(0, height - 2 * radius)
 
 A `height` below `2 * radius` cannot be represented; it clamps to `Length = 0` — a sphere of the
 given radius — and warns.
+
+### `limits`
+
+`limits` refuses collision a downstream contract would reject, at the element that breaks it,
+instead of in a later cook or import. Its defaults are the RC Cars collision builder's (decision
+215): pieces at least 2 cm thick, hulls of at most 64 vertices, at most 256 pieces per body. A
+cooked mesh takes its `UBodySetup` without re-running that builder, so these are checked here.
+
+```
+collision {
+    limits
+    box size=(78, 48, 38)
+    hull { cylinder radius=20 height=60 }
+}
+```
+
+| Check | Element measure |
+|---|---|
+| `min_thickness` | a box's smallest size, a sphere's or capsule's diameter, a convex element's narrowest width across its own face planes |
+| `max_hull_vertices` | the vertex count of each convex element (`hull`, `convex`, `auto`) |
+| `max_elements` | the number of elements the block wrote |
+
+A failure is `PWMODEL_COLLISION_LIMIT` naming the element and the measure. `limits` is opt-in and
+at most one per block (a second is `PWMODEL_COLLISION_CONFLICT`); it is not an element and does
+not count against the explicit/`auto` exclusivity.
 
 ### `hull` is named for what it does
 
@@ -1684,6 +1971,7 @@ is the line between the stages: a document the parser accepts is spelled correct
 | `PWMODEL_LIGHTMAP_ON_SKELETAL` | Error | A skeletal model carries a forbidden `lightmap` statement. |
 | `PWSRC_UNEXPECTED_TOKEN` | Error | A token the grammar does not allow in that position. |
 | `PWSRC_UNCLOSED_BRACE` | Error | A `{` with no matching `}`. Anchored to the line the brace was **opened** on; the end-of-file line is where the parser noticed, never where the author erred. |
+| `PWSRC_UNCLOSED_BRACKET` | Error | A list's `[` with no matching `]`. Anchored to the `[`, reported when a later line starts with something that cannot continue the list (or at end of file); parsing resumes at that line. |
 | `PWMODEL_NO_PARTS` | Error | Document declares no `part`. |
 | `PWMODEL_DUPLICATE_PART` | Error | Two parts share a name. |
 | `PWMODEL_EMPTY_PART` | Warning | A part with no ops. Harmless, and always a mistake. |
@@ -1728,17 +2016,20 @@ is the line between the stages: a document the parser accepts is spelled correct
 | `PWMODEL_DEGENERATE_GEOMETRY` | Warning | The merged mesh carries near-zero-area triangles, bowtie vertices, or both. A rung below `PWMODEL_MESH_NOT_CLOSED`: most degenerates die in the static-mesh build's own `bRemoveDegenerates` pass, and shipped examples carry a handful. **It matters as a trend** — a jump means two boolean operands were placed to touch *exactly* rather than to overlap, the one arrangement `FMeshBoolean::SnapTolerance` cannot resolve and which no PinWright surface can widen. Overlap them: three foils of radius 15 struck at 15 pass through one point and leave degenerates; radius 15.5 struck at 15, same overall radius, leaves none. |
 | `PWMODEL_FLOATING_COMPONENT` | Warning | The proximity graph found a component island outside the island anchored by the largest individual edge-connected component. Components are allowed to be disconnected: component AABBs prune impossible links, then exact triangle-to-triangle distance decides the remaining links, using a tolerance of `0.005 *` the model bounding-sphere radius. The result reports island count and every floater's triangle count, signed volume, centre, exact nearest distance and owning part indices/names. `allow_floating=true` applies only to the named model part that carries it; the measurement remains visible and only that part's warning is suppressed. |
 | `PWMODEL_SELF_INTERSECTING_SURFACE` | Warning | A single edge-connected **shell** passes through itself: a membrane spanning a solid's interior, or two walls pushed through each other. It is the one fault no other health field can express, and it walks straight through the documented gate rather than degrading it. A membrane's two axis fans are oppositely wound, so their contributions to `signedVolume` **cancel exactly** — the number that comes back is the figure the intended solid would have had, on a ring with a lid across its bore, with `isClosed: true`, `boundaryEdges: 0`, `orientationConsistent: true` and zero degenerates. A pinched sweep moves `signedVolume` **smoothly** instead, measured at 62% and 25% of its analytic volume with every other field still green, and flips sign only long after it stopped being a solid. Usual causes: a `revolve` whose profile ends sit off the axis at the *same height* (repeat the first point as the last so it is read as a closed section), a swept or twisted section thinner than the sag its own rotation puts into each ruled quad, or a displacement op whose magnitude approached the local edge length. **Counted per shell, never across shells** — appended parts and appended sibling ops interpenetrate on purpose in this format and are reported by `PWMODEL_UNUNIONED_OVERLAP_PARTS` / `PWMODEL_UNUNIONED_OVERLAP` instead; pooling them here would put this warning on a large fraction of correct documents. Gate on `health.selfIntersections`, and see [Mesh health](#mesh-health). |
+| `PWMODEL_UNKNOWN_QUERY_PART` | Warning | A `clearance` pair, a `sections` entry or a `reference` entry on `model.compile` / `model.validate` names a part the document does not have. That one query is skipped and the closest part name is suggested; the model itself is unaffected. See [Analysis queries](#analysis-queries). |
 | `PWMODEL_EXTRUDE_FACING_OPPOSED` | Warning | A whole-mesh `extrude` whose `direction` points **against** the surface's own facing normal, which produces a slab that is inside out. The engine displaces the *original* triangles by `direction * distance` keeping their authored winding (`OffsetMeshRegion.cpp:696-705`) and reverses the stationary duplicate (`:734-744`), so outward requires `direction` parallel to the facing normal — and the facing normal is the **negation** of the right-hand rule, because `VectorUtil::Normal` returns `(V2-V0) x (V1-V0)` on a left-handed engine. Negate `direction`. Nothing downstream can catch it: the slab is closed, manifold, `boundaryEdges: 0`, and renders identically to a correct one — only `health.signedVolume` separates them. Raised for the narrow case where the sign decides the answer: `direction_mode=fixed_direction`, non-zero `distance`, no `face_direction`, an **open** accumulated mesh, and a coherent facing (area-weighted mean normal keeping at least half the total area). See [Mesh health](#mesh-health) for what each exclusion protects. |
 | `PWMODEL_REVOLVE_PROFILE_REVERSED` | Warning | A `revolve` whose finished sweep encloses **negative** volume — the twin of the row above, one op over, and the same silent inversion. `profile`'s `x` is the radius and `y` is the height, and the sweep keeps the winding the point order gives it, so the section must be traversed **counter-clockwise** in that `(x, y)` plane: up the OUTER face, over the top, back down the INNER face, i.e. the enclosed material stays on the left. Reverse the point list. Nothing downstream can catch it: measured on a 16-point closed off-axis dome section at `steps=36` revolved both ways, `isClosed`, `boundaryEdges`, `degenerateTriangles`, `nonManifoldVertices`, `orientationConsistent`, `floatingCount`, `bounds` and `meshTriangleCount` were identical and only `health.signedVolume` flipped, `+1.73e9` against `-1.73e9`. Tested on the mesh the op produced rather than on the point list, so the closed-section branch, the axis-capped lathe and a `capped` partial sweep are all covered by one predicate. Two exclusions: an **open** result, where signed volume means nothing, and a negative-determinant `scale=` on the op, which reverses winding for a reason of its own and would make this warning blame the wrong parameter. Read `signedVolume` **per part** — see [Mesh health](#mesh-health). |
 | `PWMODEL_MODIFIER_MATERIAL_AMBIGUOUS` | Warning | An **appending** modifier — `sweep`, `extrude_along_spline` — produced triangles whose material slot cannot be derived from the geometry it was appended onto, and the op carried no `material=` to say what it should be. Two cases, one code, distinguished in the message. **Mixed**: the geometry it extends carries more than one slot, so the op takes the slot most of those triangles are on (ties to the lower index) and names the alternatives. **Nothing to inherit**: the op was handed an empty mesh — a `procedural_mesh` that appended nothing in front of it — so the new triangles keep material ID 0, which is *not* a neutral default but whichever slot the first part in the document tagged. Write `material="<Slot>"` on the op. Raised at the call site because nothing downstream can: the op allocates no slot, so the slot count is unchanged and the mesh is valid, and the only place the choice shows is which section the new faces render in. **Not** raised for the ordinary case — a modifier appending onto geometry that carries one slot inherits it silently. |
 | `PWMODEL_BOOLEAN_MATERIAL_AMBIGUOUS` | Warning | A **boolean** produced faces whose material slot cannot be derived, and the op carried no `material=` to say what it should be. The boolean twin of the row above, with the same two cases in one code. **Mixed**: the geometry the boolean was applied to carries more than one slot — so untagged block geometry, and the walls a `subtract` opens, have no single slot to inherit. The op takes the slot most of that geometry is on (ties to the lower index) and names the alternatives. **Nothing to inherit**: the boolean was applied to an empty mesh, so its faces keep material ID 0, which is whichever slot the first part in the document tagged. A separate code from the modifier one because the remedy differs: a boolean's new faces can be named on the op itself *or* on any generator inside its block, and neither spelling exists for a sweep. **Not** raised when the target speaks with one voice — the walls a cut opens in a single-material part join that material silently. |
 | `PWMODEL_BOOLEAN_MATERIAL_UNUSED` | Warning | A `material=` on a boolean, or on a generator inside its block, opened a slot that no triangle of the result carries — so the tag did nothing and the asset gains an empty section. The realistic source is a tool solid the operation discards entirely — most often one that misses the target while its siblings in the block hit it, which is why `PWMODEL_BOOLEAN_NO_EFFECT` stays quiet: the boolean as a whole did change the geometry. Not `trim`, which dispatches the same engine boolean as `subtract` and so turns its tool surface into the cut face. The opposite direction to `PWMODEL_UNUSED_MATERIAL`, which reports a *binding* no tag names; only the finished mesh can see this one, which is why the compiler raises it rather than the parser. |
+| `PWMODEL_FIELD_CONFLICT` | Error | An `sdf` statement spells one value more than one way: two spellings of one field slot (`top=` and `top_grid=`), two members of an either/or group (`carve` `floor` / `depth` or `radius` / `radius_outline` / `bank`, `mound` `at` / `path` / `outline`), or `base` on a mound inside a `carve`, whose base is the carve floor. Refused rather than ranked: any precedence builds a solid the document does not describe. See [Implicit solids](#implicit-solids-sdf). |
 | `PWMODEL_EMPTY_MESH` | Error | Every part ran and the merged mesh has no triangles. |
 | `PWMODEL_MESH_TOO_LARGE` | Error | The merged mesh exceeds `GEOM_MAX_TRIANGLES_PER_DYNAMIC_MESH`. |
 | `PWMODEL_INVALID_GEOMETRY` | Error | A vertex position is NaN or infinite. Checked before creation because the value survives the bake and resurfaces later as a mesh with an infinite bounding box. |
 | `PWMODEL_MATERIAL_ID_OUT_OF_RANGE` | Warning | A triangle carries a material ID past the end of the model-wide slot list, which only `append_buffers material_id=` can produce. Slots are padded so the asset stays valid. |
 | `PWMODEL_IMPLICIT_DEFAULT_SLOT` | Warning | An untagged generator allocated the implicit `Default` slot in a document whose `materials` block does not bind it, so that geometry ships on the engine default material rather than on anything the author named. `Default` is the one slot exempt from **first-use order** — it is placed **last**, after every slot a `material=` tag names — so nothing the author declared is renumbered by it; the message still names the index it took, because a referencer binding by index has to stay off it. Raised from the compiler rather than the parser because the index is the fact that matters and only the finished slot table carries it. **Not** raised when the document has no `materials` block (the ordinary untagged case), when it binds `Default` itself (that binding reaches the asset), when a part-level op tags `material="Default"` by hand (a slot the author named), or when no declared slot reached the table at all (`PWMODEL_UNUSED_MATERIAL` already reports each dropped binding). Remedy: tag the op, or bind `Default`. |
 | `PWMODEL_COLLISION_FAILED` | Error | Collision construction failed with no more specific code of its own. |
+| `PWMODEL_COLLISION_LIMIT` | Error | A `collision` block carrying `limits` wrote an element thinner than `min_thickness`, a convex element with more than `max_hull_vertices` vertices, or more than `max_elements` elements. Anchored to the element (the `limits` line for the count). See [`limits`](#limits). |
 | `PWMODEL_ASSET_CREATE_FAILED` | Error | The single static-mesh creation call failed. The message carries the creator's `ERR_*` code, so an `ASSET_ALREADY_EXISTS` refusal reads as a refusal rather than as a crash. |
 
 `PWSRC_*` and `PWMODEL_*` codes travel inside diagnostics. They are **not** RPC error codes: a
@@ -2074,6 +2365,81 @@ would read as "no crossings" instead of "not measured", which is the same cannot
 block exists to remove. An absent field fails `=== 0` in every caller, which is the correct way
 round. It is **not** reported per part: unlike winding, a crossing between two parts' shells is not
 a fault, so a per-part number would answer a different question from the model-wide one.
+
+### Analysis queries
+
+Both verbs answer five measurement questions about the merged mesh, in mesh space, on the run that
+produced it. Nothing is written for them, so `model.validate` answers them as well as
+`model.compile` does. Each block is **absent** when it was not asked for or not measured.
+
+| Request | Response | What it measures |
+|---|---|---|
+| `contacts: true` | `contacts: {tolerance, pairs: [{a, b, distance, intersects}]}` | Every pair of parts closer than `tolerance`, which is the floating check's tolerance (0.5% of the model's bounding-sphere radius), so "touching" here and "not floating" there mean the same distance. Opt-in, because a many-part model has many pairs. |
+| `clearance: [["a", "b"], …]` | `clearance: [{a, b, distance, intersects, pointA, pointB}]` | The minimum distance between two parts' triangles and the nearest point on each. |
+| `sections: [z, {z, part}, …]` | `sections: [{z, part?, loops, openChains, segments, area, perimeter, bounds}]` | A horizontal slice of the whole mesh, or of one part, at mesh-space height `z`. |
+| `reference: {part?, points? \| obj? \| asset?, tolerance?, samples?}` or a list | `reference: [{part?, samples, maxDistance, meanDistance, tolerance, outside, withinTolerance, worst, referenceToModelMax, modelToReferenceMax?}]` | How far the model (or one part) is from a reference shape, in both directions. See below. |
+| (file sources, automatic) | `changes: {unchanged, added, removed, changed: [{part, triangles?, isClosed?, signedVolume?, min?, max?, size?}]}` | What moved since the previous successful run of the same source file in this editor session. |
+
+**Distance 0 is touching, `intersects` is crossing.** Two boxes sharing a face measure
+`distance: 0, intersects: false`; two boxes pushed into each other measure `distance: 0,
+intersects: true`. A pair crosses when two of their triangles meet and each has a vertex strictly on
+both sides of the other's plane, so a face resting on a face, or an edge lying on one, is contact.
+`intersects` is only tested for pairs already within 0.001 uu. A part sealed entirely inside
+another is neither: its surface never meets the outer one, so it measures the gap to the wall.
+
+**A section's `area` subtracts holes and counts overlaps twice.** Each crossed triangle gives one
+segment oriented by its winding; the segments chain into loops across welded edges, and `area` is
+the absolute sum of the loops' signed areas, so a ring reports outer minus bore. Two parts
+overlapping at the plane are two shells and are both counted: slice one part for its own area.
+`openChains` counts cut curves that end at an open boundary or a non-manifold edge; while it is
+non-zero `area` is not a cross-section. A vertex exactly on the plane counts as above it, so a face
+lying in the plane contributes nothing and its rim is cut once.
+
+**`changes` is delta-first.** Unchanged parts collapse to a count; a changed part lists only the
+fields that moved, each as `[before, after]`. A part is unchanged when its triangle count,
+closedness, signed volume (relative 1e-6, absolute 0.001) and bounds (0.001 uu) agree. A renamed
+part reads as one `removed` and one `added`. The previous state is held in editor memory per
+resolved source path, shared by both verbs, so the first run after an editor start has no `changes`
+and an inline `text` run never has one: it has no identity to diff against, and in an editor shared
+by several callers the previous inline run is usually someone else's document.
+
+**`reference` checks a port against what it replaces.** The reference is any of: `points`, a list
+of `[x, y, z]` in mesh units (an emitter's samples of the original object); `obj`, a
+project-relative `.obj` file read as written, with no axis or unit conversion; or `asset`, a
+`StaticMesh` path, copied at LOD 0 with its build scale (import a GLB or FBX first, then name the
+asset). Every point, plus `samples` (default 2000) area-weighted samples of a reference mesh, is
+measured to the nearest model triangle: that is `referenceToModelMax`. With a mesh, the same
+number of samples of the model is measured back to the reference: `modelToReferenceMax`, which is
+what catches extra geometry the reference does not have. `maxDistance` and `meanDistance` cover
+both directions, `outside` counts samples farther than `tolerance` (default 1), and `worst` is the
+farthest sample. `part` restricts the model side to one part. A sample-based maximum can miss a
+spike between samples; raise `samples` for a small feature.
+
+### Cross-file queries: `model.intersect` and `model.clearance`
+
+One document's checks cannot see another document. These two verbs compile several files
+validate-only, in the origin they share (no placement is applied, so files must be authored in one
+space, as the hub's are), and measure across them with the same distance code as the analysis
+queries. Parts are named `file:part`, where `file` is the base name; a name in a request may be the
+file name, the part name, or `file:part`.
+
+```js
+call("model.intersect", { files: [".../Hub_Slide.pwmodel", ".../Hub_Fence_3.pwmodel"],
+                          exempt: [["House_Roof", "House_Walls"]], tolerance: 0 })
+call("model.clearance", { files: [...], pairs: [["Hub_Slide", "Hub_Fence_3:rail"]],
+                          lanes: [{ points: [[x, y, z], ...], halfWidth: 23, free: 29, ride: ["PuzzleMat"] }] })
+```
+
+`model.intersect` lists every pair of parts from **different** files as `intersections` (crossing)
+or `touching` (closer than `tolerance`, or flush), skips `exempt` pairs and counts them, and
+returns `clean: true` when nothing crosses. `model.clearance` answers each `pairs` entry with the
+nearest pair of matching parts (`distance`, `intersects`, `pointA`, `pointB`). Each `lanes` entry
+is checked at every point and `halfWidth` to either side across the lane: a ray drops from
+`z + top` (default 45); the first surface hit must belong to a part or file whose name starts with
+a `ride` prefix, and nothing may lie within `free` above it. A miss is ground and passes. The
+answer is `blockedCount` and up to 50 `blocked: [{at, reason}]` rows per lane, with `lanesClear`
+over all lanes. Points are taken as given, so sample a lane as densely as the check needs. A file
+that does not compile fails the call with `MODEL_COMPILE_FAILED` naming it.
 
 ### Provenance and the overwrite rule
 

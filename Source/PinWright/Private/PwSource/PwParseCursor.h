@@ -30,6 +30,9 @@ struct IPwStatementSink
     virtual ~IPwStatementSink() = default;
     virtual void OnStatement(const FPwOp&, bool bIsFirstInList, bool bHadBlock) = 0;
     virtual IPwStatementSink& NestedSink() = 0;
+    // The sink for the block of this particular statement (name and parameters already parsed).
+    // Defaults to NestedSink(); a format whose op switches vocabulary for its block overrides it.
+    virtual IPwStatementSink& NestedSinkFor(const FPwOp& Op) { return NestedSink(); }
 };
 
 struct PINWRIGHT_API FPwParseCursor

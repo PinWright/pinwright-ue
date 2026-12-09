@@ -348,6 +348,87 @@ bool PwModelCollision_HullFromPoints(TArray<FVector> Points, FKConvexElem& OutEl
     return true;
 }
 
+// Narrowest width of a convex element across its own face planes - the measure the RC Cars
+// collision builder applies (RCCollisionBuild MinWidth), so the two agree on what "thin" is.
+double PwModelCollision_ConvexMinWidth(const FKConvexElem& Elem)
+{
+    const TArray<int32> Indices = Elem.IndexData.Num() >= 3 ? Elem.IndexData : Elem.GetChaosConvexIndices();
+    double Best = TNumericLimits<double>::Max();
+    for (int32 T = 0; T + 2 < Indices.Num(); T += 3)
+    {
+        if (!Elem.VertexData.IsValidIndex(Indices[T]) || !Elem.VertexData.IsValidIndex(Indices[T + 1])
+            || !Elem.VertexData.IsValidIndex(Indices[T + 2]))
+        {
+            continue;
+        }
+        const FVector& A = Elem.VertexData[Indices[T]];
+        const FVector Normal = FVector::CrossProduct(Elem.VertexData[Indices[T + 1]] - A,
+            Elem.VertexData[Indices[T + 2]] - A).GetSafeNormal();
+        if (Normal.IsZero())
+        {
+            continue;
+        }
+        double Low = TNumericLimits<double>::Max();
+        double High = -TNumericLimits<double>::Max();
+        for (const FVector& Vertex : Elem.VertexData)
+        {
+            const double Along = FVector::DotProduct(Normal, Vertex);
+            Low = FMath::Min(Low, Along);
+            High = FMath::Max(High, Along);
+        }
+        Best = FMath::Min(Best, High - Low);
+    }
+    return Best;
+}
+
+// The first `limits` rule broken by an element added since the counts in Before (boxes, spheres,
+// capsules, convex), or empty when none is.
+FString PwModelCollision_LimitViolation(const FKAggregateGeom& Geom, const int32 (&Before)[4],
+                                        double MinThickness, int32 MaxHullVertices)
+{
+    for (int32 Index = Before[0]; Index < Geom.BoxElems.Num(); ++Index)
+    {
+        const FKBoxElem& Box = Geom.BoxElems[Index];
+        const double Thin = FMath::Min3(Box.X, Box.Y, Box.Z);
+        if (Thin < MinThickness)
+        {
+            return FString::Printf(TEXT("box is %g thick, under min_thickness %g"), Thin, MinThickness);
+        }
+    }
+    for (int32 Index = Before[1]; Index < Geom.SphereElems.Num(); ++Index)
+    {
+        const double Diameter = 2.0 * Geom.SphereElems[Index].Radius;
+        if (Diameter < MinThickness)
+        {
+            return FString::Printf(TEXT("sphere is %g across, under min_thickness %g"), Diameter, MinThickness);
+        }
+    }
+    for (int32 Index = Before[2]; Index < Geom.SphylElems.Num(); ++Index)
+    {
+        const double Diameter = 2.0 * Geom.SphylElems[Index].Radius;
+        if (Diameter < MinThickness)
+        {
+            return FString::Printf(TEXT("capsule is %g across, under min_thickness %g"), Diameter, MinThickness);
+        }
+    }
+    for (int32 Index = Before[3]; Index < Geom.ConvexElems.Num(); ++Index)
+    {
+        const FKConvexElem& Convex = Geom.ConvexElems[Index];
+        if (Convex.VertexData.Num() > MaxHullVertices)
+        {
+            return FString::Printf(TEXT("convex element %d has %d vertices, over max_hull_vertices %d"),
+                Index, Convex.VertexData.Num(), MaxHullVertices);
+        }
+        const double Width = PwModelCollision_ConvexMinWidth(Convex);
+        if (Width < MinThickness)
+        {
+            return FString::Printf(TEXT("convex element %d is %g thick across its narrowest face plane, under min_thickness %g"),
+                Index, Width, MinThickness);
+        }
+    }
+    return FString();
+}
+
 // One `auto` rule -> the whole aggregate geometry. Returns false with Result filled by
 // PwModelCollision_Fail when the rule cannot be honoured.
 //
@@ -640,8 +721,49 @@ FPwModelCollisionResult BuildCollision(const FPwModelCollision& CollisionBlock,
     int32 ExplicitCount = 0;
     const FPwOp* FirstAuto = nullptr;
 
+    // `limits` is a rule over the elements, not an element: counted by neither side below.
+    const FPwOp* Limits = nullptr;
     for (const FPwOp& Element : CollisionBlock.Elements)
     {
+        if (Element.OpName != TEXT("limits"))
+        {
+            continue;
+        }
+        if (Limits)
+        {
+            PwModelCollision_Fail(Result, PwModelDiagnosticCodes::PWMODEL_COLLISION_CONFLICT,
+                Element.Line, Element.Column,
+                FString::Printf(TEXT("A collision block takes at most one 'limits' rule; the first is on line %d."),
+                    Limits->Line));
+            return Result;
+        }
+        Limits = &Element;
+    }
+    const double MinThickness = Limits ? PwValueRead::GetNumber(Limits->Params, TEXT("min_thickness"), 2.0) : 0.0;
+    const int32 MaxHullVertices = Limits ? PwValueRead::GetInt(Limits->Params, TEXT("max_hull_vertices"), 64) : 0;
+    const int32 MaxElements = Limits ? PwValueRead::GetInt(Limits->Params, TEXT("max_elements"), 256) : 0;
+    const auto CheckLimits = [&](const FPwOp& Element, const int32 (&Before)[4])
+    {
+        if (!Limits)
+        {
+            return true;
+        }
+        const FString Violation = PwModelCollision_LimitViolation(Result.Geom, Before, MinThickness, MaxHullVertices);
+        if (Violation.IsEmpty())
+        {
+            return true;
+        }
+        PwModelCollision_Fail(Result, PwModelDiagnosticCodes::PWMODEL_COLLISION_LIMIT, Element.Line, Element.Column,
+            FString::Printf(TEXT("'%s' breaks the collision limits (line %d): %s."), *Element.OpName, Limits->Line, *Violation));
+        return false;
+    };
+
+    for (const FPwOp& Element : CollisionBlock.Elements)
+    {
+        if (Element.OpName == TEXT("limits"))
+        {
+            continue;
+        }
         if (Element.OpName == TEXT("auto"))
         {
             ++AutoCount;
@@ -674,6 +796,11 @@ FPwModelCollisionResult BuildCollision(const FPwModelCollision& CollisionBlock,
         {
             return Result;
         }
+        const int32 Nothing[4] = { 0, 0, 0, 0 };
+        if (!CheckLimits(*FirstAuto, Nothing))
+        {
+            return Result;
+        }
     }
 
     // Every element below ACCUMULATES into Result.Geom. `auto` assigns, so it is handled above
@@ -684,6 +811,12 @@ FPwModelCollisionResult BuildCollision(const FPwModelCollision& CollisionBlock,
 
     for (const FPwOp& Element : ExplicitElements)
     {
+        if (Element.OpName == TEXT("limits"))
+        {
+            continue;
+        }
+        const int32 Before[4] = { Result.Geom.BoxElems.Num(), Result.Geom.SphereElems.Num(),
+            Result.Geom.SphylElems.Num(), Result.Geom.ConvexElems.Num() };
         if (Element.OpName == TEXT("box"))
         {
             const FVector Size = PwValueRead::GetVector3(Element.Params, TEXT("size"), FVector::ZeroVector);
@@ -797,9 +930,22 @@ FPwModelCollisionResult BuildCollision(const FPwModelCollision& CollisionBlock,
                     *FString::Join(PwModelOpTable::NamesInContext(EPwModelOpContext::Collision), TEXT(", "))));
             return Result;
         }
+
+        if (!CheckLimits(Element, Before))
+        {
+            return Result;
+        }
     }
 
     Result.ElementsWritten = Result.Geom.GetElementCount();
+
+    if (Limits && Result.ElementsWritten > MaxElements)
+    {
+        PwModelCollision_Fail(Result, PwModelDiagnosticCodes::PWMODEL_COLLISION_LIMIT, Limits->Line, Limits->Column,
+            FString::Printf(TEXT("The collision block produced %d elements, over max_elements %d."),
+                Result.ElementsWritten, MaxElements));
+        return Result;
+    }
 
     if (Result.Trace == ECollisionTraceFlag::CTF_UseComplexAsSimple)
     {
