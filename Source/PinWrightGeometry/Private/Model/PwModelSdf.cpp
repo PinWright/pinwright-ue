@@ -343,6 +343,7 @@ struct FNode
     double TransH = 0.0;           // carve trans_h: the transition covers at most this; the rest is a vertical extension
     bool bRunFeet = false;         // carve run_feet: each template / radius run samples its own foot
     TArray<FVector3d> RimDepth;    // carve rim_depth: (x, y, depth) along the rim
+    FField RimDepthRef;            // carve rim_depth_ref: the level rim_depth counts from (unset: the rim)
 
     // Transition radius from the depth table, linear between rows and clamped at its ends.
     double RadiusAtDepth(double D) const
@@ -482,18 +483,38 @@ const double NoRise = 1.0e12;
 // Rise of a flat with toe runs or z_top above its level Z at distance D outside it. The point takes the run whose
 // select polygon holds its nearest toe point (else the flat's own values); z_top: an S-step up to z_top and no
 // effect beyond the step's width; else up to the base level (radius_top: S-curve; neither: arc, then no effect).
+// Toe points this close outside every run's select polygon still take the nearest run (units; park_geo 2 cm).
+constexpr double RunGap = 2.0;
+
 double PitRise(const FNode& M, double X, double Y, double D, double Z, double Base)
 {
     int32 Run = INDEX_NONE;
     if (D > 0.0 && M.FlatRuns.Num())
     {
         const FVector2d Q = NearestBoundaryPoint(M.Outline, X, Y);
+        double Nearest = RunGap;
         for (int32 K = 0; K < M.FlatRuns.Num() && Run == INDEX_NONE; ++K)
         {
             if (M.FlatRuns[K].Select.Signed(Q.X, Q.Y) > -1.0e-6)
             {
                 Run = K;
             }
+        }
+        // A toe point in a sliver between two runs' select polygons takes the nearest run within
+        // RunGap, so the joint between runs stays crisp instead of growing an unassigned ridge.
+        if (Run == INDEX_NONE)
+        {
+            int32 Best = INDEX_NONE;
+            for (int32 K = 0; K < M.FlatRuns.Num(); ++K)
+            {
+                const double Out = -M.FlatRuns[K].Select.Signed(Q.X, Q.Y);
+                if (Out < Nearest)
+                {
+                    Nearest = Out;
+                    Best = K;
+                }
+            }
+            Run = Best;
         }
     }
     double R = M.StepRadius;
@@ -1023,7 +1044,9 @@ double RimDepthAt(const FCarveCache& C, double S)
         if (S1 <= S0) S1 += C.Length;
         if (Sq < S0) Sq += C.Length;
     }
-    return S1 > S0 ? FMath::Lerp(Ds[I0], Ds[I1], FMath::Clamp((Sq - S0) / (S1 - S0), 0.0, 1.0)) : Ds[I0];
+    // Smoothstep between control points (C1 along the rim): no slope kink in the wall at a control point.
+    const double T = S1 > S0 ? FMath::Clamp((Sq - S0) / (S1 - S0), 0.0, 1.0) : 0.0;
+    return FMath::Lerp(Ds[I0], Ds[I1], T * T * (3.0 - 2.0 * T));
 }
 
 // True where the run's nearest point to (X, Y) is one of its free ends and the point lies past that end: a
@@ -1097,6 +1120,10 @@ bool CarveColumn(const FNode& Node, double X, double Y, int32 I, int32 J, double
         NearestOnOutline(Node, nullptr, X, Y, S, Dist);
         D = RimDepthAt(*Cache, S);
         R = Node.RadiusByDepth.Num() ? Node.RadiusAtDepth(D) : RadiusAt(Node, X, Y, D, PerPoint);
+        if (Node.RimDepthRef.IsSet())
+        {
+            D += C.Rim - Node.RimDepthRef.Eval(X, Y);   // the toe at ref - depth whatever the deck does; radius of the nominal depth
+        }
         A = Ramp(C.U - ArcWidth(D, R, Node.TransH), Handover);
     }
     else if (Node.Foot > 0.0)
@@ -2409,6 +2436,10 @@ struct FBuilder
             {
                 Node.RimDepth.Add(FVector3d(Q));
             }
+            if (CountSlot(Op, TEXT("rim_depth_ref")) > 0 && !ReadField(Op, TEXT("rim_depth_ref"), Node.RimDepthRef))
+            {
+                return false;
+            }
             if (Node.bBank && !(Node.Bank > 0.0 && Node.Bank < 90.0))
             {
                 return Fail(Op, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
@@ -2925,7 +2956,13 @@ FDynamicMesh3 SimplifyBounded(const FDynamicMesh3& Sampled, const TArray<FCellTr
     return Merged;
 }
 
-// Triangle pairs of Mesh that cross or coincide (the health report's definition), as boxes.
+// Triangle pairs of Mesh that cross or coincide (the health report's definition), as boxes, and
+// folds: two triangles across one edge turned back onto each other (normals within 1 degree of
+// opposite), which overlap in their plane. The tree query skips such a pair because it shares the
+// edge, but any later cut through it (set_material filter_outline) separates the two, and the
+// health report then sees the overlap (b18 tile x01_y02).
+// ponytail: a sampled wedge thinner than 1 degree would count as a fold and leave the region
+// unsimplified; none seen at 5 cm voxels (the thinnest sampled wedges are ~6 degrees).
 TArray<FAxisAlignedBox3d> SelfIntersectionBoxes(const FDynamicMesh3& Mesh)
 {
     FDynamicMeshAABBTree3 Tree(&Mesh, true);
@@ -2954,6 +2991,15 @@ TArray<FAxisAlignedBox3d> SelfIntersectionBoxes(const FDynamicMesh3& Mesh)
     for (const MeshIntersection::FPolygonIntersection& Hit : Hits.Polygons)
     {
         Add(Hit.TriangleID[0], Hit.TriangleID[1]);
+    }
+    const double FoldDot = -FMath::Cos(FMath::DegreesToRadians(1.0));
+    for (const int32 E : Mesh.EdgeIndicesItr())
+    {
+        const FIndex2i T = Mesh.GetEdgeT(E);
+        if (T.B != IndexConstants::InvalidID && Mesh.GetTriNormal(T.A).Dot(Mesh.GetTriNormal(T.B)) < FoldDot)
+        {
+            Add(T.A, T.B);
+        }
     }
     return Boxes;
 }
@@ -3045,6 +3091,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
         AppendFieldParams(P, TEXT("rim"), TEXT("Rim height; omitted, the deck height under each point (the top of the last heightfield or prism in this block containing it), and nothing is carved where there is none"));
         AppendFieldParams(P, TEXT("floor"), TEXT("Floor height. Exclusive with depth"));
         AppendFieldParams(P, TEXT("depth"), TEXT("Floor depth below the rim. Exclusive with floor"));
+        AppendFieldParams(P, TEXT("rim_depth_ref"), TEXT("With rim_depth: the level its depths count from (the drawn rim), so the toe sits at this level minus the depth whatever the deck does; the radius stays that of the nominal depth. Omitted, the rim"));
         AppendFieldParams(P, TEXT("radius"), TEXT("Transition radius where the wall turns into the floor; the wall above it is vertical. Where the depth is less than the radius the arc meets the rim directly. Exclusive with radius_outline and bank"));
         P.Add(Param(TEXT("radius_by_depth"), T::PointList2, TEXT(""),
             TEXT("Transition radius from the floor depth under each point: [(depth, radius), ...], linear between rows and held beyond the first and last. Exclusive with radius, radius_outline and bank.")));
@@ -3055,7 +3102,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
         P.Add(Param(TEXT("run_feet"), T::Bool, TEXT("false"),
             TEXT("With foot: each radius wall run reads its own foot depth along its own normal (its own radius or toe) instead of sharing the carve's, so runs of unlike radius keep their own profile down to their own floor.")));
         P.Add(Param(TEXT("rim_depth"), T::PointList3, TEXT(""),
-            TEXT("Depth by rim position [(x, y, depth), ...]: each point is projected on the outline and the depth runs linearly along the outline between them (periodic). Replaces floor/depth for the wall depth; the floor inside is rim minus this depth.")));
+            TEXT("Depth by rim position [(x, y, depth), ...]: each point is projected on the outline and the depth eases between them along the outline (smoothstep, periodic). Replaces floor/depth for the wall depth; the floor inside is rim minus this depth.")));
         FPwModelOpSpec Carve = SdfOp(TEXT("carve"),
             TEXT("Removes a pocket below a rim outline: a pool, bowl, quarter pipe, ditch or channel. The wall profile is a function of the distance inside the outline: vertical extension, then a transition of `radius` into the floor, or a straight `bank`. Its optional block holds `flat` statements that lower the floor to terraces, `raise` statements that lift it (banked mesas, spines, rollers), `mound` statements that add humps (the highest mound wins), and `wall` statements that give runs of the rim their own straight bank."),
             MoveTemp(P));
@@ -3107,7 +3154,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
         }
         {
             TArray<FPwModelParamSpec> T2 = {
-                Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...]: points whose nearest flat-outline point lies inside take this run. The first toe that selects it wins."), true),
+                Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...]: points whose nearest flat-outline point lies inside take this run. The first toe that selects it wins; a point within 2 units outside every select polygon (a sliver between two) takes the nearest one."), true),
                 Param(TEXT("radius"), T::Number, TEXT(""), TEXT("The run's concave radius; omitted, the flat's.")),
                 Param(TEXT("radius_top"), T::Number, TEXT(""), TEXT("The run's convex radius; omitted, the flat's.")),
                 Param(TEXT("flat"), T::Bool, TEXT("false"), TEXT("true: no step on this run; the flat continues up to w_max out from its outline and the floor beyond is not lowered.")),
@@ -3266,6 +3313,7 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
         { TEXT("carve"), { TEXT("radius"), TEXT("radius_outline"), TEXT("radius_by_depth"), TEXT("bank") }, { true, false, false, false }, true },
         { TEXT("flat"), { TEXT("z") }, { true }, true },
         { TEXT("flat"), { TEXT("z_top") }, { true }, false },
+        { TEXT("carve"), { TEXT("rim_depth_ref") }, { true }, false },
         { TEXT("level"), { TEXT("z") }, { true }, true },
         { TEXT("toe"), { TEXT("z_top") }, { true }, false },
         { TEXT("raise"), { TEXT("z") }, { true }, true },

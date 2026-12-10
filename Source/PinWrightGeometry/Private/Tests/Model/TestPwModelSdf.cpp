@@ -1106,6 +1106,21 @@ bool FPwModelSdfFlatToeTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("north: the flat's own radius"), SdfTest_SurfaceZ(Runs, 0, 110), -150.0 - FMath::Sqrt(2400.0), 1.0);
     TestNearlyEqual(TEXT("flat z_top: convex top"), SdfTest_SurfaceZ(Top, 0, 130), -170.0 + FMath::Sqrt(300.0), 1.0);
     TestNearlyEqual(TEXT("flat z_top: past its width the base"), SdfTest_SurfaceZ(Top, 0, 150), -100.0, 1.0);
+
+    // Two runs whose select polygons leave a 0.6 sliver at y = 0: toe points in it take the nearest run
+    // (within 2 units), so the S-step runs straight through instead of the flat's own arc in a ridge.
+    UE::Geometry::FDynamicMesh3 Gap;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(90, -20, 160, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            flat outline=%s z=-200 radius=50\n")
+            TEXT("            toe select=%s radius=20 radius_top=20 z_top=-150\n")
+            TEXT("            toe select=%s radius=20 radius_top=20 z_top=-150\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), *SdfTest_Square(-100, -100, 100, 100),
+            *SdfTest_Square(90, -500, 500, -0.3), *SdfTest_Square(90, 0.3, 500, 500))), Gap))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("sliver between runs: the nearest run's step"), SdfTest_SurfaceZ(Gap, 130, 0), -170.0 + FMath::Sqrt(300.0), 1.0);
     return true;
 }
 
@@ -1208,6 +1223,24 @@ bool FPwModelSdfWallExtrasTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("rim_depth: east wall 100 deep"), SdfTest_SurfaceZ(RimDepth, 275, 0), -50.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
     TestNearlyEqual(TEXT("rim_depth: west wall 60 deep"), SdfTest_SurfaceZ(RimDepth, -275, 0), -10.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
     TestNearlyEqual(TEXT("rim_depth: the floor past the toe"), SdfTest_SurfaceZ(RimDepth, 200, 0), -200.0, 1.0);
+    // Between the control points the depth eases (smoothstep): (150, -300) is 450 of the 1200 from the east
+    // control point to the west one, T = 0.375, so 100 - 40 * 0.316 = 87.3 deep, not the linear 85.
+    UE::Geometry::FDynamicMesh3 RimDepthEase;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(130, -300, 170, -240)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-200 radius=50 rim_depth=[(300, 0, 100), (-300, 0, 60)]\n"), *Pit)), RimDepthEase))
+    {
+        return false;
+    }
+    const double TEase = 0.375 * 0.375 * (3.0 - 2.0 * 0.375);
+    TestNearlyEqual(TEXT("rim_depth: smoothstep between control points"), SdfTest_SurfaceZ(RimDepthEase, 150, -275),
+        -(100.0 - 40.0 * TEase - 50.0) - FMath::Sqrt(2500.0 - 625.0), 1.0);
+    UE::Geometry::FDynamicMesh3 RimDepthRef;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-200 radius=50 rim_depth=[(300, 0, 100), (-300, 0, 60)] rim_depth_ref=-10\n"), *Pit)), RimDepthRef))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("rim_depth_ref: the toe 100 below the ref level -10"), SdfTest_SurfaceZ(RimDepthRef, 275, 0), -60.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
 
     // run_feet: floor rising toward the east wall (-200 + 0.2 x); the east run (radius 30) reads its depth
     // at its own foot 30 in (146) instead of at the carve's 100 (160).
@@ -1247,5 +1280,44 @@ bool FPwModelSdfLevelTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("the ridge capped by the outer level"), SdfTest_SurfaceZ(Mesh, 5, 0), -20.0, 1.0);
     TestNearlyEqual(TEXT("the ridge flank below the cap"), SdfTest_SurfaceZ(Mesh, 50, 0), -50.0, 1.0);
     TestNearlyEqual(TEXT("the inner level's own base"), SdfTest_SurfaceZ(Mesh, 100, 0), -60.0, 1.0);
+    return true;
+}
+
+// reduce leaves no fold: two triangles across one edge turned back onto each other (normals opposite)
+// overlap in their plane, though the crossing check's tree query skips them as neighbours; a later
+// filter_outline cut separates them and the health report flags a self-intersection. The document is
+// skatepark tile x01_y02 cut to the 4 m region where reduce folded a pair on the lattice plane y = 4060.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfReduceNoFoldTest,
+    "PinWright.Model.Sdf.ReduceLeavesNoFold",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfReduceNoFoldTest::RunTest(const FString& Parameters)
+{
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-6220, 3860, -5820, 4260) reduce=0.95"), FString(
+            TEXT("        heightfield z=0\n")
+            TEXT("        prism outline=[(-6229, 3956.4), (-6254.4, 4096.9), (-6253.3, 4161), (-6240, 4245.2), (-6240, 4320), (-5760, 4320), (-5760, 3800), (-6175.9, 3800)] top_plane=(7.6, 0.000683, -0.000396) grow=2 replace=true\n")
+            TEXT("        prism outline=[(-5992.5, 4316.8), (-6022.4, 4265.1), (-6036.1, 4232.3), (-6049.8, 4182.6), (-6054.5, 4139.4), (-6054.4, 4097.4), (-6049.2, 4056.7), (-6041.9, 4030.2), (-6187.5, 3990.1), (-6194.8, 4016.5), (-6199, 4037.6), (-6204.2, 4078.3), (-6205.5, 4097), (-6205.6, 4139), (-6204.7, 4155.7), (-6200, 4198.9), (-6198.2, 4210.9), (-6195.4, 4222.7), (-6181.7, 4272.4), (-6175.5, 4290.5), (-6163.2, 4320), (-5989.9, 4320)] top_plane=(7.6, 0.000683, -0.000396) grow=2 replace=true {\n")
+            TEXT("            raise outline=[(-6071.3, 4022.1), (-6078.6, 4048.6), (-6079.4, 4052.8), (-6084.6, 4093.5), (-6084.9, 4097.3), (-6084.9, 4108.9), (-6054.4, 4108.9), (-6054.4, 4097.4), (-6049.2, 4056.7), (-6041.9, 4030.2)] z_plane=(-2731.342, -0.0728399302, 0.568979609) radius=106.68\n")
+            TEXT("        }\n")
+            TEXT("        carve outline=[(-5948.4, 3869.5), (-5978.3, 3898.1), (-6019.2, 3967.6), (-6036.2, 4009.6), (-6049.2, 4056.7), (-6054.4, 4097.4), (-6054.5, 4139.4), (-6049.8, 4182.6), (-6036.1, 4232.3), (-6022.4, 4265.1), (-5992.5, 4316.8), (-5989.9, 4320), (-5760, 4320), (-5760, 3800), (-5857.9, 3800)] rim_smooth=100 rim_smooth_along=false floor_plane=(7.6, 0.000683, -0.000396) radius=5 foot=5 foot_blur=10 foot_smooth=none run_feet=true floor_above_rim=true cap=2 edge=7.5 {\n")
+            TEXT("            flat outline=[(-4298.5, 3442.6), (-4301.5, 3463.5), (-4311.4, 3482.2), (-4327.2, 3496.4), (-4346.9, 3504.3), (-4368, 3505), (-4388.1, 3498.4), (-4432.9, 3478.4), (-4480, 3464.8), (-4528.5, 3457.9), (-4577.5, 3457.8), (-4626, 3464.6), (-4673.1, 3478.1), (-4717.9, 3498.1), (-4759.5, 3524), (-4790.3, 3542.1), (-4824.1, 3553.9), (-4859.6, 3558.8), (-4895.3, 3556.8), (-4930, 3547.8), (-4981.3, 3532.6), (-5034, 3524), (-5087.5, 3522.2), (-5140.7, 3527.2), (-5190, 3538.2), (-5190, 3570), (-5500, 3570), (-5500, 3300), (-5190, 3300), (-5190, 3401.5), (-5183.8, 3402.7), (-5140.8, 3415), (-5096.5, 3421.6), (-5051.8, 3422.2), (-5007.4, 3416.8), (-4964.2, 3405.6), (-4922.8, 3388.7), (-4437, 3151.7), (-4412.3, 3143.7), (-4386.4, 3143), (-4361.3, 3149.6), (-4339.1, 3163), (-4321.6, 3182.1), (-4310, 3205.3), (-4305.5, 3230.8)] z_plane=(-175.28, 0.000683, -0.000396) radius=228.6\n")
+            TEXT("            flat outline=[(-5773, 3978.9), (-5792.7, 3997.8), (-5807.6, 4020.7), (-5817.1, 4046.3), (-5820.6, 4073.3), (-5818.1, 4100.5), (-5809.5, 4126.5), (-5795.4, 4149.8), (-5776.5, 4169.5), (-5760, 4183.2), (-5760, 3968.9)] z_plane=(-175.28, 0.000683, -0.000396) radius=228.6\n")
+            TEXT("            toe select=[(-5774.8, 3976.5), (-5775.1, 3976.7), (-5794.8, 3995.6), (-5795, 3995.9), (-5795.2, 3996.2), (-5810.1, 4019.1), (-5810.3, 4019.4), (-5810.4, 4019.7), (-5819.9, 4045.3), (-5820, 4045.6), (-5820.1, 4045.9), (-5823.6, 4072.9), (-5823.6, 4073.2), (-5823.6, 4073.6), (-5821.1, 4100.8), (-5821, 4101.1), (-5820.9, 4101.4), (-5812.3, 4127.4), (-5812.2, 4127.8), (-5812.1, 4128.1), (-5798, 4151.4), (-5797.8, 4151.6), (-5797.6, 4151.9), (-5778.7, 4171.6), (-5774.3, 4167.4), (-5793, 4148), (-5806.8, 4125.2), (-5815.1, 4099.9), (-5817.6, 4073.4), (-5814.2, 4047), (-5804.9, 4022.1), (-5790.4, 3999.7), (-5771, 3981.2), (-5760, 3972.7), (-5760, 3965.1)] radius=5 flat=true w_max=230\n")
+            TEXT("            raise outline=[(-6084.9, 4108.9), (-6085, 4139.3), (-6084.8, 4142.7), (-6080.1, 4185.9), (-6079.7, 4188.3), (-6079.2, 4190.7), (-6077.6, 4196.6), (-6048.2, 4188.5), (-6049.8, 4182.6), (-6054.5, 4139.4), (-6054.4, 4108.9)] z_plane=(-344.278, 0.0123713606, 0.113591583) bank=60 radius=213.36 foot=floor\n")
+            TEXT("            raise outline=[(-6071.3, 4022.1), (-6078.6, 4048.6), (-6079.4, 4052.8), (-6084.6, 4093.5), (-6084.9, 4097.3), (-6084.9, 4108.9), (-6054.4, 4108.9), (-6054.4, 4097.4), (-6049.2, 4056.7), (-6041.9, 4030.2)] z_plane=(-2731.342, -0.0728399302, 0.568979609) bank=60 radius=213.36 foot=floor\n")
+            TEXT("        }\n")
+            )), Mesh))
+    {
+        return false;
+    }
+    int32 Folds = 0;
+    for (const int32 E : Mesh.EdgeIndicesItr())
+    {
+        const UE::Geometry::FIndex2i T = Mesh.GetEdgeT(E);
+        Folds += T.B != IndexConstants::InvalidID && Mesh.GetTriNormal(T.A).Dot(Mesh.GetTriNormal(T.B)) < -0.9998 ? 1 : 0;
+    }
+    TestTrue(TEXT("the region reduced"), Mesh.TriangleCount() > 0 && Mesh.TriangleCount() < 20000);
+    TestEqual(TEXT("no edge joins two triangles folded onto each other"), Folds, 0);
     return true;
 }

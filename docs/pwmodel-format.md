@@ -1521,7 +1521,7 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 |---|---|---|
 | `heightfield z…` | everything below the field | union |
 | `prism outline= top… [bottom…] [replace=] [grow=] [{ flat … raise … cradle … mound … }]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
-| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth=] [{ flat … toe … raise … cone … cradle … mound … wall … }]` | the pocket below the rim | removes it |
+| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth= [rim_depth_ref…]] [{ flat … toe … raise … cone … cradle … mound … wall … }]` | the pocket below the rim | removes it |
 | `flat outline= z… radius= [radius_top=] [z_top…]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
 | `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
 | `level z… [with=] [{ flat … toe … raise … cone … cradle … level … }]` (inside `carve`, `prism` or `level`) | a second shaped surface | joins it: the higher (`with=max`) or the lower (`with=min`) |
@@ -1589,7 +1589,8 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   run of the nearest point of the flat's outline (the first `select` polygon holding it), with that
   run's `radius`, `radius_top` and `z_top` (each defaulting to the flat's). `flat=true` gives the run no
   step: the flat carries on `w_max` past its outline and then has no effect (a wall drawn from the rim
-  stands there). Runs meet in a crisp line normal to the toe.
+  stands there). Runs meet in a crisp line normal to the toe; a toe point within 2 units outside every
+  `select` polygon (a sliver left between two) takes the nearest run.
 - `level z… [with=max|min] { … }` is a second surface: its own base field `z` shaped by its own block
   (flat, toe, raise, cone, cradle and nested levels, in the same order), joined to the surface it sits
   in as the higher of the two (`with=max`, a union of the solids under them) or the lower (`with=min`,
@@ -1666,8 +1667,9 @@ runs of unlike radius keep their own profile down to their own floor.
 
 **Depth by rim position and transition height.** `rim_depth=[(x, y, d), …]` sets the wall depth by rim
 position instead of the floor under each point: each point is projected on the outline and the depth
-runs linearly along it between them (periodic), `radius_by_depth` reading it; past the toe the local
-floor carries on. `trans_h=h` caps the transition: where the depth exceeds h the arc covers only h
+eases along it between them (smoothstep, so the wall has no slope kink at a control point; periodic), `radius_by_depth` reading it; past the toe the local
+floor carries on. `rim_depth_ref…` counts those depths from that level (the drawn rim) instead of the rim, so
+the toe sits at ref − d whatever the deck does; the radius stays that of the nominal depth. `trans_h=h` caps the transition: where the depth exceeds h the arc covers only h
 above the floor and the rest is a vertical extension at the rim, so a rim that changes height along a
 wall changes only the extension, and the foot's plan width follows the capped height.
 

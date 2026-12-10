@@ -21,8 +21,11 @@
   Also: `toe` runs after a `flat` (own radius, `z_top` S-step or `flat=true` up to `w_max`) and
   `flat z_top=`; `cone` (elliptic cone with toe fillet and crest arc, or `s_profile=true` hump);
   `cradle lip_off= foot=surface mound_cap= end_deg= inner=shell bowl_flat= mouth_*=`; `wall toe= depth=`
-  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth=`; `level z… with=max|min
+  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearest run for a toe point in a sliver of up to 2 units between select polygons; `level z… with=max|min
   { … }` joins a second shaped surface to a floor or top (nested for max/min trees).
+- Fixed: `sdf reduce=` no longer leaves a fold (two neighbouring triangles turned back onto each other in
+  one plane). Its crossing check skipped the pair as neighbours, and a later `filter_outline` cut then
+  separated them into a self-intersection.
 - Added: `set_material` and `delete_faces` take `filter_outline=[(x, y), ...]`: the mesh is cut
   along the polygon first, so the selection border is the outline itself on any mesh, decimated
   terrain included, and the surface stays watertight.
