@@ -99,23 +99,14 @@ bool FPartTrees::Measure(int32 PartA, int32 PartB, double MaxDistance, FPwModelP
     return true;
 }
 
-FPwModelSection MeasureSection(const FDynamicMesh3& Mesh, TFunctionRef<bool(int32)> Include, double Z)
+TArray<FPlaneCutSegment> CutWithPlane(const FDynamicMesh3& Mesh, TFunctionRef<bool(int32)> Include,
+    const FVector3d& Origin, const FVector3d& Normal)
 {
     // One oriented segment per crossed triangle, from the point on its edge that climbs through
     // the plane to the point on the edge that descends. A welded neighbour walks the shared edge
     // the other way, so its segment starts where this one ends: chaining by edge id recovers the
-    // loops, and the summed shoelace terms give the enclosed area with holes subtracted.
-    struct FSegment
-    {
-        int32 FromEdge;
-        int32 ToEdge;
-        FVector2d From;
-        FVector2d To;
-    };
-    TArray<FSegment> Segments;
-
-    FPwModelSection Section;
-    Section.Z = Z;
+    // polylines (ChainCutSegments).
+    TArray<FPlaneCutSegment> Segments;
     for (const int32 TriangleID : Mesh.TriangleIndicesItr())
     {
         if (!Include(TriangleID))
@@ -129,7 +120,7 @@ FPwModelSection MeasureSection(const FDynamicMesh3& Mesh, TFunctionRef<bool(int3
         for (int32 J = 0; J < 3; ++J)
         {
             V[J] = Mesh.GetVertex(Tri[J]);
-            D[J] = V[J].Z - Z;
+            D[J] = (V[J] - Origin).Dot(Normal);
         }
 
         int32 Up = INDEX_NONE;
@@ -156,35 +147,36 @@ FPwModelSection MeasureSection(const FDynamicMesh3& Mesh, TFunctionRef<bool(int3
         {
             const int32 K = (J + 1) % 3;
             const double T = D[J] / (D[J] - D[K]);
-            const FVector3d P = V[J] + (V[K] - V[J]) * T;
-            return FVector2d(P.X, P.Y);
+            return V[J] + (V[K] - V[J]) * T;
         };
-        Segments.Add({Edges[Up], Edges[Down], Cross(Up), Cross(Down)});
+        Segments.Add({Edges[Up], Edges[Down], TriangleID, Cross(Up), Cross(Down)});
     }
+    return Segments;
+}
 
+TArray<FPlaneCutChain> ChainCutSegments(const TArray<FPlaneCutSegment>& Segments)
+{
     // ponytail: one segment per start edge; a non-manifold edge shared by more than two
     // triangles keeps the first and reports the rest as open chains.
     TMap<int32, int32> ByFromEdge;
     TSet<int32> ToEdges;
-    double SignedArea2 = 0.0;
     for (int32 Index = 0; Index < Segments.Num(); ++Index)
     {
-        const FSegment& Segment = Segments[Index];
-        ByFromEdge.FindOrAdd(Segment.FromEdge, Index);
-        ToEdges.Add(Segment.ToEdge);
-        SignedArea2 += Segment.From.X * Segment.To.Y - Segment.To.X * Segment.From.Y;
-        Section.Perimeter += FVector2d::Distance(Segment.From, Segment.To);
-        Section.Bounds += FVector2D(Segment.From);
-        Section.Bounds += FVector2D(Segment.To);
+        ByFromEdge.FindOrAdd(Segments[Index].FromEdge, Index);
+        ToEdges.Add(Segments[Index].ToEdge);
     }
 
+    TArray<FPlaneCutChain> Chains;
     TArray<bool> Visited;
     Visited.SetNumZeroed(Segments.Num());
-    auto Walk = [&](int32 Start)
+    auto Walk = [&](int32 Start, bool bClosed)
     {
+        FPlaneCutChain& Chain = Chains.AddDefaulted_GetRef();
+        Chain.bClosed = bClosed;
         for (int32 Current = Start; Current != INDEX_NONE && !Visited[Current];)
         {
             Visited[Current] = true;
+            Chain.Segments.Add(Current);
             const int32* Next = ByFromEdge.Find(Segments[Current].ToEdge);
             Current = Next ? *Next : INDEX_NONE;
         }
@@ -194,17 +186,41 @@ FPwModelSection MeasureSection(const FDynamicMesh3& Mesh, TFunctionRef<bool(int3
     {
         if (!Visited[Index] && !ToEdges.Contains(Segments[Index].FromEdge))
         {
-            Walk(Index);
-            ++Section.OpenChains;
+            Walk(Index, false);
         }
     }
     for (int32 Index = 0; Index < Segments.Num(); ++Index)
     {
         if (!Visited[Index])
         {
-            Walk(Index);
-            ++Section.Loops;
+            Walk(Index, true);
         }
+    }
+    return Chains;
+}
+
+FPwModelSection MeasureSection(const FDynamicMesh3& Mesh, TFunctionRef<bool(int32)> Include, double Z)
+{
+    // The summed shoelace terms of the oriented segments give the enclosed area with holes
+    // subtracted.
+    const TArray<FPlaneCutSegment> Segments =
+        CutWithPlane(Mesh, Include, FVector3d(0.0, 0.0, Z), FVector3d::UnitZ());
+
+    FPwModelSection Section;
+    Section.Z = Z;
+    double SignedArea2 = 0.0;
+    for (const FPlaneCutSegment& Segment : Segments)
+    {
+        const FVector2d From(Segment.From.X, Segment.From.Y);
+        const FVector2d To(Segment.To.X, Segment.To.Y);
+        SignedArea2 += From.X * To.Y - To.X * From.Y;
+        Section.Perimeter += FVector2d::Distance(From, To);
+        Section.Bounds += FVector2D(From);
+        Section.Bounds += FVector2D(To);
+    }
+    for (const FPlaneCutChain& Chain : ChainCutSegments(Segments))
+    {
+        ++(Chain.bClosed ? Section.Loops : Section.OpenChains);
     }
 
     Section.Segments = Segments.Num();

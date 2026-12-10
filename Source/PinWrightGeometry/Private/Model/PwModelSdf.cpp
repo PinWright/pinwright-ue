@@ -263,6 +263,8 @@ struct FNode
     TArray<FVector2d> RadiusByDepth; // carve radius_by_depth (depth, radius), ascending depth
     double StepRadius = 0.0;       // flat: rise radius; raise: foot radius; wall: toe fillet
     bool bStepRadius = false;      // raise, wall: radius= was written
+    bool bWallCarve = true;        // wall carve=false: the run carves no wall of its own (its neighbours meet across it)
+    double WallExt = 0.0;          // wall ext: vertical face of this height at the rim before the bank starts
     double RadiusTop = 0.0;        // flat, raise: convex radius into the top of the step
     bool bRadiusTop = false;       // flat: radius_top= was written
     bool bOnFloor = false;         // raise foot=floor: stands on the floor after the flats
@@ -751,12 +753,18 @@ bool CarveColumn(const FNode& Node, double X, double Y, int32 I, int32 J, double
     for (const FRun& Run : Cache->Runs)
     {
         double S, Dist;
+        if (Run.Wall && !Run.Wall->bWallCarve)
+        {
+            continue;   // carve=false: a jog joining two lips; the other runs' walls carry on across it
+        }
         NearestOnOutline(Node, &Run.Segments, X, Y, S, Dist);
         const double Uw = C.U > 0.0 ? Dist : C.U;
         const double Rw = (!Node.Rim.IsSet() && Node.RimSmooth > 0.0) ? ProfileAt(*Cache, S) : C.Rim;
         if (Run.Wall && Run.Wall->bBank)
         {
-            C.Walls.Add({ Uw, Rw, FMath::Max(Rw - C.Floor, 0.0), 0.0, true, Run.Wall->Bank,
+            // ext: the bank starts ext below the rim, so above that the run is air right from the rim (vertical face).
+            const double Rb = Rw - Run.Wall->WallExt;
+            C.Walls.Add({ Uw, Rb, FMath::Max(Rb - C.Floor, 0.0), 0.0, true, Run.Wall->Bank,
                           Run.Wall->bStepRadius ? Run.Wall->StepRadius : 0.0 });
         }
         else
@@ -1720,13 +1728,19 @@ struct FBuilder
                 ChildNode.Bank = GetNumber(Child.Params, TEXT("bank"), 45.0);
                 ChildNode.bStepRadius = HasValue(Child.Params, TEXT("radius"));
                 ChildNode.StepRadius = FMath::Max(GetNumber(Child.Params, TEXT("radius"), 0.0), 0.0);
+                ChildNode.bWallCarve = GetBool(Child.Params, TEXT("carve"), true);
+                ChildNode.WallExt = FMath::Max(GetNumber(Child.Params, TEXT("ext"), 0.0), 0.0);
                 if (ChildNode.bBank && !(ChildNode.Bank > 0.0 && ChildNode.Bank < 90.0))
                 {
                     return Fail(Child, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
                 }
-                if (!ChildNode.bBank && !(ChildNode.StepRadius > 0.0))
+                if (ChildNode.bWallCarve && !ChildNode.bBank && !(ChildNode.StepRadius > 0.0))
                 {
-                    return Fail(Child, TEXT("wall needs bank= (a straight bank) or radius= > 0 (a transition of its own radius)."));
+                    return Fail(Child, TEXT("wall needs bank= (a straight bank), radius= > 0 (a transition of its own radius) or carve=false."));
+                }
+                if (ChildNode.WallExt > 0.0 && !ChildNode.bBank)
+                {
+                    return Fail(Child, TEXT("ext= is the vertical face above a straight bank; it needs bank=."));
                 }
                 if (!ReadOutline(Child, TEXT("select"), ChildNode.Outline))
                 {
@@ -2514,6 +2528,8 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...] choosing rim segments by their midpoint. A segment belongs to the first wall that selects it."), true),
             Param(TEXT("bank"), T::Number, TEXT(""), TEXT("Slope in degrees, 0-90 exclusive. Omitted, the wall is a transition of `radius`.")),
             Param(TEXT("radius"), T::Number, TEXT(""), TEXT("With bank: toe fillet into the floor, tangent to the slope and the floor (omitted, a crease). Without bank: the wall's own transition radius (needed).")),
+            Param(TEXT("ext"), T::Number, TEXT("0"), TEXT("With bank: the bank starts this far below the rim, behind a vertical face of that height at the rim.")),
+            Param(TEXT("carve"), T::Bool, TEXT("true"), TEXT("false: the selected run carves no wall of its own (a short jog joining two lips); the other runs' walls carry on across it. Needs neither bank nor radius.")),
         }));
         Ops.Add(SdfOp(TEXT("mound"),
             TEXT("A cosine-shouldered raise: bump, ridge or mesa. On its own it adds a solid mound on its base (a jump, a hump); inside a carve or prism block it adds to that floor or top."), MoveTemp(P)));

@@ -31,6 +31,32 @@ namespace PwModelAnalysis
         TArray<TUniquePtr<UE::Geometry::FDynamicMeshAABBTree3>> Trees;
     };
 
+    // One triangle's crossing of a plane: From lies on the edge that climbs through the plane
+    // (signed distance along the normal going from negative to non-negative), To on the edge that
+    // descends. A vertex exactly on the plane counts as above it.
+    struct FPlaneCutSegment
+    {
+        int32 FromEdge = INDEX_NONE;
+        int32 ToEdge = INDEX_NONE;
+        int32 TriangleID = INDEX_NONE;
+        FVector3d From = FVector3d::Zero();
+        FVector3d To = FVector3d::Zero();
+    };
+
+    // Cut the triangles Include accepts with the plane through Origin with unit Normal. Shared by
+    // MeasureSection (horizontal) and the vertical ride-surface sections (RideSurface.h).
+    TArray<FPlaneCutSegment> CutWithPlane(const UE::Geometry::FDynamicMesh3& Mesh,
+        TFunctionRef<bool(int32 TriangleID)> Include, const FVector3d& Origin, const FVector3d& Normal);
+
+    // Segment indices in walk order, chained through shared edge ids (welded topology only; two
+    // meshes that merely touch do not chain). Open chains first, then closed loops.
+    struct FPlaneCutChain
+    {
+        TArray<int32> Segments;
+        bool bClosed = false;
+    };
+    TArray<FPlaneCutChain> ChainCutSegments(const TArray<FPlaneCutSegment>& Segments);
+
     // Slice the triangles Include accepts with the plane z = Z. A vertex exactly on the plane
     // counts as above it, so a face lying in the plane contributes nothing and its rim is cut once.
     FPwModelSection MeasureSection(const UE::Geometry::FDynamicMesh3& Mesh,

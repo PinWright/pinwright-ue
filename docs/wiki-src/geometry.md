@@ -367,6 +367,24 @@ a normals check passes on the broken mesh by construction.
 `failOn`; an empty match set is also an **error** so a typo cannot look clean. The full pass rule is
 in `geometry.audit_static_meshes` below.
 
+## Auditing a placed ride surface
+
+A track, ramp or park built from many static-mesh tiles is one surface to whatever drives on it.
+`geometry.audit_ride_surface` reads a set of **placed** actors (by `actors`, Outliner `folder`, `tag`
+and/or `boundsMin`/`boundsMax`) as that one surface and reports seams between meshes (step, gap and
+kink in cm and degrees, with a witness point on each mesh), isolated kinks inside a mesh and bumps or
+kinks along vertical sections, ranked, with an optional top-down heat map PNG. Rolled edges, bank
+toes and other designed features are counted, not reported.
+`geometry.compare_section` cuts the same selection with a vertical plane along a plan line and
+compares the cut against a drawn `(s, z)` profile (deviation, coverage, holes, optional plot).
+
+```js
+call({ path: "geometry.audit_ride_surface", args: { folder: "Track/Tiles", heatmapPath: "Saved/ride.png" } })
+```
+
+Both measure what the physics drives: each mesh's LOD0 triangles as placed. Simple collision
+primitives are not read.
+
 ## See also
 
 - [`level-building`](level-building.md) — massing a level out of these primitives and driving it from re-runnable build scripts.
@@ -1183,6 +1201,107 @@ Every component row reports `componentIndex`, `proximityIslandId`, `triangleCoun
 `alreadySeparatedAtBindPose`, and `suppressed`. Findings are warning-only:
 `failOn: "error"` shows them without making `pass` false, while `failOn: "any"` makes warnings fail
 through the shared audit verdict.
+
+### geometry.audit_ride_surface
+
+Audits a set of **placed** static-mesh actors as ONE drivable surface. Select it with any
+combination of `actors` (labels, names or paths), `folder` (World Outliner folder, sub-folders
+included), `tag` and `boundsMin`/`boundsMax` (world box, actors whose bounds touch it); every given
+selector must hold. There is no whole-level default: a landscape or a sky mesh read as part of the
+surface would bury the report. Each static mesh component, and each instance of an instanced one,
+is one **piece**: its LOD0 source triangles with build settings applied, transformed by the
+component, with coincident boundary edges welded. Read-only and synchronous.
+
+**Drivable** triangles face within `maxSlopeDeg` (default 89.5) of +Z; nothing else takes part, so
+slab side walls and undersides never do. Raise it to 90 or more to include a vertical extension.
+
+**What is a defect and what is design.** A ride surface is full of intended edges: rolled edges,
+fillets, bank toes, copings, deck outlines. The checks report only **isolated** kinks, bumps and
+steps on otherwise smooth surface, and count the rest:
+- A **designed feature** is any place where the surface turns by `featureTurnDeg` (default 20) or
+  more across a short stencil (or one span of it turns twice that), however many facets the turn
+  is spread over. A 7.5 cm rolled edge in six 15 degree facets is one feature, not six creases.
+- A **crease line** is a kink with other crease edges (total length 2.5 x `kinkSpanCm`) between
+  2 and 4.5 x `kinkSpanCm` from it: the kink continues as a line, like a bank toe or a jagged
+  decimated edge along one.
+- A kink within 2 x `kinkSpanCm` of a mesh rim belongs to the rim.
+
+Each check's row in `checks[]` reports `measured`, `flagged` (findings), `flaggedPoints`,
+`designedFeature`, `onCreaseLine`, `nearRim`, `unmeasured` (the stencil left the drivable surface)
+and `excluded`, so a quiet check shows why it is quiet.
+
+**Checks** (all on by default; `checks` / `excludeChecks` pick; an unknown id is an error):
+
+| id | severity | what is measured |
+| --- | --- | --- |
+| `seam` | error | A **rim** is where a mesh's drivable surface ends: an open edge, or a drivable triangle meeting a non-drivable one (a slab side) at more than `featureTurnDeg`. An edge between two drivable triangles is never a rim. Every `seamSampleSpacingCm` along a rim, the surface is cut with the plane through the sample **perpendicular to the rim edge** (so the counterpart is straight across the seam, never beside it at a corner), and the nearest cut point within `seamSearchRadiusCm` is the counterpart. Only drivable triangles facing within `featureTurnDeg` of the rim's **drivable side** (the surface normal `kinkSpanCm` inside the rim, not the rim triangle, which at a bevelled wall top already leans towards the wall below) can answer: a wider turn across a boundary is a designed edge, not a seam. The offset splits into **step** (along the rim triangle's normal, signed, + = the other side is higher), **gap** (across the rim; negative = overlap, never flagged) and **kink** (angle between the normals). Over threshold: step > `maxStepCm`, gap > `maxGapCm`, or a kink that the three-bend rule calls an **isolated kink** with excess > `creaseDeg` (normals at +-h and +-3h across the seam). Two independently tessellated meshes disagree facet by facet at their boundary, and that disagreement is gone a stencil step away, so it is not flagged. When the nearest counterpart is the rim's own mesh: across a wall rim it is the mesh's own surface beyond (a box top over its own ground), which is not a seam; across an open rim it is a seam inside the mesh (`otherPiece` equals `piece`) only when the triangle across is itself on an open edge (two patches meeting). One finding per piece pair, at its worst sample, with `witness`, `witnessOther`, `kinkDeg` and `kinkExcessDeg`. Rims with nothing across them are free edges (`summary.freeRimSamples`). |
+| `crease` | error | Every edge between two drivable triangles with a dihedral above `creaseDeg`/2 is a candidate. The surface normal is read at +-h and +-3h across it (h = `kinkSpanCm`, default 8), giving the bends over [-3h,-h], [-h,h] and [h,3h]. The **excess** is how far the centre bend lies outside the range of the two side bends; above `creaseDeg` (default 12) it is a kink. A facet of a tessellated curve bends like its neighbours and has no excess. Designed features, crease lines and kinks near rims are counted, not reported (above). Flagged points within `clusterRadiusCm` (default 100) of a finding join it. Each finding reports `excessDeg`, `bendDeg`, `bendBeforeDeg`, `bendAfterDeg` and `points`. |
+| `curvature_jump` | warning | Vertical sections along `curvatureLines` (or a grid every `curvatureGridSpacingCm` along X and Y over the surface), joined across meshes whose ends meet within max(`maxGapCm`, `maxStepCm`), are resampled every `curvatureStepCm`. At each point the bend over the `curvatureWindowCm` window centred on it is compared with the windows either side, by the same rule as creases with threshold `curvatureExcessDeg` (default 12). A tangent-continuous change of radius (a flat running into a transition, R1 into R2) keeps the centre bend between its neighbours and never fires; a bump, dip or kink does. A symmetric bump reads about its slope angle as excess (a 3 cm bump over 20 cm, 16.7 degrees, is flagged at the default; a 2 cm one, 11.3 degrees, is not). This check catches what the crease check cannot: smooth bumps and kinks across mesh boundaries. Findings carry `line` and `s` as well. |
+
+**Thresholds have no universal value.** The defaults were tuned on 2026-12-10 against five tiles of a
+decimated, tiled 1:1 skatepark (about 20k triangles per 10 x 10 m tile) so that what remains is
+reviewable: across five tiles they left no crease finding and two curvature findings, where the
+previous dihedral-only rules reported thousands on rolled edges and bank toes. They are starting values;
+pick your own from the vehicle and the tessellation, and every value used is echoed in `settings`.
+
+**Exclusions.** Intended edges the rules above do not recognise go in `excludePolylines`: polylines
+of `[x, y]` points (plan distance) or `[x, y, z]` (3D distance). A seam sample, crease point or
+curvature point within `excludeRadiusCm` of one is counted in its check's `excluded`, never silently
+dropped. Use it for known crisp lines the rules leave in, such as bank tops that bend just under
+`featureTurnDeg`.
+
+**Result.** `pass` follows the shared audit rule: no finding at or above `failOn`, no unrunnable
+row (a mesh that would not read: `RIDE_SURFACE_MESH_UNREADABLE`; a name in `actors` that resolved
+to nothing: `ACTOR_NOT_FOUND`) and no clipped list (`maxFindings`). `findings[]` are ranked by
+`score` (worst measured value over its threshold), each with `rank`, `check`, `code`, `piece`
+`{label, mesh}`, `witness`, `measurements` and a `message`. `checks[]` reports `measured`,
+`flagged` and `excluded` per check, so a check that measured nothing is visible. `selection` echoes
+the matched actors, pieces, triangle counts, actors without a static mesh and the drivable bounds.
+A selection that matches no actor is `NO_ACTORS_MATCHED`; one with no drivable triangle is
+`RIDE_SURFACE_EMPTY`. Both are errors because nothing was measured.
+
+**Heat map.** `heatmapPath` (absolute or project-relative; `.png` is appended when missing) writes a
+top-down hillshade of the drivable surface, `heatmapWidth` pixels wide, with each listed finding as
+a square marker (seam red, crease orange, curvature magenta, larger for a higher score) and the first
+30 ranks numbered. `heatmap` returns `path`, `cmPerPixel` and `worldMin`; pixel (0, 0) is `worldMin`,
+right is +X and down is +Y. Look at it: the numbers say how bad, the picture says where.
+
+### geometry.compare_section
+
+Cuts the same kind of selection as `geometry.audit_ride_surface` (`actors` / `folder` / `tag` /
+bounds, drivable triangles within `maxSlopeDeg`) with the vertical plane through each leg of the
+plan polyline `line` (world cm, at least two points; z ignored) and compares the cut with
+`profile`, a drawn cross-section as `[[s, z], ...]` in `profileUnit` (cm, mm or m). `s` is the
+distance along `line` from its first point and continues across legs. Profile `z` is height above
+`zDatum` (world cm). Read-only and synchronous.
+
+```js
+call({ path: "geometry.compare_section", args: {
+  folder: "Track/Ramps", line: [[0, 500], [600, 500]],
+  profile: [[0, 0], [100, 0], [180, 20], [250, 150]], profileUnit: "cm",
+  plotPath: "Saved/section.png" } })
+```
+
+**Returned.**
+- `polylines[]`: the cut in `(s, z)` cm, runs from different meshes joined where their ends lie
+  within `joinToleranceCm`, each with `sFrom`, `sTo` and the `pieces` it crosses.
+- `deviation`: the reference resampled every `sampleStepCm`. A sample with no cut within
+  `holeDistanceCm` is **uncovered**; `coverage` is covered over all.
+  - `normal`: the distance from each covered sample to the cut, signed + where the cut lies on the
+    reference's upper (left of travel) side.
+  - `vertical`: cut z minus reference z at the same s, using the crossing nearest in z. It is
+    undefined where the cut is vertical or absent at that s, so its `samples` can be fewer.
+  - Each stat reports `samples`, `mean`, `meanAbs`, `p95Abs`, `maxAbs`, `min`, `max`. `worst`
+    gives the largest absolute normal deviation with its `(s, z)` and world point.
+- `holes[]`: runs of uncovered reference samples, `{sFrom, sTo, worldFrom}`. This is where the
+  built surface is missing or far off the drawing.
+- `plot` (with `plotPath`): an equal-scale PNG of cut (white), reference (green) and holes (red
+  bars).
+
+Use `normal` for curved and steep parts such as a quarter pipe's upper wall, where a tiny shift in
+s is a large vertical difference. Unlike the audit, an unresolved actor or an unreadable mesh is an
+**error** (`ACTOR_NOT_FOUND`, `RIDE_SURFACE_MESH_UNREADABLE`): stats over part of the selection
+would look complete.
 
 ### geometry.fill_holes
 

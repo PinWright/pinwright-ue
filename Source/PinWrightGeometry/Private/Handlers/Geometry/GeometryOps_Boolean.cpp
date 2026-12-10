@@ -663,7 +663,8 @@ FOpResult ArrayAlongPath(UDynamicMesh* Target, const FArrayAlongPathParams& Para
 {
     // The frame list is the count, so the same 1..100 bound the other two enforce applies to its
     // length - and for the same reason it runs first and on a fresh result.
-    FOpResult Invalid = ValidateArrayCount(Params.Frames.Num());
+    FOpResult Invalid = (Params.MaxCopies > 100 && Params.Frames.Num() >= 1 && Params.Frames.Num() <= Params.MaxCopies)
+        ? FOpResult::Ok() : ValidateArrayCount(Params.Frames.Num());
     if (!Invalid.bSuccess)
     {
         return Invalid;

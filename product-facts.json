@@ -11,7 +11,7 @@
     "uePreviewVersions":  [
                               "5.9"
                           ],
-    "operations":  1317,
+    "operations":  1319,
     "operationsRounded":  "1,300+",
     "namespaceCount":  68,
     "namespacesRounded":  "60+",
@@ -139,7 +139,7 @@
                        {
                            "slug":  "geometry",
                            "tier":  "core",
-                           "methods":  93
+                           "methods":  95
                        },
                        {
                            "slug":  "image",
@@ -357,7 +357,7 @@
                            "methods":  4
                        }
                    ],
-    "tests":  6058,
+    "tests":  6071,
     "testsRounded":  "6,000+",
     "clientsOneClick":  [
                             "Claude Code",

@@ -657,6 +657,36 @@ bool FPwModelSdfWallRadiusTest::RunTest(const FString& Parameters)
     return true;
 }
 
+// wall carve=false: the selected run carves no wall of its own, so the floor runs out to that rim (the other runs'
+// walls are 300 away); wall ext: a 45 deg bank that starts 40 below the rim behind a vertical face.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfWallCarveExtTest,
+    "PinWright.Model.Sdf.WallCarveFalseAndExtShapeARun",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfWallCarveExtTest::RunTest(const FString& Parameters)
+{
+    auto Body = [](const TCHAR* Wall)
+    {
+        return FString::Printf(
+            TEXT("        heightfield z=0\n")
+            TEXT("        carve outline=%s floor=-150 radius=100 {\n")
+            TEXT("            wall select=%s %s\n")
+            TEXT("        }\n"), *SdfTest_Square(-300, -300, 300, 300), *SdfTest_Square(250, -400, 400, 400), Wall);
+    };
+    const FString Header = TEXT("voxel=5 region=(-400, -400, 400, 400)");
+    UE::Geometry::FDynamicMesh3 NoCarve, Ext;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("carve=false"))), NoCarve)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("bank=45 ext=40"))), Ext))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("carve=false: the floor runs out to the east rim"), SdfTest_SurfaceZ(NoCarve, 280, 0), -150.0, 0.8);
+    TestNearlyEqual(TEXT("carve=false: the west wall keeps its radius profile"), SdfTest_SurfaceZ(NoCarve, -250, 0), -136.60, 1.5);
+    TestNearlyEqual(TEXT("ext: 20 in from the rim, 40 face + 20 of 45 deg bank"), SdfTest_SurfaceZ(Ext, 280, 0), -60.0, 1.0);
+    TestNearlyEqual(TEXT("ext: the bank meets the floor 150 down, 110 in"), SdfTest_SurfaceZ(Ext, 180, 0), -150.0, 0.6);
+    return true;
+}
+
 // foot: the wall's depth is read at its foot. East wall of a square pocket, floor rising toward
 // the wall (-200 + 0.2 x), radius 100: the foot is 100 in, where the floor is 160 down, so 50 in the
 // wall is the profile of a 160-deep wall, not of the 150 under the point.

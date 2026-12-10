@@ -2791,7 +2791,7 @@ REGISTER_RPC_HANDLER("probe.other_file_local", "probe", "s", RPC_NO_PARAMS)
     // code or a request id in that position, not a wire key.
     const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("PinWright"));
     const FString HeaderPath = Plugin.IsValid()
-        ? (Plugin->GetBaseDir() / TEXT("Source/PinWright/Private/Handlers/HandlerContext.h"))
+        ? (Plugin->GetBaseDir() / TEXT("Source/PinWrightRuntime/Public/Handlers/HandlerContext.h"))
         : FString();
     FString HeaderText;
     if (HeaderPath.IsEmpty() || !FFileHelper::LoadFileToString(HeaderText, *HeaderPath))

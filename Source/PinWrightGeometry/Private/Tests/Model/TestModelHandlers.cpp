@@ -414,6 +414,13 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
         }
     }
 
+    // `path=` or `curve=` is an either/or on these two, so neither is published as required
+    // (PwModelParser.cpp, ValidateOp) and the sample writes one, as it does for the sdf groups.
+    if (Context == TEXT("part") && (Name == TEXT("extrude_along_spline") || Name == TEXT("array_along_path")))
+    {
+        Statement += TEXT(" path=[(0, 0, 0, 0, 0, 0), (0, 0, 50, 0, 0, 0), (0, 0, 100, 0, 0, 0)]");
+    }
+
     // The implicit-solid vocabulary (Model/PwModelSdf.h) lives inside an `sdf` block, and each of
     // its field slots is an either/or over four spellings (`z`, `z_plane`, `z_points`, `z_grid`)
     // that no single parameter can publish as `required`. So the sample adds one spelling per

@@ -33,26 +33,26 @@ strings rather than `SendError` literals and so are outside the scan on both cou
 **A callsite is one regex match**, and the constant pattern cannot tell an emit from a
 mention: 13 comparisons (`ErrorCode == ErrorCodes::ERR_*`, recounted 2026-10-02) and the 4
 schema-listing field names in `Handlers/Audio/AudioSynthSchemaHandler.cpp` (2026-08-29 count) are
-counted as callsites here. About 17 of 5731 — the figures are an upper bound on emits, not an
+counted as callsites here. About 17 of 5760 — the figures are an upper bound on emits, not an
 exact one. The scan is also blind in the other direction: a raw code literal passed to a helper
 other than `SendError` is not counted (`EXPRESSION_NOT_FOUND`, passed as an argument to
 `ResolveExpressionOrSendError` in `MaterialAuthoringHandler.cpp`, has no row for that reason).
 
 Counts come from the scan itself, not from the rows below.
 
-- **Unique codes:** 876 — one row each in `## Codes by frequency`.
-- **Total callsites:** 5731 — sum of that table's `Callsites` column.
-- **Handler files:** 343 of the 657 `.cpp`/`.h` files under the 6 roots emit at
+- **Unique codes:** 881 — one row each in `## Codes by frequency`.
+- **Total callsites:** 5760 — sum of that table's `Callsites` column.
+- **Handler files:** 344 of the 660 `.cpp`/`.h` files under the 6 roots emit at
   least one code. Do not sum the `Files` column instead: it is per-code and overlapping
-  (one handler file emits many codes), so it double-counts to 2400.
+  (one handler file emits many codes), so it double-counts to 2410.
 
-Adding the codes only the two tables below carry gives 884 distinct codes file-wide. Quote
+Adding the codes only the two tables below carry gives 889 distinct codes file-wide. Quote
 which of the two figures you mean.
 
 The frequency table and these totals are the scan's output verbatim; no row is appended by hand.
 Codes that need prose go in the two tables above it.
 
-Scanned 2026-12-10 against the working tree on `9d14fc4` (uncommitted batch). Source is edited concurrently;
+Scanned 2026-12-10 against the working tree on `290c7e2` (uncommitted batch). Source is edited concurrently;
 re-run the snippet rather than trusting these totals to the day.
 
 > **Scope widened 2026-08-19; the earlier staleness warning is resolved.** The previous snippet
@@ -116,7 +116,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 
 | Code | Callsites | Files |
 |---|---:|---:|
-| `INVALID_ARGUMENT` | 1140 | 190 |
+| `INVALID_ARGUMENT` | 1159 | 191 |
 | `INVALID_PARAMS` | 284 | 73 |
 | `NOT_FOUND` | 196 | 39 |
 | `ASSET_NOT_FOUND` | 186 | 84 |
@@ -131,8 +131,8 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `OPERATION_FAILED` | 51 | 8 |
 | `SPAWN_FAILED` | 50 | 16 |
 | `CREATION_FAILED` | 48 | 18 |
+| `ACTOR_NOT_FOUND` | 46 | 36 |
 | `INPUT_FAILED` | 45 | 6 |
-| `ACTOR_NOT_FOUND` | 44 | 35 |
 | `PACKAGE_ERROR` | 40 | 13 |
 | `GRAPH_NOT_FOUND` | 39 | 12 |
 | `SEQUENCE_NOT_FOUND` | 39 | 9 |
@@ -182,10 +182,10 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `TOO_MANY_SHOTS` | 13 | 5 |
 | `EDITOR_ACTOR_SUBSYSTEM_MISSING` | 12 | 7 |
 | `GRAPH_UNAVAILABLE` | 12 | 4 |
+| `MEMORY_PRESSURE` | 12 | 6 |
 | `MISSING_PARAMETERS` | 12 | 2 |
 | `SCENE_CAPTURE_FAILED` | 12 | 7 |
 | `UNSUPPORTED_TYPE` | 12 | 6 |
-| `MEMORY_PRESSURE` | 11 | 5 |
 | `MISSING_NAME` | 11 | 3 |
 | `NO_SPLINE` | 11 | 2 |
 | `NO_VIEWPORT` | 11 | 3 |
@@ -262,6 +262,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `TRACK_NOT_FOUND` | 6 | 2 |
 | `VIEWPORT_NOT_AVAILABLE` | 6 | 4 |
 | `WATER_PLUGIN_NOT_AVAILABLE` | 6 | 1 |
+| `WORLD_NOT_AVAILABLE` | 6 | 3 |
 | `ACTOR_SPAWN_FAILED` | 5 | 3 |
 | `AMBIGUOUS_TARGET` | 5 | 1 |
 | `ASSET_WRONG_TYPE` | 5 | 3 |
@@ -300,7 +301,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `STATE_MACHINE_CREATE_FAILED` | 5 | 2 |
 | `SUBSYSTEM_MISSING` | 5 | 4 |
 | `VARIABLE_NOT_FOUND` | 5 | 3 |
-| `WORLD_NOT_AVAILABLE` | 5 | 2 |
 | `ACTOR_HAS_NO_BOUNDS` | 4 | 3 |
 | `ADD_FAILED` | 4 | 4 |
 | `ADD_NODE_FAILED` | 4 | 4 |
@@ -534,6 +534,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `NOTHING_TO_UNDO` | 2 | 2 |
 | `NOT_A_GAMEPLAY_EFFECT` | 2 | 1 |
 | `NOT_IN_PIE` | 2 | 2 |
+| `NO_ACTORS_MATCHED` | 2 | 2 |
 | `NO_BLUEPRINT_EDITOR` | 2 | 1 |
 | `NO_GAME_INSTANCE` | 2 | 1 |
 | `NO_NAVMESH` | 2 | 1 |
@@ -854,7 +855,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `NOT_PERIODIC` | 1 | 1 |
 | `NO_ACTIVE_GAME_WORLD` | 1 | 1 |
 | `NO_ACTIVE_WIDGET` | 1 | 1 |
-| `NO_ACTORS_MATCHED` | 1 | 1 |
 | `NO_AI_CONTROLLER` | 1 | 1 |
 | `NO_BLUEPRINT` | 1 | 1 |
 | `NO_BRAIN_COMPONENT` | 1 | 1 |
@@ -903,6 +903,11 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `RETARGET_INCOMPLETE` | 1 | 1 |
 | `REVERB_NOT_AVAILABLE` | 1 | 1 |
 | `REVERT_REQUIRES_UNLOADED_PACKAGE` | 1 | 1 |
+| `RIDE_SURFACE_CREASE` | 1 | 1 |
+| `RIDE_SURFACE_CURVATURE_JUMP` | 1 | 1 |
+| `RIDE_SURFACE_EMPTY` | 1 | 1 |
+| `RIDE_SURFACE_MESH_UNREADABLE` | 1 | 1 |
+| `RIDE_SURFACE_SEAM` | 1 | 1 |
 | `ROWS_PRESENT_FORCE_REQUIRED` | 1 | 1 |
 | `ROW_EXISTS` | 1 | 1 |
 | `RUNTIME_ONLY_COMMAND` | 1 | 1 |

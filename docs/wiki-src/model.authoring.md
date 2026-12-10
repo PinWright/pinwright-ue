@@ -349,7 +349,7 @@ The stamp is project-relative when the source is under the project directory and
 `sdf` builds one solid from distance statements and meshes it (full reference: `docs/pwmodel-format.md`, **Implicit solids**). A skatepark or any built terrain is a `heightfield`, levels as `prism ... replace=true` in priority order, and pockets as `carve`. What decides the result:
 
 - **Shape the floor or top in the statement's block, not with more statements.** `flat` (terraces, `radius_top=` for S-curve steps), `raise` (banks, spines, rollers; `foot=floor` to stand on the floor after the flats), `cradle` and `mound` modify a carve's floor or a prism's top in a fixed order (flats, raises, cradles, then mounds). A straight bank across a zone is a prism at the toe height holding one `raise path=` at the top height.
-- **Split a rim with `wall select=`**: rim segments whose midpoint is in the polygon become a straight bank (optionally filleted), or with `radius=` and no `bank=` a transition of their own radius; the rest keep the carve's profile. Unlike walls meet in a crisp hip.
+- **Split a rim with `wall select=`**: rim segments whose midpoint is in the polygon become a straight bank (optionally filleted), or with `radius=` and no `bank=` a transition of their own radius, `ext=` puts a vertical face above a bank, and `carve=false` leaves a short jog with no wall of its own (the neighbouring runs meet across it); the rest keep the carve's profile. Unlike walls meet in a crisp hip.
 - **A rim over several deck levels wants `rim_smooth=` and `rim_blend=`.** The first takes the rim from the deck outside, smoothed along the outline; the second fills the deck up to meet it where it is higher, so a coping laid on the rim has concrete under it.
 - **Give visible rims `edge=` of at least 1.5 voxels.** A sharp rim off the lattice axes meshes as a saw-tooth up to half a voxel deep.
 - **`reduce=` is a ceiling, not a target.** No collapse moves the surface more than a tenth of a voxel, so flat ground thins out and walls keep their density. A 10 m tile at 5 cm takes about 2 s.
@@ -391,8 +391,17 @@ part rail {
 - **`array_along_path`'s frame list is the count.** N frames, N copies — a leading `(0, 0, 0, 0, 0, 0)` keeps one where the original stood rather than adding a fourth body at the origin. Same rule as `array_linear`, whose original occupies the first of its `count` positions.
 - **A frame places the accumulated mesh's ORIGIN**, not its centre and not its bounds. A shape authored around its own origin lands where the frame says; one authored with its origin partway up it — a crystal whose foot is 16 below the origin, a post whose base is at z = 0 — lands that far off, and on `array_along_path` that is the difference between copies sitting on a surface and copies buried inside it. Offset the frames by whatever the generator's own `at=` already applied.
 - **Write a long frame list one frame per line.** A list may span lines and each frame stays one tuple on one line. `array_along_path` takes up to 100 frames and the two sweeps up to 4096 (the old 257 ceiling was borrowed from the RPC spline sampler, which this format never calls). Generate the text rather than typing it once it is more than a handful of frames.
+- **Curves: write corners, not frames.** `curve=[(x, y, z, radius), …]` replaces `path=` on all three ops: straight runs between the points, each corner rounded by a tangent arc of `radius` (0 = sharp), sampled to `chord=` (0.5 uu) / `max_angle=` (15°), every frame on the tangent with +Y horizontal. A circle is a `closed=true` square of side `2r` with radius `r` at each corner. `array_along_path spacing=N` puts a copy every N uu of arc length along `curve=` or `path=` (`spacing_mode=start|center|fit`, `ends=false`, `closed=true`, up to 4096 copies), so a curved fence is three statements:
 
-`sweep` with no `path=` falls back to a vertical sweep through the mesh's own bounding box. That fallback used to be flat for the reason above — its own frames pointed across the path rather than along it — and now encloses volume at the same triangle count. A `path=` that is present but shorter than 2 frames is an error rather than a silent fall back to that shape, and `extrude_along_spline` requires `path=` outright — it has no fallback and produces nothing without one.
+    ```
+    array_along_path curve=[(0, 0, 0, 0), (1200, 0, 0, 800), (1200, 1200, 0, 0)] spacing=244 spacing_mode=fit
+    array_along_path curve=[…same…] spacing=11.5 spacing_mode=center ends=false
+    sweep curve=[(0, 0, 173, 0), (1200, 0, 173, 800), (1200, 1200, 173, 0)] profile=[(1.5, 0), (1.5, 4), (-1.5, 4), (-1.5, 0)]
+    ```
+
+    Posts, pickets and rails each go in their own part; the full example and the rules are in `docs/pwmodel-format.md`, section "Curves and spaced placement".
+
+`sweep` with no `path=` falls back to a vertical sweep through the mesh's own bounding box. That fallback used to be flat for the reason above — its own frames pointed across the path rather than along it — and now encloses volume at the same triangle count. A `path=` that is present but shorter than 2 frames is an error rather than a silent fall back to that shape, and `extrude_along_spline` requires `path=` (or `curve=`) outright — it has no fallback and produces nothing without one.
 
 **A swept tapered trunk avoids the seam workaround.** Stacking truncated `cone` ops can approximate it, but seams show; use `revolve` when the shape is a surface of revolution and one profile describes it.
 

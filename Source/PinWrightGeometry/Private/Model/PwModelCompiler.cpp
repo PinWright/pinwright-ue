@@ -5,6 +5,7 @@
 #include "Model/PwModelAnalysis.h"
 #include "Model/PwModelAst.h"
 #include "Model/PwModelCollision.h"
+#include "Model/PwModelCurve.h"
 #include "Model/PwModelParser.h"
 #include "Model/PwModelSdf.h"
 #include "Model/PwModelShapeOps.h"
@@ -440,6 +441,114 @@ GeometryOps::FOpResult ValidatePathFrames(const TArray<FTransform>& Frames, cons
         return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
             FString::Printf(TEXT("'%s' carries %d frames; the authored sweep path is bounded at %d frames"),
                 ParamName, Frames.Num(), MaxAuthoredPathFrames()));
+    }
+    return GeometryOps::FOpResult::Ok();
+}
+
+// `curve=` against `path=` on the three path-driven ops (docs/pwmodel-format.md, "Curves and
+// spaced placement"). Exactly one of the two describes the path; `chord` / `max_angle` sample a
+// curve and would be silently discarded on a frame list, which is taken as written.
+GeometryOps::FOpResult CheckPathSource(const TMap<FString, FPwValue>& Params)
+{
+    if (HasValue(Params, TEXT("path")) && HasValue(Params, TEXT("curve")))
+    {
+        return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
+            TEXT("'path' and 'curve' both describe the path; write one of them"));
+    }
+    if (!HasValue(Params, TEXT("curve")) && (HasValue(Params, TEXT("chord")) || HasValue(Params, TEXT("max_angle"))))
+    {
+        return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
+            TEXT("'chord' and 'max_angle' sample a 'curve='; a 'path=' frame list is taken as written"));
+    }
+    return GeometryOps::FOpResult::Ok();
+}
+
+GeometryOps::FOpResult ReadCurve(const TMap<FString, FPwValue>& Params, bool bClosed, PwModelCurve::FCurve& OutCurve)
+{
+    // Read the tuples directly: GetPointList4 narrows to FLinearColor floats, and a curve's
+    // coordinates are positions in a park, not colours.
+    TArray<FVector4> Points;
+    if (const FPwValue* Value = FindValue(Params, TEXT("curve")))
+    {
+        for (const TArray<double>& Tuple : Value->TupleList)
+        {
+            if (Tuple.Num() >= 4)
+            {
+                Points.Add(FVector4(Tuple[0], Tuple[1], Tuple[2], Tuple[3]));
+            }
+        }
+    }
+    FString Error;
+    if (!PwModelCurve::BuildFromPoints(Points, bClosed, OutCurve, Error))
+    {
+        return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS, Error);
+    }
+    return GeometryOps::FOpResult::Ok();
+}
+
+// `curve=` sampled into the frame list the two sweeps take.
+GeometryOps::FOpResult SampleCurve(const TMap<FString, FPwValue>& Params, bool bClosed, TArray<FTransform>& OutFrames)
+{
+    PwModelCurve::FCurve Curve;
+    GeometryOps::FOpResult Result = ReadCurve(Params, bClosed, Curve);
+    if (!Result.bSuccess)
+    {
+        return Result;
+    }
+    const double Chord = GetNumber(Params, TEXT("chord"), 0.5);
+    const double MaxAngle = GetNumber(Params, TEXT("max_angle"), 15.0);
+    OutFrames = Curve.Sample(Chord, MaxAngle);
+    if (OutFrames.Num() > MaxAuthoredPathFrames())
+    {
+        return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
+            FString::Printf(TEXT("'curve' samples to %d frames at chord=%g max_angle=%g; the sweep path is bounded at %d frames - raise chord or max_angle, or split the curve"),
+                OutFrames.Num(), Chord, MaxAngle, MaxAuthoredPathFrames()));
+    }
+    return GeometryOps::FOpResult::Ok();
+}
+
+// `array_along_path spacing=`: one copy every `spacing` uu of arc length along `curve=` (exact
+// arcs) or `path=` (straight runs between the frames, rotations slerped). Bounded at
+// MaxAuthoredPathFrames copies rather than the 1..100 of an explicit frame list; the array's
+// triangle budget still applies on top.
+GeometryOps::FOpResult SpacedArrayFrames(const TMap<FString, FPwValue>& Params, TArray<FTransform>& OutFrames)
+{
+    const bool bClosed = GetBool(Params, TEXT("closed"), false);
+    PwModelCurve::FCurve Curve;
+    if (HasValue(Params, TEXT("curve")))
+    {
+        GeometryOps::FOpResult Result = ReadCurve(Params, bClosed, Curve);
+        if (!Result.bSuccess)
+        {
+            return Result;
+        }
+    }
+    else
+    {
+        FString Error;
+        if (!PwModelCurve::BuildFromFrames(GetFrameList(Params, TEXT("path")), bClosed, Curve, Error))
+        {
+            return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS, Error);
+        }
+    }
+
+    const FString Mode = GetIdentifier(Params, TEXT("spacing_mode"), TEXT("start"));
+    const PwModelCurve::ESpacingMode SpacingMode =
+        Mode == TEXT("fit") ? PwModelCurve::ESpacingMode::Fit
+        : Mode == TEXT("center") ? PwModelCurve::ESpacingMode::Center
+        : PwModelCurve::ESpacingMode::Start;
+
+    TArray<double> Stations;
+    FString Error;
+    if (!PwModelCurve::SpacedStations(Curve.Length(), GetNumber(Params, TEXT("spacing"), 0.0), SpacingMode,
+            GetBool(Params, TEXT("ends"), true), bClosed, MaxAuthoredPathFrames(), Stations, Error))
+    {
+        return GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS, Error);
+    }
+    OutFrames.Reset(Stations.Num());
+    for (const double Station : Stations)
+    {
+        OutFrames.Add(Curve.Evaluate(Station));
     }
     return GeometryOps::FOpResult::Ok();
 }
@@ -3269,7 +3378,36 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
         // No 2-frame floor here, unlike the two sweeps: one frame is a legitimate single
         // placement of the mesh, and ArrayAlongPath's own ValidateArrayCount rejects zero.
         GeometryOps::FArrayAlongPathParams Params;
-        Params.Frames = GetFrameList(P, TEXT("path"));
+        OutResult = CheckPathSource(P);
+        if (!OutResult.bSuccess)
+        {
+            return true;
+        }
+        if (HasValue(P, TEXT("spacing")))
+        {
+            OutResult = SpacedArrayFrames(P, Params.Frames);
+            if (!OutResult.bSuccess)
+            {
+                return true;
+            }
+            Params.MaxCopies = MaxAuthoredPathFrames();
+        }
+        else
+        {
+            // Without spacing the frames ARE the copies, exactly as written. A curve has no frames
+            // of its own to place at, and the spacing knobs would be silently discarded.
+            for (const TCHAR* SpacingOnly : { TEXT("curve"), TEXT("closed"), TEXT("spacing_mode"), TEXT("ends") })
+            {
+                if (HasValue(P, SpacingOnly))
+                {
+                    OutResult = GeometryOps::FOpResult::Fail(ErrorCodes::ERR_INVALID_PARAMS,
+                        FString::Printf(TEXT("'%s' places copies at a spacing and needs spacing=; without it every path frame is one copy"),
+                            SpacingOnly));
+                    return true;
+                }
+            }
+            Params.Frames = GetFrameList(P, TEXT("path"));
+        }
         OutResult = GeometryOps::ArrayAlongPath(Mesh, Params);
         return true;
     }
@@ -3302,7 +3440,20 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
         // `path=` PRESENT but too short is not - it would take the same fallback silently, which
         // is a different shape from the one the author wrote.
         GeometryOps::FSweepPath Path;
-        if (HasValue(P, TEXT("path")))
+        OutResult = CheckPathSource(P);
+        if (!OutResult.bSuccess)
+        {
+            return true;
+        }
+        if (HasValue(P, TEXT("curve")))
+        {
+            OutResult = SampleCurve(P, Params.bClosed, Path.Samples);
+            if (!OutResult.bSuccess)
+            {
+                return true;
+            }
+        }
+        else if (HasValue(P, TEXT("path")))
         {
             Path.Samples = GetFrameList(P, TEXT("path"));
             OutResult = ValidatePathFrames(Path.Samples, TEXT("path"));
@@ -3337,8 +3488,37 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
             return true;
         }
 
-        const TArray<FTransform> PathSamples = GetFrameList(P, TEXT("path"));
-        OutResult = ValidatePathFrames(PathSamples, TEXT("path"));
+        OutResult = CheckPathSource(P);
+        if (!OutResult.bSuccess)
+        {
+            return true;
+        }
+        TArray<FTransform> PathSamples;
+        if (HasValue(P, TEXT("curve")))
+        {
+            // This op reads open or closed off the path, so a curve closes the same way: its last
+            // point back on its first. The loop is handed over with the first frame repeated,
+            // which is the spelling the op detects.
+            const TArray<TArray<double>>& Points = FindValue(P, TEXT("curve"))->TupleList;
+            const bool bLoop = Points.Num() > 3 && Points[0].Num() >= 3 && Points.Last().Num() >= 3
+                && FVector::Dist(FVector(Points[0][0], Points[0][1], Points[0][2]),
+                                 FVector(Points.Last()[0], Points.Last()[1], Points.Last()[2])) <= 0.01;
+            OutResult = SampleCurve(P, bLoop, PathSamples);
+            if (!OutResult.bSuccess)
+            {
+                return true;
+            }
+            if (bLoop)
+            {
+                const FTransform First = PathSamples[0];   // a copy: Add() refuses its own element
+                PathSamples.Add(First);
+            }
+        }
+        else
+        {
+            PathSamples = GetFrameList(P, TEXT("path"));
+        }
+        OutResult = ValidatePathFrames(PathSamples, HasValue(P, TEXT("curve")) ? TEXT("curve") : TEXT("path"));
         if (!OutResult.bSuccess)
         {
             return true;

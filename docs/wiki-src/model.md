@@ -46,7 +46,7 @@ Treat the asset as **derived**. Editor, `python.execute`, or `geometry.*` edits 
 
 `loft` takes one authored cross-section per path frame (`sections=[[(u, v), …], …]`, a nested list) and stitches them point for point; see `docs/pwmodel-format.md`, section "`loft`". `geometry.loft` is a different operation: it reads profile ACTORS and skins one **circular** ring per profile, sized from that profile's bounding-box extent.
 
-`sweep`, `extrude_along_spline`, and `array_along_path` are in the op table. They take literal frames `path=[(x, y, z, roll, pitch, yaw), …]`; no spline/actor exists, so `steps` does not resample. Without `profile=`, `sweep` and `extrude_along_spline` use a circle sized from the accumulated mesh bounding box, and both APPEND rather than replace.
+`sweep`, `extrude_along_spline`, and `array_along_path` are in the op table. They take literal frames `path=[(x, y, z, roll, pitch, yaw), …]`, or `curve=[(x, y, z, radius), …]` corner points rounded by tangent arcs and sampled to `chord=`; no spline/actor exists, so `steps` does not resample. `array_along_path spacing=` places copies at a fixed arc-length step. Without `profile=`, `sweep` and `extrude_along_spline` use a circle sized from the accumulated mesh bounding box, and both APPEND rather than replace.
 
 Faceted shading uses `split_normals split_angle=0`; there is no `set_per_face_normals` op. See [`model.authoring`](model.authoring.md).
 

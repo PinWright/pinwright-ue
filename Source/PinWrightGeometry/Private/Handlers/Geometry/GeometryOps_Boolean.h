@@ -400,6 +400,11 @@ namespace GeometryOps
         // A frame list has no such relationship to the identity transform, so the original is
         // NOT left in place - see ArrayAlongPath.
         TArray<FTransform> Frames;
+
+        // The copy bound. 100 for an explicit frame list, as the other array verbs; the pwmodel
+        // compiler raises it for `spacing=` placement, which it has already counted and bounded
+        // (a fence's pickets run to hundreds). The triangle budget applies either way.
+        int32 MaxCopies = 100;
     };
 
     // Replaces the mesh with one copy of itself per frame. N frames produce exactly N copies, so

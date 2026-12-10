@@ -146,6 +146,8 @@
   first path frame and U is metres around the profile. The default keeps the normalised UVs.
 - Fixed: `material.compile_mgir` retries a save that was attempted and did not land (up to 3 tries,
   short backoff) before `MGIR_SAVE_FAILED`, and reports `saveAttempts`.
+- Added: `sdf` `wall ext=` (a vertical face above a straight bank) and `wall carve=false` (a run with no wall of its
+  own; the neighbouring runs' walls meet across it).
 - Added: pwmodel `sweep closed=true` sweeps the path as a loop with a welded seam (one watertight
   component, no caps), and works with `uv_world` (V reaches the circumference in metres).
 - Fixed: `asset.save` reported `saveState:"failed"` ("NOT durable", `sizeAfter=-1`) for a level
@@ -159,6 +161,28 @@
 - Fixed: `asset.delete {force: true}` on the current editor world swapped to a new map and dropped
   that world's unsaved changes. A loaded level whose level set is dirty is now refused with
   `UNSAVED_CHANGES` and `dirtyPackages` (also by `level.delete`); `discard: true` deletes anyway.
+- Added: `geometry.audit_ride_surface` audits placed static-mesh actors (selected by actors, Outliner
+  folder, tag or bounds) as one drivable surface. It reports seams between meshes (step, gap and
+  normal kink in cm and degrees, measured straight across the seam against surface facing the
+  rim's drivable side, with a witness point on each mesh; a kink counts only as an isolated kink),
+  isolated kinks inside a mesh and bumps or kinks along vertical sections. Rolled edges,
+  fillets, bank toes and other designed features (a net turn of `featureTurnDeg` over a short
+  stencil) and crease lines are counted, not reported, and a tangent change of radius never fires.
+  Findings are ranked by score, clustered, can be excluded near intended edges
+  (`excludePolylines`), and can be drawn on a top-down heat map PNG.
+- Added: `geometry.compare_section` cuts the same kind of selection with the vertical plane(s)
+  through a plan line and compares the cut with a reference `(s, z)` profile. It returns the cut
+  polylines, vertical and normal deviation stats, coverage, holes and an optional plot PNG.
+- Changed: the `.pwmodel` horizontal `sections` now use a plane cut and chaining code shared with
+  the vertical ride-surface sections (`PwModelAnalysis::CutWithPlane` / `ChainCutSegments`). The
+  results do not change.
+- Added: pwmodel `curve=[(x, y, z, radius), ...]` on `sweep`, `extrude_along_spline` and
+  `array_along_path`: corner points joined by straight runs, each corner rounded by a tangent arc,
+  sampled to `chord=` (default 0.5 uu) and `max_angle=` (default 15 degrees) with frames on the
+  tangent. `path=` documents compile unchanged.
+- Added: pwmodel `array_along_path spacing=` places one copy every N uu of arc length along
+  `curve=` or `path=`, with `spacing_mode=start|center|fit`, `ends=false` and `closed=true`, up to
+  4096 copies (an explicit frame list stays 1-100).
 
 ## 1.1.0
 

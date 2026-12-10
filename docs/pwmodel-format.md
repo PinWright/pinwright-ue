@@ -630,11 +630,11 @@ floor](#segment-counts-below-the-engines-floor), which warn. It is the shipped b
 **vertical fallback path** the op sweeps when `path=` is omitted. One parameter therefore sizes two
 different fallbacks, and a document that supplies `profile=` but no `path=` is using only the second
 of them. `extrude_along_spline`'s `segments` has no such role — that op has no path fallback and
-requires `path=`. **Neither ever resamples an authored `path=`**: the frames are taken as written.
+requires `path=` (or `curve=`). **Neither ever resamples an authored `path=`**: the frames are taken as written.
 
 `sweep` with no `path=` sweeps vertically through the mesh's own bounding box — the fallback
-`geometry.sweep` runs when its spline actor resolves to nothing. `extrude_along_spline` **requires**
-`path=`, because it has no fallback and produces nothing without one. A `path=` that is present but
+`geometry.sweep` runs when its spline actor resolves to nothing (with neither `path=` nor
+`curve=`). `extrude_along_spline` **requires** `path=` or `curve=`, because it has no fallback and produces nothing without one. A `path=` that is present but
 carries fewer than 2 frames is `PWMODEL_OP_FAILED`, not a silent fall back to a shape the document
 does not describe; the ceiling is **4096 frames**. It used to be 257, read out of the RPC verbs'
 256-step spline sampler (`GeometryOps::SplinePathStepCount`), which this front-end never calls:
@@ -647,7 +647,9 @@ one with no `geometry.*` verb behind it (`geometry.duplicate_along_spline` dupli
 never touches mesh data). **The frame list is the count**: N frames produce exactly N copies, so a
 leading `(0, 0, 0, 0, 0, 0)` keeps a copy where the original stood and the original is not
 additionally left in place — the same rule as `array_linear`, whose original occupies the first of
-its `count` positions. 1 to 100 frames.
+its `count` positions. 1 to 100 frames. With `spacing=` the copies are placed along the path at a
+fixed arc-length step instead, up to 4096 of them; see [Curves and spaced
+placement](#curves-and-spaced-placement).
 
 Two things about frames that the parameter description does not say, both found the hard way while
 writing the first example to use the op:
@@ -661,7 +663,87 @@ writing the first example to use the op:
 - **Write a long frame list one frame per line.** A list may span lines (see [Lexical](#lexical));
   each frame is a tuple and stays on one line. `array_along_path` takes up to 100 frames and the
   two sweeps up to 4096, so a real path written on one line is thousands of characters long and
-  undiffable. Past a handful of frames, generate the text rather than typing it.
+  undiffable. Past a handful of frames, generate the text rather than typing it — or write a
+  `curve=` and let the op sample it.
+
+### Curves and spaced placement
+
+`curve=[(x, y, z, radius), …]` is the other way to give the three path-driven ops their path:
+**corner points**, joined by straight runs, with each corner rounded by a tangent arc of that
+radius. `0` keeps a corner sharp, and an open curve's two end points must carry `0` (they have no
+corner). The arcs are exact; a sweep samples them into frames, and spaced placement evaluates them
+directly. `curve=` and `path=` are mutually exclusive, and one of them is required on
+`extrude_along_spline` and `array_along_path` (`PWSRC_MISSING_PARAM` with neither); `sweep` with
+neither still takes its vertical fallback.
+
+```
+# A run with one 3 m bend, rail section 3 x 4 cm at 90 cm: the frames are derived, not written.
+sweep curve=[(0, 0, 90, 0), (600, 0, 90, 300), (600, 600, 90, 0)] profile=[(1.5, -2), (1.5, 2), (-1.5, 2), (-1.5, -2)]
+```
+
+- **Frames follow the tangent.** Each frame's local +X runs along the curve and its +Y stays
+  horizontal (roll 0), so a profile's `u` is across the curve and `v` is up — the orientation
+  every hand-written frame list in this page has to work out per frame. A sharp corner's frame
+  faces the bisector of its two runs.
+- **`chord=` (default 0.5 uu) and `max_angle=` (default 15°) size the sampling.** Each arc is
+  split into the fewest equal steps whose chords stay within `chord` of the true arc and turn no
+  more than `max_angle` each; straight runs take one span. `chord` / `max_angle` on a `path=` are
+  refused — a frame list is taken as written. The sampled frames count against the 4096-frame
+  sweep ceiling, and a curve that samples past it is refused with the numbers to change.
+- **A circle is a closed square.** A square of side `2r` with radius `r` at every corner has
+  runs of zero length left between its arcs, which is a circle of radius `r` about the square's
+  centre: `curve=[(-r, -r, z, r), (r, -r, z, r), (r, r, z, r), (-r, r, z, r)] closed=true`. An arc
+  of a circle centred `c` from angle `a0` to `a1` (under about 120°, split larger ones) is the
+  three points `c + r·dir(a0)`, `c + r / cos((a1 - a0) / 2) · dir((a0 + a1) / 2)` with radius `r`,
+  and `c + r·dir(a1)`.
+- **Closed.** `sweep closed=true` and `array_along_path closed=true` close the curve: the last
+  point runs on to the first, that corner is rounded too, and a last point repeating the first
+  (within 0.01 uu) is dropped. A closed curve **starts where its first corner's arc ends**.
+  `extrude_along_spline` reads it off the curve as it does off a path: a curve whose last point
+  returns to its first is a loop.
+- **Refused, naming the point:** coincident neighbours, a negative radius, a radius on an open
+  curve's end, a rounded corner that doubles straight back, and two corners whose arcs need more
+  of the run between them than it has.
+- **`twist`, `scale_start` / `scale_end` and `scales` still advance per frame**, not per uu: on a
+  curve the frames bunch on the arcs, so a law along a curve with long straight runs is uneven.
+
+**`array_along_path spacing=N`** places one copy every `N` uu of arc length along `curve=` or
+`path=` (straight runs between the frames, rotations interpolated) instead of one per frame. Each
+copy's frame is the curve's tangent frame at its station, so a post or picket authored around its
+own origin faces along the run. Up to **4096** copies (an explicit frame list stays 1-100), and the
+array's triangle budget applies. `spacing_mode=`:
+
+| Mode | Stations along a run of length L |
+|---|---|
+| `start` (default) | `0, N, 2N, …` up to L; the remainder is left at the end |
+| `center` | the same count and step, the remainder split between both ends |
+| `fit` | the fewest equal steps no longer than N, so copies land on both ends (fence posts) |
+
+`ends=false` drops copies that land on the first or last point (pickets between two posts). On a
+`closed=true` loop there are no ends: `start` and `center` coincide, `fit` divides the loop evenly,
+and no copy is doubled at the seam. `curve=` on `array_along_path` requires `spacing=`, and
+`closed`, `spacing_mode` and `ends` without `spacing=` are refused rather than ignored.
+
+```
+# A curved fence run: posts every 2.44 m on both ends, pickets every 11.5 cm between, two rails.
+part posts {
+    box size=(7.6, 7.6, 188) at=(0, 0, 94)
+    array_along_path curve=[(0, 0, 0, 0), (1200, 0, 0, 800), (1200, 1200, 0, 0)] spacing=244 spacing_mode=fit
+}
+part pickets {
+    box size=(1.9, 1.9, 183) at=(0, 0, 91.5)
+    array_along_path curve=[(0, 0, 0, 0), (1200, 0, 0, 800), (1200, 1200, 0, 0)] spacing=11.5 spacing_mode=center ends=false
+}
+part rails {
+    procedural_mesh
+    sweep curve=[(0, 0, 12, 0), (1200, 0, 12, 800), (1200, 1200, 12, 0)] profile=[(1.5, 0), (1.5, 4), (-1.5, 4), (-1.5, 0)] material="Fence"
+    sweep curve=[(0, 0, 173, 0), (1200, 0, 173, 800), (1200, 1200, 173, 0)] profile=[(1.5, 0), (1.5, 4), (-1.5, 4), (-1.5, 0)] material="Fence"
+}
+```
+
+The posts' and pickets' `at=` lifts each box onto the curve's level, because a copy places the
+accumulated mesh's **origin** at its station (above). A per-copy height that follows terrain is
+not available; give the curve points their own `z` for a run that climbs.
 
 ### `loft`
 
@@ -1443,7 +1525,7 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 | `flat outline= z… radius= [radius_top=]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
 | `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
 | `cradle at= radius= open= [shell=] [radius_foot=] [phi=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
-| `wall select= bank= [radius=]` or `wall select= radius=` (inside `carve` only) | a straight bank, or a transition of its own radius, on a run of the rim | its own wall profile |
+| `wall select= bank= [radius=] [ext=]`, `wall select= radius=` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
 | `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
 | `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
 | `union { … }`, `subtract { … }`, `intersection { … }` with `blend=` | the block's own solid, built from empty | union / removal / intersection, smoothed over `blend` |
@@ -1518,7 +1600,9 @@ every `raise` lifts it (the highest wins), then every `cradle` replaces it local
 segment whose midpoint lies inside a `select` polygon (the first that holds it) belongs to that wall,
 which banks straight at `bank` degrees, with an optional toe fillet, down to the floor under each
 point, carved from its own run of the rim; `wall select= radius=` without `bank` instead gives the run
-the carve's transition profile with that constant radius. The remaining segments keep the carve's own
+the carve's transition profile with that constant radius. `ext=e` with `bank` starts the bank `e` below the rim
+behind a vertical face of that height. `carve=false` gives the run no wall of its own (a short jog that only
+joins two lips): the other runs' walls carry on across it. The remaining segments keep the carve's own
 profile. The
 wall solids are combined as a union, so a hip between a bank and a transition wall is a crisp
 intersection.

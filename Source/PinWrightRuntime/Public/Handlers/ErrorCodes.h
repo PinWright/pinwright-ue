@@ -1450,6 +1450,25 @@ namespace ErrorCodes
     inline constexpr TCHAR ERR_RETARGETER_NO_OPS[]                          = TEXT("RETARGETER_NO_OPS");
     inline constexpr TCHAR ERR_REVERB_NOT_AVAILABLE[]                       = TEXT("REVERB_NOT_AVAILABLE");
     inline constexpr TCHAR ERR_REVERT_REQUIRES_UNLOADED_PACKAGE[]           = TEXT("REVERT_REQUIRES_UNLOADED_PACKAGE");
+    // geometry.audit_ride_surface finding: an isolated kink inside one mesh - the bend across an
+    // edge lies outside the range of the bends beside it by more than creaseDeg, away from rims,
+    // designed features (featureTurnDeg) and crease lines.
+    inline constexpr TCHAR ERR_RIDE_SURFACE_CREASE[]                        = TEXT("RIDE_SURFACE_CREASE");
+    // geometry.audit_ride_surface finding: along a vertical section the bend over the window centred
+    // on a point lies outside the range of the windows either side by more than curvatureExcessDeg
+    // (a bump, dip or kink; a tangent change of radius does not fire).
+    inline constexpr TCHAR ERR_RIDE_SURFACE_CURVATURE_JUMP[]                = TEXT("RIDE_SURFACE_CURVATURE_JUMP");
+    // geometry.audit_ride_surface / geometry.compare_section: the selected meshes have no triangle
+    // whose normal is within maxSlopeDeg of +Z, so there is no surface to measure. An RPC error,
+    // because a surface that measured nothing must not read as a clean one.
+    inline constexpr TCHAR ERR_RIDE_SURFACE_EMPTY[]                         = TEXT("RIDE_SURFACE_EMPTY");
+    // geometry.audit_ride_surface unrunnable row: a selected static mesh component's mesh would
+    // not copy into a measurable mesh, so its triangles are absent from every check.
+    inline constexpr TCHAR ERR_RIDE_SURFACE_MESH_UNREADABLE[]               = TEXT("RIDE_SURFACE_MESH_UNREADABLE");
+    // geometry.audit_ride_surface finding: where one mesh's surface boundary meets another mesh,
+    // the step along the normal exceeds maxStepCm, the gap exceeds maxGapCm, or the normals kink
+    // by more than creaseDeg.
+    inline constexpr TCHAR ERR_RIDE_SURFACE_SEAM[]                          = TEXT("RIDE_SURFACE_SEAM");
     inline constexpr TCHAR ERR_RIG_CLASS_NOT_FOUND[]                        = TEXT("RIG_CLASS_NOT_FOUND");
     inline constexpr TCHAR ERR_RIG_STATE_INVALID[]                          = TEXT("RIG_STATE_INVALID");
     inline constexpr TCHAR ERR_ROOT_MISSING[]                               = TEXT("ROOT_MISSING");

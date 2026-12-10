@@ -1250,10 +1250,39 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("angle"), EPwModelParamType::Number, TEXT("360"), TEXT("Total sweep in degrees.")),
     }));
 
+    // `curve=`: the path as corner points with rounding radii, sampled by `chord` / `max_angle`
+    // (PwModelCurve.h). Declared on all three path-driven ops; `path=` and `curve=` are mutually
+    // exclusive, which the compiler refuses (PwModelCompiler.cpp CheckPathSource), and on
+    // extrude_along_spline / array_along_path one of them is required (ValidateOp below).
+    const auto CurveParam = [](const TCHAR* Closing)
+    {
+        return MakeParam(TEXT("curve"), EPwModelParamType::PointList4, TEXT(""),
+            *FString::Printf(TEXT("The path as corner points [(x, y, z, radius), …], part-local, instead of `path=`: straight runs between the points, each corner rounded by a tangent arc of that radius (0 keeps it sharp; an open curve's end points take 0). Frames follow the tangent - local +X along the curve, +Y horizontal - so nothing has to be written per frame. %s A circle is a closed square of side 2r with radius r at every corner."), Closing));
+    };
+    const auto SamplingParams = []()
+    {
+        return TArray<FPwModelParamSpec>{
+            MakeRanged(TEXT("chord"), EPwModelParamType::Number, TEXT("0.5"), 0.001, 1.0e6,
+                TEXT("Chord tolerance for sampling `curve=` arcs into sweep frames, in uu: no sampled span strays further than this from the true arc. `curve=` only.")),
+            MakeRanged(TEXT("max_angle"), EPwModelParamType::Number, TEXT("15"), 0.1, 90.0,
+                TEXT("Largest turn in degrees between two sampled frames of a `curve=` arc, whatever the chord allows. `curve=` only.")),
+        };
+    };
+
     Ops.Add(MakeModifier(TEXT("array_along_path"),
-        TEXT("Merge copies of the accumulated mesh into itself, one at each frame of path. The frame list IS the count - N frames produce exactly N copies, so a leading (0, 0, 0, 0, 0, 0) frame keeps a copy where the original stood, and the original is NOT additionally left in place. That is the same counting rule as array_linear, whose original occupies the first of its `count` positions."), {
-        MakeRequired(TEXT("path"), EPwModelParamType::FrameList,
-            TEXT("Placements [(x, y, z, roll, pitch, yaw), …], part-local. Absolute frames, not offsets between copies. 1 to 100 of them.")),
+        TEXT("Merge copies of the accumulated mesh into itself, one at each frame of path. The frame list IS the count - N frames produce exactly N copies, so a leading (0, 0, 0, 0, 0, 0) frame keeps a copy where the original stood, and the original is NOT additionally left in place. That is the same counting rule as array_linear, whose original occupies the first of its `count` positions. With `spacing=` the copies are placed every `spacing` uu of arc length along `path=` or `curve=` instead, facing along it."), {
+        MakeParam(TEXT("path"), EPwModelParamType::FrameList, TEXT(""),
+            TEXT("Placements [(x, y, z, roll, pitch, yaw), …], part-local. Absolute frames, not offsets between copies. 1 to 100 of them. With `spacing=` they are the path the copies are spaced along instead: straight runs between the frames, rotations interpolated. This or `curve=` is required.")),
+        CurveParam(TEXT("Takes `spacing=`, which it requires.")),
+        MakeRanged(TEXT("spacing"), EPwModelParamType::Number, TEXT(""), 0.01, 1.0e9,
+            TEXT("Place one copy every `spacing` uu of arc length along the path instead of one per frame. Each copy faces along the path (its frame's +X is the tangent). Up to 4096 copies, and the array's triangle budget.")),
+        MakeEnum(TEXT("spacing_mode"), TEXT("start"),
+            TEXT("Where the `spacing=` copies sit. start: 0, s, 2s, … from the first point, the remainder left at the end. center: the same copies with the remainder split between both ends. fit: the fewest equal steps no longer than `spacing`, so copies land on both ends (fence posts). Requires spacing."),
+            TArray<FString>{ TEXT("start"), TEXT("center"), TEXT("fit") }),
+        MakeParam(TEXT("ends"), EPwModelParamType::Bool, TEXT("true"),
+            TEXT("Keep `spacing=` copies that land on the path's first or last point. false drops them - pickets between two posts. No effect on a closed path. Requires spacing.")),
+        MakeParam(TEXT("closed"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("Space the copies round a closed loop: the path runs on from its last point back to its first (a repeated last point is dropped), and no copy is doubled at the seam. Requires spacing.")),
     }));
 
     // ---- Path-driven -------------------------------------------------------------
@@ -1276,7 +1305,8 @@ TArray<FPwModelOpSpec> BuildOpTable()
     FPwModelOpSpec Sweep = MakeModifier(TEXT("sweep"),
         TEXT("Sweep a cross-section along a path and APPEND the result to the accumulated geometry. Without `profile=` the cross-section is a CIRCLE sized from the accumulated mesh's bounding box - the op never traces the mesh's outline. Without `path=` it sweeps vertically through the mesh's own bounding box instead, which is the linear fallback geometry.sweep runs when its spline actor resolves to nothing. The swept surface takes `material=` when written; untagged, it INHERITS the material slot of the geometry it was appended to, and geometry carrying more than one slot has no single answer to inherit, so the op takes the slot most of that geometry is on and warns PWMODEL_MODIFIER_MATERIAL_AMBIGUOUS."), {
         MakeParam(TEXT("path"), EPwModelParamType::FrameList, TEXT(""),
-            TEXT("Path frames [(x, y, z, roll, pitch, yaw), …], part-local. At least 2; omit it entirely for the vertical fallback.")),
+            TEXT("Path frames [(x, y, z, roll, pitch, yaw), …], part-local. At least 2; omit it (and `curve=`) entirely for the vertical fallback.")),
+        CurveParam(TEXT("closed=true closes it into a loop.")),
         MakeParam(TEXT("profile"), EPwModelParamType::PointList2, TEXT(""),
             TEXT("Cross-section [(u, v), …] swept along the path, as an OPEN polygon in the same form revolve takes. At least 3 points. Omitted: the bounding-box circle.")),
         MakeParam(TEXT("steps"), EPwModelParamType::Integer, TEXT("16"),
@@ -1293,13 +1323,15 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("uv_world"), EPwModelParamType::Bool, TEXT("false"),
             TEXT("World-scaled UVs: U = metres around the profile, V = metres of arc length from the first path frame (caps: 1 UV per metre), so a material can repeat something every N metres ALONG the path - coping block seams, lane markings. Default false keeps the engine's normalised UVs (V runs 1 at the first frame to 0 at the last whatever the length), so existing models are unchanged.")),
     });
+    Sweep.Params.Append(SamplingParams());
     AcceptMaterialSlot(Sweep);
     Ops.Add(MoveTemp(Sweep));
 
     FPwModelOpSpec ExtrudeAlongSpline = MakeModifier(TEXT("extrude_along_spline"),
-        TEXT("The same construction as sweep, and there is no fallback: `path=` is required because with no frames the engine call produces nothing at all. OPEN OR CLOSED IS READ OFF THE PATH, not fixed: a path of at least 4 frames whose last frame returns within 0.01 uu of the first is swept as a CLOSED loop - the repeated frame is dropped and the engine wraps the ring itself - and every other path is swept OPEN. `cap` is honoured on an open path and does nothing on a loop, which has no ends; on a returning path the op warns `cap has no effect on a path that returns to its start` rather than leaving it to be discovered. It used to loop unconditionally, which made `cap` unreachable at every path length and ran an open path back from its last frame to its first. The name is the geometry.* verb's; the op needs no spline and no actor. `material=` and the untagged inheritance rule are sweep's, unchanged."), {
-        MakeRequired(TEXT("path"), EPwModelParamType::FrameList,
-            TEXT("Path frames [(x, y, z, roll, pitch, yaw), …], part-local. At least 2.")),
+        TEXT("The same construction as sweep, and there is no fallback: `path=` or `curve=` is required because with no frames the engine call produces nothing at all. OPEN OR CLOSED IS READ OFF THE PATH, not fixed: a path of at least 4 frames whose last frame returns within 0.01 uu of the first is swept as a CLOSED loop - the repeated frame is dropped and the engine wraps the ring itself - and every other path is swept OPEN. `cap` is honoured on an open path and does nothing on a loop, which has no ends; on a returning path the op warns `cap has no effect on a path that returns to its start` rather than leaving it to be discovered. It used to loop unconditionally, which made `cap` unreachable at every path length and ran an open path back from its last frame to its first. The name is the geometry.* verb's; the op needs no spline and no actor. `material=` and the untagged inheritance rule are sweep's, unchanged."), {
+        MakeParam(TEXT("path"), EPwModelParamType::FrameList, TEXT(""),
+            TEXT("Path frames [(x, y, z, roll, pitch, yaw), …], part-local. At least 2. This or `curve=` is required.")),
+        CurveParam(TEXT("Its last point written again on its first closes it into a loop, as `path=` does.")),
         MakeParam(TEXT("profile"), EPwModelParamType::PointList2, TEXT(""),
             TEXT("Cross-section [(u, v), …]. At least 3 points. Omitted: the bounding-box circle.")),
         MakeParam(TEXT("segments"), EPwModelParamType::Integer, TEXT("16"),
@@ -1312,6 +1344,7 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("cap"), EPwModelParamType::Bool, TEXT("true"),
             TEXT("Cap both ends. Honoured on an OPEN path only: a path that returns to its start is swept as a loop, which has no ends, and setting it there warns instead of capping.")),
     });
+    ExtrudeAlongSpline.Params.Append(SamplingParams());
     AcceptMaterialSlot(ExtrudeAlongSpline);
     Ops.Add(MoveTemp(ExtrudeAlongSpline));
 
@@ -2362,6 +2395,17 @@ struct FPwModelParserImpl : public FPwParseCursor
         }
 
         ValidateSourceParams(At, Op.OpName, Spec->Params, Op.Params, Spec->bBoolean);
+
+        // `path=` became optional on these two when `curve=` arrived, and one of the pair is still
+        // what they cannot run without. sweep is not listed: with neither it takes its documented
+        // vertical fallback.
+        if ((Op.OpName == TEXT("extrude_along_spline") || Op.OpName == TEXT("array_along_path"))
+            && !Op.Params.Contains(TEXT("path")) && !Op.Params.Contains(TEXT("curve")))
+        {
+            Error(PwSourceDiagnosticCodes::PWSRC_MISSING_PARAM, At,
+                FString::Printf(TEXT("'%s' needs a path: write path=[(x, y, z, roll, pitch, yaw), …] or curve=[(x, y, z, radius), …]."),
+                    *Op.OpName));
+        }
 
         ValidateAimParams(Op, *Spec, At);
 
