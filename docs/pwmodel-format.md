@@ -1521,14 +1521,14 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 |---|---|---|
 | `heightfield z…` | everything below the field | union |
 | `prism outline= top… [bottom…] [replace=] [grow=] [{ flat … raise … cradle … mound … }]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
-| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth= [rim_depth_ref…]] [{ flat … toe … raise … cone … cradle … mound … wall … }]` | the pocket below the rim | removes it |
+| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth= [rim_depth_ref…]] [{ flat … toe … raise … cone … cradle … level … lift … mound … wall … }]` | the pocket below the rim | removes it |
 | `flat outline= z… radius= [radius_top=] [z_top…]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
 | `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=] [end=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
 | `level z… [with=] [{ flat … toe … raise … cone … cradle … level … }]` (inside `carve`, `prism` or `level`) | a second shaped surface | joins it: the higher (`with=max`) or the lower (`with=min`) |
 | `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=] [fillet=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
-| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=] [fillet=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
+| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=base\|floor\|below] [fillet=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
 | `cradle at= radius= open= [shell=] [radius_foot=] [phi=] [lip_off=] [foot=] [mound_cap=] [mound_all=] [end_deg=] [inner=] [bowl_flat=] [mouth_z_top= mouth_flat= mouth_radius= mouth_radius_top=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
-| `wall select= bank= [radius=] [ext=] [end_cut=]`, `wall select= radius= [toe=] [depth=]` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
+| `wall select= bank= [radius=] [ext=\|knee…] [end_cut=] [rim…]`, `wall select= radius= [toe=] [depth=] [rim…]` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
 | `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
 | `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
 | `union { … }`, `subtract { … }`, `intersection { … }` with `blend=` | the block's own solid, built from empty | union / removal / intersection, smoothed over `blend` |
@@ -1593,14 +1593,19 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   2 units of both `select` polygons) takes the nearer run. `end=e` on a `flat=true` run hands it over to the
   neighbouring toe's rise within e of its free end (scaled by 1 − smoothstep(u / e), u the distance from the
   nearest toe point outside every flat run), so the floor stays C1 across the run's end instead of stepping.
-- `fillet=r` on a `raise`, `cone` or `cradle` joins its own surface G (where it rises above its foot) to the
-  floor so far F with a concave blend instead of the crisp maximum: max(F, G) + h²/4k with
-  h = max(k − |F − G|, 0) and k = min(r·|∇F − ∇G|²/2, r), a curvature radius of about r across the crossing
-  line that vanishes where the surfaces are tangent. k fades in over the first r/10 of G's rise, so the blend
-  starts smoothly at the item's footprint and leaves the joints F already has with the floor alone. Where the
-  crossing runs over a crest (a spine meeting a volcano crest) the blend is capped at the lower of F's and G's
-  highest points within its width, so it never rises above the crests (there the surface is C0, not C1).
-  `fillet=0` (the default) keeps the crisp intersection.
+- `fillet=r` on a `raise`, `cone` or `cradle` rounds the corners where its surface G meets the floor so far
+  F with a rolling ball of radius r: on a grid over the region (cell r/20, at least a quarter voxel) the fill is
+  closing_r(max(F, G)) − max(F, G) wherever the pair's closing exceeds both surfaces' own closings (faded
+  in over r/200 of that excess), so the pair's crossing gets a circular fillet of r while each surface's own
+  concave corners elsewhere (a drawn toe, a pit) stay as drawn, and the fill never rises above
+  the crests that bound it (a closing stays under its surroundings: crossing crests get no spike). For a
+  cradle G is the uncapped shell, so a fillet sweeps from a crest up into the shell; where it adds nothing the
+  mound keeps its caps (the hood owns the shell). `fillet=0` (the default) keeps the crisp intersection. A carve
+  holding fillets needs `floor=`.
+- `lift z… { … }` (carve with `rim_smooth=` only) raises the walls' rim, not the deck: at every rim point the
+  walls take the higher of the smoothed rim and this surface (its base `z` shaped by its own block), so the lower
+  neighbour of a raised wall top is cut from the raised wall's template and its deck runs out to where that
+  surface reaches it; only the raised part ends, in a vertical end face.
 - `level z… [with=max|min] { … }` is a second surface: its own base field `z` shaped by its own block
   (flat, toe, raise, cone, cradle and nested levels, in the same order), joined to the surface it sits
   in as the higher of the two (`with=max`, a union of the solids under them) or the lower (`with=min`,
@@ -1615,7 +1620,7 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   `bank=` alone falls at that slope until it meets the surface; `bank=` with `radius=` stops at the base
   with a toe fillet of that radius; `radius=` / `radius_top=` without `bank` is a roller (concave foot,
   convex crest, S-curve as above). It never lowers the field. `foot=floor` stands a filleted bank or a
-  roller on the field after the flats instead of the base, so a spine between two floor levels has a
+  roller on the field after the flats instead of the base (`foot=below`: after the flats and the earlier raises, so a spine stands on another raise), so a spine between two floor levels has a
   foot on each side and fills no pit beyond its own width. A straight bank across a zone is a `prism`
   at the toe height holding one `raise path=` along the top line (extended past the zone, since the
   distance is to the polyline) at the top height.
@@ -1644,7 +1649,9 @@ the carve's transition profile with that constant radius. `ext=e` with `bank` st
 behind a vertical face of that height, and `end_cut=true` ends a bank on the perpendicular through each
 free end of its run (no cone around the end point). On a radius run `toe=t` anchors the transition's foot
 `t` inside the rim, and `depth=d` gives the run a constant depth below the rim and no solid past its toe
-or its free ends. `carve=false` gives the run no wall of its own (a short jog that only
+or its free ends. `rim…` gives the run its own rim height (a bank whose drawn top is one level while the deck at its ends belongs to a
+higher neighbour); `knee…` with `bank` starts the bank face at that level with a vertical face above it, so a rim
+that steps along the bank changes only the vertical part. `carve=false` gives the run no wall of its own (a short jog that only
 joins two lips): the other runs' walls carry on across it. The remaining segments keep the carve's own
 profile. The
 wall solids are combined as a union, so a hip between a bank and a transition wall is a crisp

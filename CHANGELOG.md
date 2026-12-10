@@ -21,7 +21,7 @@
   Also: `toe` runs after a `flat` (own radius, `z_top` S-step or `flat=true` up to `w_max`) and
   `flat z_top=`; `cone` (elliptic cone with toe fillet and crest arc, or `s_profile=true` hump);
   `cradle lip_off= foot=surface mound_cap= mound_all= end_deg= inner=shell bowl_flat= mouth_*=`; `wall toe= depth=`
-  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearer run for a toe point in a sliver within 2 units of two select polygons, and a `flat=true` toe's `end=` hands it over to the neighbouring rise; `fillet=r` on `raise`, `cone` and `cradle` (a C1 concave blend into the floor so far, capped over crests); `level z… with=max|min
+  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearer run for a toe point in a sliver within 2 units of two select polygons, and a `flat=true` toe's `end=` hands it over to the neighbouring rise; `fillet=r` on `raise`, `cone` and `cradle` (a rolling-ball fillet of radius r into the floor so far: a closing restricted to the pair, so crests get no spike and a cradle's fillet sweeps into its shell); `wall rim… knee…`; raise `foot=below`; `lift z… { … }` in a carve (raises the walls' rim, not the deck); `level z… with=max|min
   { … }` joins a second shaped surface to a floor or top (nested for max/min trees).
 - Fixed: `sdf reduce=` no longer leaves a fold (two neighbouring triangles turned back onto each other in
   one plane). Its crossing check skipped the pair as neighbours, and a later `filter_outline` cut then

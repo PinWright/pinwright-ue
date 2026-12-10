@@ -1346,61 +1346,226 @@ bool FPwModelSdfReduceNoFoldTest::RunTest(const FString& Parameters)
     return true;
 }
 
-// fillet: a spine (roller along x) crossing an S-profile volcano, both cresting at -40 over the origin. The fillet
-// only adds material, rounds the crossing valleys (smaller second differences across them than the crisp
-// intersection) and never lifts the crossing crest itself (the case a gradient-scaled heightfield fillet spiked at).
+// Algebraic circle fit (x - a)^2 + (z - b)^2 = R^2 to points (X, Z): returns R.
+double SdfTest_CircleRadius(const TArray<double>& X, const TArray<double>& Z)
+{
+    // Solve [2x 2z 1] [a b c] = x^2 + z^2 in least squares (normal equations, 3x3).
+    double M[3][4] = {};
+    for (int32 K = 0; K < X.Num(); ++K)
+    {
+        const double Row[3] = { 2.0 * X[K], 2.0 * Z[K], 1.0 };
+        const double Rhs = X[K] * X[K] + Z[K] * Z[K];
+        for (int32 P = 0; P < 3; ++P)
+        {
+            for (int32 Q = 0; Q < 3; ++Q)
+            {
+                M[P][Q] += Row[P] * Row[Q];
+            }
+            M[P][3] += Row[P] * Rhs;
+        }
+    }
+    for (int32 C = 0; C < 3; ++C)
+    {
+        int32 Piv = C;
+        for (int32 P = C + 1; P < 3; ++P)
+        {
+            Piv = FMath::Abs(M[P][C]) > FMath::Abs(M[Piv][C]) ? P : Piv;
+        }
+        for (int32 Q = 0; Q < 4; ++Q)
+        {
+            Swap(M[C][Q], M[Piv][Q]);
+        }
+        for (int32 P = 0; P < 3; ++P)
+        {
+            if (P != C)
+            {
+                const double Fct = M[P][C] / M[C][C];
+                for (int32 Q = 0; Q < 4; ++Q)
+                {
+                    M[P][Q] -= Fct * M[C][Q];
+                }
+            }
+        }
+    }
+    const double A = M[0][3] / M[0][0], B = M[1][3] / M[1][1], Cc = M[2][3] / M[2][2];
+    return FMath::Sqrt(Cc + A * A + B * B);
+}
+
+// fillet: a rolling-ball fillet of radius r between a modifier and the floor so far. Two 45 degree banks meeting
+// at 90 degrees get a circular fillet of exactly r; a spine crossing an S-profile volcano at their crests gets no
+// spike above the crests; a ridge crest beside a cradle's shell gets a sweep of r from the crest up into the shell
+// (the shell above the equator belongs to a hood, so only the fillet rises there); fillet=0 is the crisp union.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFilletTest,
-    "PinWright.Model.Sdf.FilletRoundsCrossingsWithoutSpikes",
+    "PinWright.Model.Sdf.FilletIsARollingBall",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 
 bool FPwModelSdfFilletTest::RunTest(const FString& Parameters)
 {
-    auto Doc = [](const TCHAR* Fillet)
+    const FString Pit = SdfTest_Square(-400, -400, 400, 400);
+    // Two ridges falling at 45 degrees towards each other: a 90 degree valley at x = 0, z = -100.
+    auto Planes = [&](const TCHAR* Fillet)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-80, -20, 80, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-300 radius=20 {\n")
+            TEXT("            raise path=[(-100, -300), (-100, 300)] z=0 bank=45\n")
+            TEXT("            raise path=[(100, -300), (100, 300)] z=0 bank=45 %s\n        }\n"), *Pit, Fillet));
+    };
+    UE::Geometry::FDynamicMesh3 PCrisp, PZero, PFil;
+    if (!SdfTest_Generate(*this, Planes(TEXT("")), PCrisp) || !SdfTest_Generate(*this, Planes(TEXT("fillet=0")), PZero)
+        || !SdfTest_Generate(*this, Planes(TEXT("fillet=60")), PFil))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("fillet=0 is the crisp intersection"), SdfTest_SurfaceZ(PZero, 10, 0), SdfTest_SurfaceZ(PCrisp, 10, 0), 0.01);
+    TestNearlyEqual(TEXT("90 degree valley: the fillet's low point, r (sqrt 2 - 1) above the crease"),
+        SdfTest_SurfaceZ(PFil, 0, 0), -100.0 + 60.0 * (UE_DOUBLE_SQRT_2 - 1.0), 0.8);
+    TestNearlyEqual(TEXT("90 degree valley: the bank past the fillet's tangent point"), SdfTest_SurfaceZ(PFil, 60, 0), -40.0, 0.6);
+    {
+        TArray<double> X, Z;
+        for (int32 K = -34; K <= 34; ++K)
+        {
+            X.Add(K);
+            Z.Add(SdfTest_SurfaceZ(PFil, K, 0));
+        }
+        const double R = SdfTest_CircleRadius(X, Z);
+        TestTrue(FString::Printf(TEXT("90 degree valley: a circular fillet of radius 60 (fit %.2f)"), R), FMath::Abs(R - 60.0) < 0.02 * 60.0);
+    }
+
+    // A spine (roller along x) crossing an S-profile volcano, both cresting at -40 over the origin.
+    auto Cross = [&](const TCHAR* Fillet)
     {
         return SdfTest_Doc(TEXT("voxel=2 region=(-40, -40, 140, 90)"), FString::Printf(
             TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
             TEXT("            raise path=[(-300, 0), (300, 0)] z=-40 radius=40 radius_top=20 foot=floor %s\n")
-            TEXT("            cone at=(0, 0, -40) axes=(1, 1) radius=40 radius_top=40 s_profile=true %s\n        }\n"),
-            *SdfTest_Square(-400, -400, 400, 400), Fillet, Fillet));
+            TEXT("            cone at=(0, 0, -40) axes=(1, 1) radius=40 radius_top=40 s_profile=true %s\n        }\n"), *Pit, Fillet, Fillet));
     };
-    UE::Geometry::FDynamicMesh3 Crisp, Zero, Fil;
-    if (!SdfTest_Generate(*this, Doc(TEXT("")), Crisp) || !SdfTest_Generate(*this, Doc(TEXT("fillet=0")), Zero)
-        || !SdfTest_Generate(*this, Doc(TEXT("fillet=50")), Fil))
+    UE::Geometry::FDynamicMesh3 CCrisp, CFil;
+    if (!SdfTest_Generate(*this, Cross(TEXT("")), CCrisp) || !SdfTest_Generate(*this, Cross(TEXT("fillet=50")), CFil))
     {
         return false;
     }
-    TestNearlyEqual(TEXT("fillet=0 is the crisp intersection"), SdfTest_SurfaceZ(Zero, 60, 40), SdfTest_SurfaceZ(Crisp, 60, 40), 0.01);
-    double MaxCrest = -1.0e9;
-    for (int32 I = -30; I <= 30; I += 5)
+    double MaxCrest = -1.0e9, MinAdd = 1.0e9, MaxAdd = -1.0e9;
+    for (int32 I = -30; I <= 130; I += 5)
     {
-        for (int32 J = -30; J <= 30; J += 5)
+        for (int32 J = -30; J <= 80; J += 5)
         {
-            MaxCrest = FMath::Max(MaxCrest, SdfTest_SurfaceZ(Fil, I, J));
+            const double Zf = SdfTest_SurfaceZ(CFil, I, J);
+            if (FMath::Abs(I) <= 30 && FMath::Abs(J) <= 30)
+            {
+                MaxCrest = FMath::Max(MaxCrest, Zf);
+            }
+            MinAdd = FMath::Min(MinAdd, Zf - SdfTest_SurfaceZ(CCrisp, I, J));
+            MaxAdd = FMath::Max(MaxAdd, Zf - SdfTest_SurfaceZ(CCrisp, I, J));
         }
     }
-    TestTrue(FString::Printf(TEXT("no spike over the crossing crest (highest %.2f, crest -40)"), MaxCrest), MaxCrest <= -40.0 + 0.6);
-    // Along y = 40 the line crosses the valley between the spine flank and the volcano flank.
-    TArray<double> ZC, ZF;
-    double MaxAdd = -1.0e9, MinAdd = 1.0e9;
-    for (int32 X = 20; X <= 130; X += 2)
+    TestTrue(FString::Printf(TEXT("crossing crests: no spike (highest %.2f, crests -40)"), MaxCrest), MaxCrest <= -40.0 + 0.6);
+    TestTrue(FString::Printf(TEXT("crossing crests: the fillet only adds (lowest %.2f)"), MinAdd), MinAdd > -0.6);
+    TestTrue(FString::Printf(TEXT("crossing crests: the valleys are filled (up to %.2f)"), MaxAdd), MaxAdd > 1.0);
+
+    // A roller (crest radius 10) cresting at the equator (-40) 20 from a cradle's shell (outer radius 60): the fillet sweeps from the crest up
+    // into the shell; without it the mound is capped at the equator and the gap dips.
+    auto Shell = [&](const TCHAR* Fillet)
     {
-        ZC.Add(SdfTest_SurfaceZ(Crisp, X, 40));
-        ZF.Add(SdfTest_SurfaceZ(Fil, X, 40));
-        MaxAdd = FMath::Max(MaxAdd, ZF.Last() - ZC.Last());
-        MinAdd = FMath::Min(MinAdd, ZF.Last() - ZC.Last());
-    }
-    auto MaxSecond = [](const TArray<double>& Z)
-    {
-        double M = 0.0;
-        for (int32 K = 1; K + 1 < Z.Num(); ++K)
-        {
-            M = FMath::Max(M, FMath::Abs(Z[K - 1] - 2.0 * Z[K] + Z[K + 1]));
-        }
-        return M;
+        return SdfTest_Doc(TEXT("voxel=2 region=(-110, -20, -40, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            raise path=[(-80, -300), (-80, 300)] z=-40 radius=5 radius_top=10 foot=floor\n")
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=5 mound_cap=true mound_all=true foot=surface %s\n        }\n"),
+            *Pit, Fillet));
     };
-    TestTrue(FString::Printf(TEXT("the fillet fills the valley (up to %.2f)"), MaxAdd), MaxAdd > 0.6);
-    TestTrue(FString::Printf(TEXT("the fillet only adds (lowest %.2f)"), MinAdd), MinAdd > -0.6);
-    TestTrue(FString::Printf(TEXT("the valley is rounded (second difference %.2f, crisp %.2f)"), MaxSecond(ZF), MaxSecond(ZC)),
-        MaxSecond(ZF) < 0.6 * MaxSecond(ZC));
+    UE::Geometry::FDynamicMesh3 SCrisp, SFil;
+    if (!SdfTest_Generate(*this, Shell(TEXT("")), SCrisp) || !SdfTest_Generate(*this, Shell(TEXT("fillet=30")), SFil))
+    {
+        return false;
+    }
+    {
+        TArray<double> X, Z;
+        double Top = -1.0e9;
+        for (int32 K = -79; K <= -61; ++K)
+        {
+            const double Zf = SdfTest_SurfaceZ(SFil, K, 0);
+            Top = FMath::Max(Top, Zf);
+            if (Zf - SdfTest_SurfaceZ(SCrisp, K, 0) > 0.5)
+            {
+                X.Add(K);
+                Z.Add(Zf);
+            }
+        }
+        TestTrue(FString::Printf(TEXT("crest to shell: the fillet rises above the crest into the shell (to %.2f)"), Top), Top > -40.0 + 2.0);
+        const double R = X.Num() >= 5 ? SdfTest_CircleRadius(X, Z) : 0.0;
+        TestTrue(FString::Printf(TEXT("crest to shell: a sweep of radius 30 (fit %.2f over %d points)"), R, X.Num()), FMath::Abs(R - 30.0) < 0.05 * 30.0);
+    }
+    return true;
+}
+
+// wall rim… gives a run its own rim height; wall knee… starts a bank face at a level with a vertical face above it;
+// raise foot=below stands a raise on the floor after the earlier raises.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRunRimKneeBelowTest,
+    "PinWright.Model.Sdf.WallRimKneeAndFootBelow",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRunRimKneeBelowTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=2 region=(200, -20, 300, 20)");
+    const FString Pit = SdfTest_Square(-300, -300, 300, 300);
+    const FString East = SdfTest_Square(250, -400, 400, 400);
+    UE::Geometry::FDynamicMesh3 Rim, Knee;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-150 radius=100 {\n            wall select=%s radius=50 rim=-120\n        }\n"), *Pit, *East)), Rim)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-150 radius=100 {\n            wall select=%s bank=45 knee=-60\n        }\n"), *Pit, *East)), Knee))
+    {
+        return false;
+    }
+    // rim -120: 30 deep, radius 50, so the arc starts at the rim with a plan width of sqrt(50^2 - 20^2).
+    const double W = FMath::Sqrt(2500.0 - 400.0);
+    TestNearlyEqual(TEXT("rim: the run's arc from its own rim"), SdfTest_SurfaceZ(Rim, 280, 0), -100.0 - FMath::Sqrt(2500.0 - FMath::Square(W - 20.0)), 1.0);
+    TestNearlyEqual(TEXT("knee: the bank face starts at -60"), SdfTest_SurfaceZ(Knee, 280, 0), -80.0, 1.0);
+
+    auto Below = [&](const TCHAR* Foot)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-20, -20, 60, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            raise outline=%s z=-50 bank=45 radius=10 foot=floor\n")
+            TEXT("            raise path=[(0, -300), (0, 300)] z=-20 radius=30 radius_top=30 foot=%s\n        }\n"),
+            *Pit, *SdfTest_Square(-200, -200, 200, 200), Foot));
+    };
+    UE::Geometry::FDynamicMesh3 OnBelow, OnFloor;
+    if (!SdfTest_Generate(*this, Below(TEXT("below")), OnBelow) || !SdfTest_Generate(*this, Below(TEXT("floor")), OnFloor))
+    {
+        return false;
+    }
+    // foot=below: the roller stands on the mesa top (-50): 30 high on 30 / 30, plan width 60 sin(60 deg); 30 out it is on
+    // the concave foot. foot=floor: it would stand on -100 and be the mesa top there.
+    const double Wb = 60.0 * FMath::Sin(FMath::Acos(0.5));
+    TestNearlyEqual(TEXT("foot=below: on the earlier raise"), SdfTest_SurfaceZ(OnBelow, 30, 0), -50.0 + 30.0 - FMath::Sqrt(900.0 - FMath::Square(Wb - 30.0)), 1.0);
+    TestNearlyEqual(TEXT("foot=floor: the mesa top there"), SdfTest_SurfaceZ(OnFloor, 30, 0), -50.0, 1.0);
+    return true;
+}
+
+// lift: the walls' rim is the higher of the smoothed rim and the lift surface at the rim point; the deck stays.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfLiftTest,
+    "PinWright.Model.Sdf.LiftRaisesTheWallsRimNotTheDeck",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfLiftTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Lift)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(200, -20, 320, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s rim_smooth=100 floor=-30 radius=100 {\n%s        }\n"),
+            *SdfTest_Square(-300, -300, 300, 300), Lift));
+    };
+    UE::Geometry::FDynamicMesh3 Plain, Lifted;
+    if (!SdfTest_Generate(*this, Doc(TEXT("")), Plain)
+        || !SdfTest_Generate(*this, Doc(*FString::Printf(TEXT("            lift z=-1000 {\n                raise outline=%s z=40 bank=45\n            }\n"),
+            *SdfTest_Square(250, -400, 400, 400))), Lifted))
+    {
+        return false;
+    }
+    // Without the lift the wall is 30 deep (arc of 100 from the rim, plan width sqrt(100^2 - 70^2)); with it 70 deep.
+    const double W0 = FMath::Sqrt(10000.0 - 4900.0), W1 = FMath::Sqrt(10000.0 - 900.0);
+    TestNearlyEqual(TEXT("plain: a 30 deep wall"), SdfTest_SurfaceZ(Plain, 270, 0), 70.0 - FMath::Sqrt(10000.0 - FMath::Square(W0 - 30.0)), 1.0);
+    TestNearlyEqual(TEXT("lift: the wall cut from the lifted rim (70 deep)"), SdfTest_SurfaceZ(Lifted, 270, 0), 70.0 - FMath::Sqrt(10000.0 - FMath::Square(W1 - 30.0)), 1.0);
+    TestNearlyEqual(TEXT("lift: the deck outside stays"), SdfTest_SurfaceZ(Lifted, 310, 0), 0.0, 0.5);
     return true;
 }
