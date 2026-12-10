@@ -1597,7 +1597,8 @@ bool FPwModelSdfZAlongFootDTest::RunTest(const FString& Parameters)
     return true;
 }
 
-// raise late: a roller applied after the cradle, so the cradle's bowl does not cut it; mask: no effect outside the outline.
+// raise late: a roller applied after the cradle's mound and before its bowl carve, so the mound (foot=surface) does not
+// stand on it and the bowl still cuts it; mask: no effect outside the outline.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRaiseLateMaskTest,
     "PinWright.Model.Sdf.RaiseLateAndMask",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -1606,10 +1607,10 @@ bool FPwModelSdfRaiseLateMaskTest::RunTest(const FString& Parameters)
 {
     auto Doc = [](const TCHAR* Extra)
     {
-        return SdfTest_Doc(TEXT("voxel=2 region=(-70, -20, 110, 20)"), FString::Printf(
+        return SdfTest_Doc(TEXT("voxel=2 region=(-80, -20, 110, 20)"), FString::Printf(
             TEXT("        heightfield z=0\n        carve outline=%s floor=-70 radius=20 {\n")
             TEXT("            raise path=[(-200, 0), (200, 0)] z=-50 radius=10 radius_top=10 foot=floor %s\n")
-            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30\n        }\n"),
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30 foot=surface\n        }\n"),
             *SdfTest_Square(-400, -400, 400, 400), Extra));
     };
     UE::Geometry::FDynamicMesh3 Early, Late, Masked;
@@ -1618,9 +1619,12 @@ bool FPwModelSdfRaiseLateMaskTest::RunTest(const FString& Parameters)
     {
         return false;
     }
-    TestNearlyEqual(TEXT("early: the cradle's bowl cuts the roller"), SdfTest_SurfaceZ(Early, -30, 0), -40.0 - FMath::Sqrt(1600.0), 1.0);
-    TestNearlyEqual(TEXT("late: the roller's crest stands in the bowl"), SdfTest_SurfaceZ(Late, -30, 0), -50.0, 1.0);
-    TestNearlyEqual(TEXT("mask: outside it, the bowl"), SdfTest_SurfaceZ(Masked, -30, 0), -40.0 - FMath::Sqrt(1600.0), 1.0);
+    // The mound (Ro 60, foot 30) 65 out: on the roller's crest (-50) when early, on the floor (-70) when late.
+    const double Sin = FMath::Sin(FMath::Acos(1.0 - 70.0 / 90.0));
+    TestNearlyEqual(TEXT("early: the mound stands on the roller"), SdfTest_SurfaceZ(Early, -65, 0), -50.0 + 30.0 - FMath::Sqrt(900.0 - FMath::Square(90.0 * Sin - 65.0)), 1.5);
+    TestNearlyEqual(TEXT("late: the roller's crest past the mound"), SdfTest_SurfaceZ(Late, -65, 0), -50.0, 1.0);
+    TestNearlyEqual(TEXT("late: the bowl still cuts the roller"), SdfTest_SurfaceZ(Late, -30, 0), -40.0 - FMath::Sqrt(1600.0), 1.0);
+    TestNearlyEqual(TEXT("mask: outside it, the mound on the floor"), SdfTest_SurfaceZ(Masked, -65, 0), -70.0 + 30.0 - FMath::Sqrt(900.0 - 625.0), 1.5);
     TestNearlyEqual(TEXT("mask: inside it, the crest"), SdfTest_SurfaceZ(Masked, 100, 0), -50.0, 1.0);
     return true;
 }

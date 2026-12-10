@@ -1632,8 +1632,9 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   the path from its first point of the crest point nearest to the evaluated point (linear, clamped past
   the ends), so a spine rises or falls along its length with the same cross-section; a crest that falls
   to its foot ends the raise with no cap.
-  `late=true` (rollers only) applies the raise after the cones and cradles, standing on the floor after
-  the flats, so a cradle's mound does not stand on it and the cradle's bowl does not cut it.
+  `late=true` (rollers only) stands the raise on the floor after the flats and applies it after the cones
+  and the first cradle's mound, before that cradle's bowl and mouth carves (with no cradle, last), so the
+  mound does not stand on it and the cavity still cuts it.
   `mask=[(x, y), ...]` limits a raise to that outline (a crisp edge where it stands above its
   neighbour); its fillet is shaped on the whole raise and masked with it.
 - `cradle` is a sphere of `radius` centred at `at` whose lip plane passes through the centre facing

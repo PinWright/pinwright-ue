@@ -746,7 +746,9 @@ double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, doub
 }
 
 // A spherical cradle over the floor F (AfterFlats: the floor after the flats).
-double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double F, FUnion Union = MaxUnion)
+// Late: the late rollers, applied after the mound and before the bowl and mouth carves (the first cradle only).
+double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double F, FUnion Union = MaxUnion,
+                  const TFunctionRef<double(double)>* Late = nullptr)
 {
     const FVector2d Off(X - M.CradleAt.X, Y - M.CradleAt.Y);
     const FVector2d& N = M.CradleOpen;
@@ -833,6 +835,10 @@ double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double 
         {
             F = FMath::Max(F, End);
         }
+    }
+    if (Late)
+    {
+        F = (*Late)(F);
     }
     if (bInside && bBack)
     {
@@ -932,6 +938,7 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
     const double AfterFlats = F;
 
     bool bStopped = false;
+    bool bCapturing = false;
     auto Visit = [&](const FNode& M, TFunctionRef<double(double, FUnion)> Over)
     {
         if (bStopped)
@@ -943,7 +950,9 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
             // The modifier alone: standing on the floor after the flats, not on the earlier modifiers (a cradle with
             // foot=surface or a raise with foot=below would otherwise carry them, and the pair's corner with them).
             double G = -TNumericLimits<double>::Max();
+            bCapturing = true;
             Over(AfterFlats, [&G](double A, double B) { G = B; return FMath::Max(A, B); });
+            bCapturing = false;
             *OutItem = G;
         }
         if (&M == StopAt && bBefore)
@@ -969,7 +978,7 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
         {
             F = Over(F, MaxUnion);
         }
-        bStopped = &M == StopAt;
+        bStopped = bStopped || &M == StopAt;   // a stop inside a cradle's late rollers holds
     };
     for (const FNode& M : Mods)
     {
@@ -986,20 +995,58 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
             Visit(M, [&](double Fi, FUnion U) { return ConeOver(M, X, Y, AfterFlats, ZRef, Fi, U); });
         }
     }
+    // late rollers: after the first cradle's mound and before its bowl and mouth carves (no cradle: last), so the mound
+    // does not stand on them and the cavity still cuts them.
+    auto LateRaises = [&]()
+    {
+        for (const FNode& M : Mods)
+        {
+            if (M.Kind == EKind::Raise && M.bLate)
+            {
+                Visit(M, [&](double Fi, FUnion U) { return RaiseOver(M, X, Y, Base, AfterFlats, Fi, U); });
+            }
+        }
+    };
+    bool bLateDone = !Mods.ContainsByPredicate([](const FNode& M) { return M.Kind == EKind::Raise && M.bLate; });
+    double LateStopF = 0.0;
+    bool bLateStop = false;
     for (const FNode& M : Mods)
     {
-        if (M.Kind == EKind::Cradle)
+        if (M.Kind != EKind::Cradle)
+        {
+            continue;
+        }
+        if (bLateDone)
         {
             Visit(M, [&](double Fi, FUnion U) { return CradleOver(M, X, Y, AfterFlats, Fi, U); });
+            continue;
         }
-    }
-    // late rollers: after the cradles, so a cradle's mound does not stand on them and its carves do not cut them.
-    for (const FNode& M : Mods)
-    {
-        if (M.Kind == EKind::Raise && M.bLate)
+        bLateDone = true;
+        auto LateFn = [&](double Fc)
         {
-            Visit(M, [&](double Fi, FUnion U) { return RaiseOver(M, X, Y, Base, AfterFlats, Fi, U); });
-        }
+            if (bCapturing)
+            {
+                return Fc;   // the cradle alone
+            }
+            F = Fc;
+            LateRaises();
+            if (bStopped)
+            {
+                bLateStop = true;
+                LateStopF = F;
+            }
+            return F;
+        };
+        const TFunctionRef<double(double)> Late = LateFn;
+        Visit(M, [&](double Fi, FUnion U) { return CradleOver(M, X, Y, AfterFlats, Fi, U, &Late); });
+    }
+    if (bLateStop)
+    {
+        return LateStopF;
+    }
+    if (!bLateDone)
+    {
+        LateRaises();
     }
     if (bStopped)
     {
@@ -3797,7 +3844,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
                 Param(TEXT("radius_top"), T::Number, TEXT("0"),
                     TEXT("Roller only: the convex radius at its crest, tangent to the concave foot (a vertical between them when the height exceeds both radii).")),
                 Param(TEXT("z_along"), T::PointList2, TEXT(""), TEXT("With path: the crest height by distance along the path from its first point, [(u, z), ...], linear between rows and held past the ends, taken at the path point nearest the evaluated point; replaces z. Every cross-section keeps its profile, and a crest that falls to its foot ends the raise with no end cap.")),
-                Param(TEXT("late"), T::Bool, TEXT("false"), TEXT("Roller only: applied after the cones and cradles, standing on the floor after the flats, so a cradle's mound does not stand on it (they meet in a crisp crease, or its own fillet) and the cradle's carves do not cut it (use mask to keep it out of a bowl).")),
+                Param(TEXT("late"), T::Bool, TEXT("false"), TEXT("Roller only: stands on the floor after the flats and is applied after the cones and the first cradle's mound, before that cradle's bowl and mouth carves (no cradle: last), so the mound does not stand on it (they meet in a crisp crease, or its own fillet) and the cavity still cuts it.")),
                 Param(TEXT("mask"), T::PointList2, TEXT(""), TEXT("An outline [(x, y), ...]: the raise has no effect outside it (a crisp edge where it stands above its neighbour). A fillet is shaped on the whole raise and then masked too.")),
                 Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Rounds the corners where this surface meets the floor so far with a rolling ball of this radius (a closing restricted to the pair, so the floor's and the item's own corners stay and crests get no spike); a cradle sweeps into its uncapped shell. 0 keeps the crisp intersection.")),
             };
