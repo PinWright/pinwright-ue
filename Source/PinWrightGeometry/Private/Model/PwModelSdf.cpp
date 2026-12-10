@@ -333,6 +333,11 @@ struct FNode
     FField WallRim;                // wall rim…: this run's rim height instead of the carve's
     FField WallKnee;               // wall knee… (bank): the bank face starts at this level, a vertical face above it
     bool bBelow = false;           // raise foot=below: stands on the floor after the flats and the earlier raises
+    TArray<FVector2d> ZAlong;      // raise z_along: crest height (u, z) by distance u along the path, ascending u
+    bool bLate = false;            // raise late (roller): applied after the cones and cradles, standing on the floor after the flats
+    FOutline RaiseMask;            // raise mask: no effect outside this outline (empty: everywhere)
+    double ConeFootD = -1.0;       // cone foot_d (s_profile): the foot lands this far from the apex (< 0: off)
+    TArray<FVector2d> ConeFootDByH;   // cone foot_d_by_height: (H, d), ascending H, linear and clamped
     bool bWallEndCut = false;      // wall end_cut: a bank adds nothing past the free ends of its run
     bool bLevelMin = false;        // level with=min: the parent surface is the lower of itself and this level
     double RadiusTop = 0.0;        // flat, raise: convex radius into the top of the step
@@ -657,6 +662,48 @@ double PitRise(const FNode& M, double X, double Y, double D, double Z, double Ba
 using FUnion = TFunctionRef<double(double, double)>;
 double MaxUnion(double A, double B) { return FMath::Max(A, B); }
 
+// Piecewise linear in X over sorted (X, Y) rows, clamped past the ends.
+double InterpRows(const TArray<FVector2d>& Rows, double X)
+{
+    if (Rows.Num() == 0)
+    {
+        return 0.0;
+    }
+    if (X <= Rows[0].X)
+    {
+        return Rows[0].Y;
+    }
+    for (int32 I = 1; I < Rows.Num(); ++I)
+    {
+        if (X <= Rows[I].X)
+        {
+            const double Span = Rows[I].X - Rows[I - 1].X;
+            return Span > 0.0 ? FMath::Lerp(Rows[I - 1].Y, Rows[I].Y, (X - Rows[I - 1].X) / Span) : Rows[I].Y;
+        }
+    }
+    return Rows.Last().Y;
+}
+
+// Distance along a polyline from its first vertex to its point nearest (X, Y).
+double PathArcAt(const TArray<FVector2d>& P, double X, double Y)
+{
+    double Best = TNumericLimits<double>::Max(), Arc = 0.0, At = 0.0;
+    for (int32 I = 0; I + 1 < P.Num(); ++I)
+    {
+        const FVector2d E = P[I + 1] - P[I];
+        const double L2 = E.SquaredLength(), L = FMath::Sqrt(L2);
+        const double T = L2 > 0.0 ? FMath::Clamp(((X - P[I].X) * E.X + (Y - P[I].Y) * E.Y) / L2, 0.0, 1.0) : 0.0;
+        const double D2 = FMath::Square(X - (P[I].X + T * E.X)) + FMath::Square(Y - (P[I].Y + T * E.Y));
+        if (D2 < Best)
+        {
+            Best = D2;
+            At = Arc + T * L;
+        }
+        Arc += L;
+    }
+    return At;
+}
+
 double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, double F, FUnion Union = MaxUnion)
 {
     const FVector3d& Apex = M.ConeApex;
@@ -672,9 +719,19 @@ double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, doub
     if (M.bConeSProfile)
     {
         const double H = FMath::Max(Apex.Z - Bf, 0.0);
-        const double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
+        double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
+        double Rf = M.StepRadius;
+        if (M.ConeFootD >= 0.0 || M.ConeFootDByH.Num())
+        {
+            // foot_d: the foot lands on the drawn toe circle at d from the apex, whatever the floor's depth: the crest keeps
+            // radius_top and the concave foot becomes (d^2 + H^2) / 2H - radius_top (at least a thousandth of the crest).
+            const double Df = M.ConeFootDByH.Num() ? InterpRows(M.ConeFootDByH, H) : M.ConeFootD;
+            const double Hs = FMath::Max(H, 1.0e-6);
+            RS = FMath::Max((Df * Df + Hs * Hs) / (2.0 * Hs), M.RadiusTop + 1.0e-3 * FMath::Max(M.RadiusTop, 1.0));
+            Rf = RS - M.RadiusTop;
+        }
         const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
-        return Union(F, Bf + SRise(W - D, H, M.StepRadius, M.RadiusTop));
+        return Union(F, Bf + SRise(W - D, H, Rf, M.RadiusTop));
     }
     const double H0 = FMath::Max(Apex.Z - ZRef, 1.0e-4);
     const double Al = FMath::Atan2(H0, Bb);
@@ -814,7 +871,8 @@ double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double 
 double RaiseOver(const FNode& M, double X, double Y, double Base, double AfterFlats, double F, FUnion Union = MaxUnion)
 {
     const double D = M.MoundDistance(X, Y);
-    const double Z = M.Z.Eval(X, Y);
+    // z_along: the crest height of the path's nearest point, by its distance along the path.
+    const double Z = M.ZAlong.Num() ? InterpRows(M.ZAlong, PathArcAt(M.Path, X, Y)) : M.Z.Eval(X, Y);
     // foot=floor: a filleted bank or roller stands on the floor after the flats, so a spine
     // between two floor levels gets its own foot on each side and fills no pit beyond it.
     const double Foot = M.bBelow ? F : (M.bOnFloor ? AfterFlats : Base);
@@ -893,6 +951,11 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
             bStopped = true;
             return;
         }
+        if (M.RaiseMask.P.Num() && !(M.RaiseMask.Signed(X, Y) > 0.0))
+        {
+            bStopped = &M == StopAt;    // mask: no effect outside it (a crisp edge where the raise stands above its neighbour)
+            return;
+        }
         double Close = 0.0, Weight = 0.0;
         if (bFillets && M.Fillet > 0.0 && M.FilletGrid.IsValid() && M.FilletGrid->Eval(X, Y, Close, Weight))
         {
@@ -910,7 +973,7 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
     };
     for (const FNode& M : Mods)
     {
-        if (M.Kind == EKind::Raise)
+        if (M.Kind == EKind::Raise && !M.bLate)
         {
             Visit(M, [&](double Fi, FUnion U) { return RaiseOver(M, X, Y, Base, AfterFlats, Fi, U); });
         }
@@ -928,6 +991,14 @@ double ModifiedHeightImpl(const TArray<FNode>& Mods, double X, double Y, double 
         if (M.Kind == EKind::Cradle)
         {
             Visit(M, [&](double Fi, FUnion U) { return CradleOver(M, X, Y, AfterFlats, Fi, U); });
+        }
+    }
+    // late rollers: after the cradles, so a cradle's mound does not stand on them and its carves do not cut them.
+    for (const FNode& M : Mods)
+    {
+        if (M.Kind == EKind::Raise && M.bLate)
+        {
+            Visit(M, [&](double Fi, FUnion U) { return RaiseOver(M, X, Y, Base, AfterFlats, Fi, U); });
         }
     }
     if (bStopped)
@@ -1034,11 +1105,13 @@ void PrepareFillets(TArray<FNode>& Mods, TFunctionRef<double(double, double)> Ba
             PrepareFillets(M.Children, [Level](double X, double Y) { return Level->Z.Eval(X, Y); }, L);
         }
     }
-    for (const EKind Kind : { EKind::Raise, EKind::Cone, EKind::Cradle })
+    // In evaluation order (each grid reads the floor so far through the earlier items' grids): raises, cones, cradles, late raises.
+    for (int32 Phase = 0; Phase < 4; ++Phase)
     {
+        const EKind Kind = Phase == 1 ? EKind::Cone : Phase == 2 ? EKind::Cradle : EKind::Raise;
         for (FNode& M : Mods)
         {
-            if (M.Kind != Kind || !(M.Fillet > 0.0))
+            if (M.Kind != Kind || (Kind == EKind::Raise && M.bLate != (Phase == 3)) || !(M.Fillet > 0.0))
             {
                 continue;
             }
@@ -2685,6 +2758,16 @@ struct FBuilder
                 ChildNode.bConeZRef = HasValue(Child.Params, TEXT("zref"));
                 ChildNode.ConeZRef = GetNumber(Child.Params, TEXT("zref"), 0.0);
                 ChildNode.bConeSProfile = GetBool(Child.Params, TEXT("s_profile"), false);
+                ChildNode.ConeFootD = HasValue(Child.Params, TEXT("foot_d")) ? FMath::Max(GetNumber(Child.Params, TEXT("foot_d"), 0.0), 0.0) : -1.0;
+                for (const FVector2D& Row : GetPointList2(Child.Params, TEXT("foot_d_by_height")))
+                {
+                    ChildNode.ConeFootDByH.Add(FVector2d(Row));
+                }
+                ChildNode.ConeFootDByH.Sort([](const FVector2d& A, const FVector2d& B) { return A.X < B.X; });
+                if ((ChildNode.ConeFootD >= 0.0 || ChildNode.ConeFootDByH.Num()) && !ChildNode.bConeSProfile)
+                {
+                    return Fail(Child, TEXT("foot_d= and foot_d_by_height= place an S-profile foot; they need s_profile=true."));
+                }
                 ChildNode.Fillet = FMath::Max(GetNumber(Child.Params, TEXT("fillet"), 0.0), 0.0);
                 if (!(ChildNode.ConeAxes.X > 0.0 && ChildNode.ConeAxes.Y > 0.0 && ChildNode.ConeBack > 0.0))
                 {
@@ -2735,7 +2818,30 @@ struct FBuilder
                         return false;
                     }
                 }
-                if (!ReadField(Child, TEXT("z"), ChildNode.Z))
+                for (const FVector2D& Row : GetPointList2(Child.Params, TEXT("z_along")))
+                {
+                    ChildNode.ZAlong.Add(FVector2d(Row));
+                }
+                ChildNode.ZAlong.Sort([](const FVector2d& A, const FVector2d& B) { return A.X < B.X; });
+                if (ChildNode.ZAlong.Num() && ChildNode.MoundShape != FNode::EMoundShape::Path)
+                {
+                    return Fail(Child, TEXT("z_along= gives the crest height along a path; it needs path=."));
+                }
+                if (ChildNode.ZAlong.IsEmpty() && !ReadField(Child, TEXT("z"), ChildNode.Z))
+                {
+                    return false;
+                }
+                ChildNode.bLate = GetBool(Child.Params, TEXT("late"), false);
+                if (ChildNode.bLate)
+                {
+                    if (ChildNode.bBank)
+                    {
+                        return Fail(Child, TEXT("late=true is for rollers (radius= / radius_top=, no bank=)."));
+                    }
+                    ChildNode.bOnFloor = true;     // a late roller stands on the floor after the flats
+                    ChildNode.bBelow = false;
+                }
+                if (HasValue(Child.Params, TEXT("mask")) && !ReadOutline(Child, TEXT("mask"), ChildNode.RaiseMask))
                 {
                     return false;
                 }
@@ -3690,7 +3796,10 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
                     TEXT("With bank: the toe fillet into the base. Without bank: a roller, the concave radius at its foot on the base.")),
                 Param(TEXT("radius_top"), T::Number, TEXT("0"),
                     TEXT("Roller only: the convex radius at its crest, tangent to the concave foot (a vertical between them when the height exceeds both radii).")),
-                Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
+                Param(TEXT("z_along"), T::PointList2, TEXT(""), TEXT("With path: the crest height by distance along the path from its first point, [(u, z), ...], linear between rows and held past the ends, taken at the path point nearest the evaluated point; replaces z. Every cross-section keeps its profile, and a crest that falls to its foot ends the raise with no end cap.")),
+                Param(TEXT("late"), T::Bool, TEXT("false"), TEXT("Roller only: applied after the cones and cradles, standing on the floor after the flats, so a cradle's mound does not stand on it (they meet in a crisp crease, or its own fillet) and the cradle's carves do not cut it (use mask to keep it out of a bowl).")),
+                Param(TEXT("mask"), T::PointList2, TEXT(""), TEXT("An outline [(x, y), ...]: the raise has no effect outside it (a crisp edge where it stands above its neighbour). A fillet is shaped on the whole raise and then masked too.")),
+                Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Rounds the corners where this surface meets the floor so far with a rolling ball of this radius (a closing restricted to the pair, so the floor's and the item's own corners stay and crests get no spike); a cradle sweeps into its uncapped shell. 0 keeps the crisp intersection.")),
             };
             {
                 FPwModelParamSpec Foot = Param(TEXT("foot"), T::Enum, TEXT("base"),
@@ -3745,7 +3854,9 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("radius_top"), T::Number, TEXT("0"), TEXT("Crest arc, ending on the straight flank (s_profile: the convex crest).")),
             Param(TEXT("zref"), T::Number, TEXT(""), TEXT("Height where the plan section is the (a, b) ellipse, setting the flank slope; omitted, the block's base under the apex.")),
             Param(TEXT("s_profile"), T::Bool, TEXT("false"), TEXT("An S-profile hump of radius and radius_top from the floor up to the apex height, its crest clamped flat at the apex.")),
-            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
+            Param(TEXT("foot_d"), T::Number, TEXT(""), TEXT("With s_profile: the foot lands at this plan distance from the apex over any floor depth H: the crest keeps radius_top and the concave foot becomes (d^2 + H^2) / 2H - radius_top (radius is then unused).")),
+            Param(TEXT("foot_d_by_height"), T::PointList2, TEXT(""), TEXT("With s_profile: foot_d by the apex's height above the local floor, [(H, d), ...], linear between rows and held past the ends.")),
+            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Rounds the corners where this surface meets the floor so far with a rolling ball of this radius (a closing restricted to the pair, so the floor's and the item's own corners stay and crests get no spike); a cradle sweeps into its uncapped shell. 0 keeps the crisp intersection.")),
         }));
         Ops.Add(SdfOp(TEXT("cradle"),
             TEXT("Inside a carve or prism block, after flat and raise: a spherical cradle. Behind the lip plane through `at` (facing `open`) the floor inside the plan circle of `radius` is the lower inner hemisphere, and outside it a mound of revolution rises from the floor (concave `radius_foot`) to the outer sphere (`radius` + `shell`) as its crest; in front of the plane the inner sphere is carved below the floor, opening the pit to it. An overhanging shell (hood) is a separate solid."), {
@@ -3758,7 +3869,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("lip_off"), T::Number, TEXT("0"), TEXT("The lip plane lies this far behind the centre (against open).")),
             Param(TEXT("foot"), T::Enum, TEXT("floor"), TEXT("What the mound stands on: floor (the floor after flats) or surface (the floor so far, cones included)."), false, { TEXT("floor"), TEXT("surface") }),
             Param(TEXT("mound_cap"), T::Bool, TEXT("false"), TEXT("Behind the lip the mound stops at the sphere's equator height: no outer-sphere face above it (a hood owns it).")),
-            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
+            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Rounds the corners where this surface meets the floor so far with a rolling ball of this radius (a closing restricted to the pair, so the floor's and the item's own corners stay and crests get no spike); a cradle sweeps into its uncapped shell. 0 keeps the crisp intersection.")),
             Param(TEXT("mound_all"), T::Bool, TEXT("false"), TEXT("The mound goes all round (no back wedge, no end_deg banks); in front of the lip it stops at the equator height, so its flanks sweep down into the floor.")),
             Param(TEXT("end_deg"), T::Number, TEXT(""), TEXT("In front of the lip the mound ends in straight banks of this slope (degrees) falling away from the lip edges.")),
             Param(TEXT("inner"), T::Enum, TEXT("sphere"), TEXT("Behind the lip inside the radius: sphere (the inner sphere is the floor) or shell (the floor lies on the mid-shell sphere, hidden inside a hood that owns the inner face)."), false, { TEXT("sphere"), TEXT("shell") }),
@@ -3925,7 +4036,8 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
             ErrorAt(PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT, Second ? Second : FirstSpelling(Op, Group.Members[0]),
                 FString::Printf(TEXT("'%s' gives more than one of %s. They spell one value; keep exactly one."), *Name, *List));
         }
-        else if (Written == 0 && Group.bRequired)
+        else if (Written == 0 && Group.bRequired
+                 && !(Name == TEXT("raise") && Op.Params.Contains(TEXT("z_along")) && FCString::Strcmp(Group.Members[0], TEXT("z")) == 0))
         {
             ErrorAt(PwSourceDiagnosticCodes::PWSRC_MISSING_PARAM, nullptr,
                 FString::Printf(TEXT("'%s' needs one of %s."), *Name, *List));

@@ -1569,3 +1569,58 @@ bool FPwModelSdfLiftTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("lift: the deck outside stays"), SdfTest_SurfaceZ(Lifted, 310, 0), 0.0, 0.5);
     return true;
 }
+
+// raise z_along: the crest height by distance along the path; cone foot_d: an S-profile foot landing at d from the apex.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfZAlongFootDTest,
+    "PinWright.Model.Sdf.RaiseZAlongAndConeFootD",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfZAlongFootDTest::RunTest(const FString& Parameters)
+{
+    const FString Pit = SdfTest_Square(-400, -400, 400, 400);
+    UE::Geometry::FDynamicMesh3 Along, FootD;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(-20, -20, 20, 180)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            raise path=[(0, -300), (0, 300)] z_along=[(0, -60), (600, -20)] radius=10 radius_top=10 foot=floor\n        }\n"), *Pit)), Along)
+        || !SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(-20, -20, 120, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            cone at=(0, 0, -40) axes=(1, 1) radius_top=40 s_profile=true foot_d=100\n        }\n"), *Pit)), FootD))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("z_along: the crest half way along"), SdfTest_SurfaceZ(Along, 0, 0), -40.0, 1.0);
+    TestNearlyEqual(TEXT("z_along: the crest three quarters along"), SdfTest_SurfaceZ(Along, 0, 150), -30.0, 1.0);
+    // H 60, foot at 100: radius sum (100^2 + 60^2) / 120, concave foot that less 40; 50 out it is on the concave foot.
+    const double RS = (10000.0 + 3600.0) / 120.0, Rf = RS - 40.0;
+    TestNearlyEqual(TEXT("foot_d: on the concave foot"), SdfTest_SurfaceZ(FootD, 50, 0), -100.0 + Rf - FMath::Sqrt(Rf * Rf - 2500.0), 1.0);
+    TestNearlyEqual(TEXT("foot_d: the floor past the drawn toe circle"), SdfTest_SurfaceZ(FootD, 105, 0), -100.0, 0.5);
+    return true;
+}
+
+// raise late: a roller applied after the cradle, so the cradle's bowl does not cut it; mask: no effect outside the outline.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRaiseLateMaskTest,
+    "PinWright.Model.Sdf.RaiseLateAndMask",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRaiseLateMaskTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Extra)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-70, -20, 110, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-70 radius=20 {\n")
+            TEXT("            raise path=[(-200, 0), (200, 0)] z=-50 radius=10 radius_top=10 foot=floor %s\n")
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), Extra));
+    };
+    UE::Geometry::FDynamicMesh3 Early, Late, Masked;
+    if (!SdfTest_Generate(*this, Doc(TEXT("")), Early) || !SdfTest_Generate(*this, Doc(TEXT("late=true")), Late)
+        || !SdfTest_Generate(*this, Doc(TEXT("late=true mask=[(0, -50), (200, -50), (200, 50), (0, 50)]")), Masked))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("early: the cradle's bowl cuts the roller"), SdfTest_SurfaceZ(Early, -30, 0), -40.0 - FMath::Sqrt(1600.0), 1.0);
+    TestNearlyEqual(TEXT("late: the roller's crest stands in the bowl"), SdfTest_SurfaceZ(Late, -30, 0), -50.0, 1.0);
+    TestNearlyEqual(TEXT("mask: outside it, the bowl"), SdfTest_SurfaceZ(Masked, -30, 0), -40.0 - FMath::Sqrt(1600.0), 1.0);
+    TestNearlyEqual(TEXT("mask: inside it, the crest"), SdfTest_SurfaceZ(Masked, 100, 0), -50.0, 1.0);
+    return true;
+}

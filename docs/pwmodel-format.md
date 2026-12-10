@@ -1525,8 +1525,8 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 | `flat outline= z… radius= [radius_top=] [z_top…]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
 | `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=] [end=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
 | `level z… [with=] [{ flat … toe … raise … cone … cradle … level … }]` (inside `carve`, `prism` or `level`) | a second shaped surface | joins it: the higher (`with=max`) or the lower (`with=min`) |
-| `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=] [fillet=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
-| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=base\|floor\|below] [fillet=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
+| `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=] [foot_d=\|foot_d_by_height=] [fillet=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
+| `raise outline=\|path= z…\|z_along= bank=\|radius= [radius_top=] [foot=base\|floor\|below] [late=] [mask=] [fillet=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
 | `cradle at= radius= open= [shell=] [radius_foot=] [phi=] [lip_off=] [foot=] [mound_cap=] [mound_all=] [end_deg=] [inner=] [bowl_flat=] [mouth_z_top= mouth_flat= mouth_radius= mouth_radius_top=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
 | `wall select= bank= [radius=] [ext=\|knee…] [end_cut=] [rim…]`, `wall select= radius= [toe=] [depth=] [rim…]` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
 | `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
@@ -1616,6 +1616,10 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   apex) and `b` across at the height `zref` (default the block's base under the apex), which sets the
   straight flank; `radius` fillets its toe and `radius_top` rounds its crest. `s_profile=true` makes it an
   S hump instead: concave `radius` at the floor, convex `radius_top` up to the apex height.
+  With it, `foot_d=d` lands the foot on the plan circle at distance `d` from the apex (`foot_d_by_height=[(H, d),
+  ...]`: `d` by apex height `H` above the floor under the point, linear, clamped): the crest keeps
+  `radius_top` and the concave foot becomes `(d² + H²) / 2H − radius_top`, so one hump over floors of
+  different depth meets each on its drawn toe circle.
 - `raise` is full height `z` on its `outline` (or along its `path`) and falls away by distance to it:
   `bank=` alone falls at that slope until it meets the surface; `bank=` with `radius=` stops at the base
   with a toe fillet of that radius; `radius=` / `radius_top=` without `bank` is a roller (concave foot,
@@ -1624,6 +1628,14 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   foot on each side and fills no pit beyond its own width. A straight bank across a zone is a `prism`
   at the toe height holding one `raise path=` along the top line (extended past the zone, since the
   distance is to the polyline) at the top height.
+  `z_along=[(u, z), ...]` (with `path=`, in place of `z`) sets the crest height by the distance `u` along
+  the path from its first point of the crest point nearest to the evaluated point (linear, clamped past
+  the ends), so a spine rises or falls along its length with the same cross-section; a crest that falls
+  to its foot ends the raise with no cap.
+  `late=true` (rollers only) applies the raise after the cones and cradles, standing on the floor after
+  the flats, so a cradle's mound does not stand on it and the cradle's bowl does not cut it.
+  `mask=[(x, y), ...]` limits a raise to that outline (a crisp edge where it stands above its
+  neighbour); its fillet is shaped on the whole raise and masked with it.
 - `cradle` is a sphere of `radius` centred at `at` whose lip plane passes through the centre facing
   `open`: behind the plane the floor inside the plan circle is the lower inner hemisphere and outside
   it a mound of revolution rises from the floor after the flats (concave `radius_foot`) to the outer
