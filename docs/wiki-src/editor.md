@@ -414,6 +414,8 @@ An editor nobody is driving produces no traffic, so the five-minute window event
 
 **Unsaved work.** Dirty content/map packages refuse with `UNSAVED_CHANGES` listing them, unless `save: true` (save first, unattended) or `discard: true` (clear the dirty flags and exit). `force` does **not** override this — the two refusals answer different questions, and neither is a way to lose work quietly.
 
+Engine content (`/Engine/...`) never counts. The editor dirties it by itself — an offscreen Linux editor refused to stop over `/Engine/Maps/Entry`, a startup map nobody had touched — and it is not project work: `save: true` would write it into the engine install. Its dirty flags are cleared on exit (so `save: true` skips it) and the success response lists it as `ignoredDirtyPackages`. `/Game/` and plugin packages and untitled `/Temp/` maps (which may hold unsaved user work) still refuse.
+
 **Shutdown ordering.** Two engine crashes live on the exit path, and both are avoided by what happens *before* exit is requested, not by anything at the fault:
 
 - A live PIE session is ended first and waited out (up to 15 s). The response reports `pieWasActive` / `pieStopped`, or fails `PIE_STOP_FAILED` **without exiting** — exiting with PIE live faults in `UEditorEngine::EndPlayMap()` driven from a Slate destructor during `FSlateApplication::Shutdown()`.

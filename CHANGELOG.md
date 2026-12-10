@@ -6,6 +6,33 @@
   5.9.0-60738873) and will be retested when 5.9 ships final.
 - Removed: UE 5.3 and 5.4 support; the supported range is now UE 5.5-5.9. Both engines are over
   two years old and see little current use. 1.1.x remains the last release for UE 5.3 and 5.4.
+- Added: `sdf` floor and wall vocabulary, enough to express a skatepark generator's concrete as
+  data. Inside a `carve` or `prism` block: `flat ... radius_top=` (S-curve steps), `raise` (banked
+  mesas and spines, filleted banks, rollers; `foot=floor` stands them on the floor after the flats)
+  and `cradle` (a spherical cradle with its revolved mound, `phi=` for a wedge-shaped back); inside a
+  `carve` only, `wall select= bank= [radius=]` banks a run of the rim and `wall select= radius=` gives
+  it its own transition radius. On `carve`: `foot=` / `foot_blur=` / `foot_smooth=` (`none` skips the
+  blur) read each wall's depth at its foot, `rim_smooth=` takes the rim from the deck outside, smoothed
+  along the outline (`rim_smooth_along=false` keeps deck steps), `rim_blend=` fills the deck up to meet a rim above it, `floor_above_rim=` adds a floor that
+  rises above the rim, and `cap=` clears a blade a grown level leaves at the rim. `prism grow=`
+  stands a level's walls proud of its outline, and a prism block shapes its top like a carve floor.
+  `edge=` now rounds against the rim level only, so a level whose side runs close to the wall no
+  longer prints flutes down it.
+- Added: `set_material` and `delete_faces` take `filter_outline=[(x, y), ...]`: the mesh is cut
+  along the polygon first, so the selection border is the outline itself on any mesh, decimated
+  terrain included, and the surface stays watertight.
+- Changed: `sdf reduce=` is about ten times faster at the same 0.1-voxel bound. A 10 m tile at
+  5 cm voxels (about 400,000 sampled triangles to 20,000) takes about 2 s; it took 15-57 s. The
+  bound is now checked against the sampled triangles of the lattice cubes in reach, not a tree, and
+  40 x 40-column blocks are simplified in parallel first (`pinwright.SdfSimplifyBlock`). Flat
+  ground no longer decimates into long sliver fans: collapses lean towards edge midpoints, and an
+  edge-flip pass follows. A tilted plane, which took minutes, takes about a second.
+- Fixed: `sdf reduce=` no longer leaves a self-intersection, a fin standing on edge, a bowtie vertex
+  or a near-zero-area triangle. A collapse may no longer turn a neighbouring triangle by more than
+  about 78°, samples within a hundredth of a voxel of the surface are put on it, and where the
+  result still crosses itself the sampled vertices around the crossing are pinned and the
+  simplification is redone (the region is left unsimplified, with a warning, if four rounds do not
+  clear it).
 - Changed: `insights.export_trace` is editor-only on every engine; game and packaged processes no
   longer offer it, because launcher UE 5.5/5.6 lack precompiled TraceAnalysis for game targets.
 
@@ -40,6 +67,15 @@
   grab tests, they skip with `x-grab-already-held`: the first when the grab probe finds the
   pointer grabbed before PIE starts, the second when os_input refuses with `POINTER_GRABBED` for a
   grab this editor does not hold.
+- Fixed: a failed `material.compile_mgir` leaves its target untouched. The compiler created the
+  target or emptied it (`Append`) before running the document, so a document that failed half-way
+  (an unresolved `%symbol`, say) left an empty material registered at a new path, or an existing
+  one emptied in memory for the next save to write. Each block now compiles against a transient
+  copy of its target first, and the target is written only after that succeeds.
+- Fixed: `editor.quit` (CLI `stop`, `editor_instance_stop`, `editor_restart`) no longer refuses
+  with `UNSAVED_CHANGES` over packages the editor dirties by itself: engine content (`/Engine/...`,
+  such as the `/Engine/Maps/Entry` startup map an offscreen Linux editor dirtied). Their dirty flags are cleared on exit, so `save: true` never writes engine content,
+  and they are listed as `ignoredDirtyPackages`. Project and plugin packages and untitled `/Temp/` maps still refuse.
 
 ## 1.1.0
 

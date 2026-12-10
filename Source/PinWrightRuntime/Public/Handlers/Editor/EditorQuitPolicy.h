@@ -54,6 +54,19 @@ inline bool ShouldRefuseAsInUse(bool bForce, bool bHasOtherClient, double Second
     return SecondsAgo < WindowSeconds;
 }
 
+// Whether a dirty package is one editor.quit neither refuses over nor saves. Engine content
+// (/Engine/...) is dirtied by the editor itself - an offscreen Linux editor refused to stop with
+// UNSAVED_CHANGES naming /Engine/Maps/Entry, the startup map nobody had touched - and is never
+// project work: save:true would write it into the engine install. Everything else still blocks,
+// including untitled /Temp/ maps: they can hold a user's unsaved work, so dropping them silently
+// would lose it.
+// ponytail: prefix rule; an /Engine/ asset a verb edited on purpose is ignored too - track
+// explicit edits if engine content ever becomes a legitimate edit target.
+inline bool IsIgnoredDirtyPackage(const FString& PackageName)
+{
+    return PackageName.StartsWith(TEXT("/Engine/"));
+}
+
 struct FAssetEditorCloseResult
 {
     // How many asset editors were open when quit committed to exiting.

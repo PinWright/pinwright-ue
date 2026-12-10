@@ -4,10 +4,14 @@
 
 #include <limits>
 
+#include "Algo/BinarySearch.h"
 #include "Async/ParallelFor.h"
 #include "Dom/JsonObject.h"
+#include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -18,7 +22,9 @@
 #include "MeshConstraints.h"
 #include "MeshSimplification.h"
 #include "DynamicMesh/DynamicMeshAABBTree3.h"
-#include "ProjectionTargets.h"
+#include "Distance/DistPoint3Triangle3.h"
+#include "Intersection/IntrTriangle3Triangle3.h"
+#include "Spatial/SpatialInterfaces.h"
 #include "UDynamicMesh.h"
 
 #include "Handlers/ErrorCodes.h"
@@ -27,6 +33,8 @@
 #include "PwSource/PwValueRead.h"
 
 // Named namespace rather than anonymous: this module builds with bUseUnity = true.
+DEFINE_LOG_CATEGORY_STATIC(LogPwModelSdf, Log, All);
+
 namespace PwModelSdfPrivate
 {
 using namespace UE::Geometry;
@@ -215,19 +223,68 @@ double PolylineDistance(const TArray<FVector2d>& Path, double X, double Y)
 // Statement tree
 // ---------------------------------------------------------------------------
 
-enum class EKind : uint8 { Heightfield, Prism, Carve, Mound, Flat, Box, Sphere, Capsule, Union, Subtract, Intersection };
+enum class EKind : uint8 { Heightfield, Prism, Carve, Mound, Flat, Raise, Cradle, Wall, Box, Sphere, Capsule, Union, Subtract, Intersection };
+
+struct FNode;
+
+// One run of a carve's rim: the outline segments one wall profile carves from (segment I joins
+// outline point I to point I + 1). Wall null: the carve's own profile.
+struct FRun
+{
+    TArray<int32> Segments;
+    const FNode* Wall = nullptr;
+};
+
+// What a carve precomputes once per generate: outline arc lengths, the smoothed rim profile, the
+// wall runs and the foot depth per lattice column.
+struct FCarveCache
+{
+    TArray<double> SegStart;   // arc length of outline point I, walking the outline as written
+    double Length = 0.0;
+    TArray<double> Profile;    // rim_smooth: rim height every ProfileStep along the outline
+    double ProfileStep = 0.0;
+    TArray<FRun> Runs;         // with walls only
+    TArray<const FNode*> Walls;
+    int32 NY = 0;              // foot: one value per lattice column, index I * NY + J
+    TArray<double> FootDepth;
+    TArray<double> FootRadius;
+};
 
 struct FNode
 {
     EKind Kind = EKind::Union;
     FField Z, Top, Bottom, Rim, Floor, Depth, Radius, Base;
     bool bReplace = false;
-    double Bank = 0.0;
+    double Grow = 0.0;             // prism: the solid stands this far outside the outline
+    double Bank = 0.0;             // carve, raise, wall: slope in degrees
     bool bBank = false;
     double Edge = 0.0;
     TArray<double> RadiusPerPoint; // carve radius_outline, one per outline point
     TArray<FVector2d> RadiusByDepth; // carve radius_by_depth (depth, radius), ascending depth
-    double FlatRadius = 0.0;       // flat: rise radius out of its outline
+    double StepRadius = 0.0;       // flat: rise radius; raise: foot radius; wall: toe fillet
+    bool bStepRadius = false;      // raise, wall: radius= was written
+    double RadiusTop = 0.0;        // flat, raise: convex radius into the top of the step
+    bool bRadiusTop = false;       // flat: radius_top= was written
+    bool bOnFloor = false;         // raise foot=floor: stands on the floor after the flats
+    FVector3d CradleAt = FVector3d::ZeroVector; // cradle: sphere centre
+    FVector2d CradleOpen = FVector2d(1.0, 0.0);  // cradle: plan direction it opens to (unit)
+    double CradleRadius = 0.0;     // cradle: inner sphere radius
+    double CradleShell = 0.0;      // cradle: shell thickness (outer sphere radius - inner)
+    double CradleFoot = 0.0;       // cradle: concave radius where the mound behind meets the floor
+    bool bCradlePhi = false;       // cradle phi=: the back is an azimuth wedge instead of a half-plane
+    FVector2d CradlePhi = FVector2d::ZeroVector; // cradle phi: (from, to) degrees CCW from +X
+
+    // carve
+    double Foot = 0.0;
+    double FootBlur = 0.0;
+    bool bFootFloor = false;
+    bool bFootNone = false;        // foot_smooth=none: no blur, foot_blur only sets the hand-over widths
+    double RimSmooth = 0.0;
+    bool bRimAlong = true;         // rim_smooth_along: running median + Gaussian along the outline
+    bool bFloorAboveRim = false;
+    double Cap = 0.0;
+    double RimBlend = 0.0;
+    TSharedPtr<FCarveCache> Cache;
 
     // Transition radius from the depth table, linear between rows and clamped at its ends.
     double RadiusAtDepth(double D) const
@@ -248,7 +305,7 @@ struct FNode
     }
     FOutline Outline;
 
-    // mound
+    // mound, raise
     enum class EMoundShape : uint8 { Point, Path, Outline };
     EMoundShape MoundShape = EMoundShape::Point;
     FVector2d Point = FVector2d::ZeroVector;
@@ -267,7 +324,7 @@ struct FNode
     double Blend = 0.0;
     TArray<FNode> Children;
 
-    // Cosine-shouldered height: Height at the core, 0 at Shoulder beyond it.
+    // Plan distance to the mound's or raise's core: 0 inside an outline.
     double MoundDistance(double X, double Y) const
     {
         switch (MoundShape)
@@ -277,6 +334,7 @@ struct FNode
         default:                   return FMath::Max(-Outline.Signed(X, Y), 0.0);
         }
     }
+    // Cosine-shouldered height: Height at the core, 0 at Shoulder beyond it.
     double MoundHeight(double D) const
     {
         const double S = FMath::Clamp(D / FMath::Max(Shoulder, UE_DOUBLE_SMALL_NUMBER), 0.0, 1.0);
@@ -284,11 +342,262 @@ struct FNode
     }
 };
 
+// Height below the top of a straight bank of Deg degrees at distance D from its top line, down to
+// H below it, with an optional toe fillet of radius R tangent to the slope and the level below:
+// 0 at D <= 0, -H past the fillet.
+double BankDrop(double D, double H, double Deg, double R)
+{
+    const double Th = FMath::DegreesToRadians(Deg);
+    const double T = FMath::Tan(Th);
+    D = FMath::Max(D, 0.0);
+    H = FMath::Max(H, 1.0e-9);
+    if (R <= 0.0)
+    {
+        return -FMath::Min(D * T, H);
+    }
+    const double Tan = R * FMath::Tan(Th / 2.0);
+    const double C = H / T + Tan;
+    double Out;
+    if (D <= H / T - Tan * FMath::Cos(Th))
+    {
+        Out = -D * T;
+    }
+    else if (D >= C)
+    {
+        Out = -H;
+    }
+    else
+    {
+        Out = -H + R - FMath::Sqrt(FMath::Max(R * R - FMath::Square(C - D), 0.0));
+    }
+    return FMath::Clamp(Out, -H, 0.0);
+}
+
+// S-curve step of height H at distance D from its foot: a concave arc of radius R from the foot, a
+// convex arc of RTop into the top, tangent where they meet, and a vertical between them when H
+// exceeds R + RTop. H past the top. RTop = 0: the concave arc, then a crease.
+double SRise(double D, double H, double R, double RTop)
+{
+    D = FMath::Max(D, 0.0);
+    H = FMath::Max(H, 0.0);
+    const double RS = FMath::Max(R + RTop, 1.0e-9);
+    const double Th = FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0));
+    const double D1 = R * FMath::Sin(Th);
+    const double W = RS * FMath::Sin(Th);
+    if (D >= W)
+    {
+        return H;
+    }
+    if (D <= D1 - (H > RS ? 1.0e-9 : 0.0))
+    {
+        return R - FMath::Sqrt(FMath::Max(R * R - FMath::Square(FMath::Min(D, D1)), 0.0));
+    }
+    return H - (RTop - FMath::Sqrt(FMath::Max(RTop * RTop - FMath::Square(FMath::Max(W - D, 0.0)), 0.0)));
+}
+
+// A height field shaped by the modifiers in a prism's or carve's block, measured from Base (the
+// statement's own field): every flat lowers it, then every raise lifts it, then the highest mound
+// adds to it.
+double ModifiedHeight(const TArray<FNode>& Mods, double X, double Y, double Base)
+{
+    double F = Base;
+    for (const FNode& M : Mods)
+    {
+        if (M.Kind == EKind::Flat)
+        {
+            const double D = FMath::Max(-M.Outline.Signed(X, Y), 0.0);
+            const double Z = M.Z.Eval(X, Y);
+            const double R = M.StepRadius;
+            if (M.bRadiusTop)
+            {
+                F = FMath::Min(F, Z + SRise(D, Base - Z, R, M.RadiusTop));
+            }
+            else if (D < R)
+            {
+                F = FMath::Min(F, Z + R - FMath::Sqrt(R * R - D * D));
+            }
+        }
+    }
+    const double AfterFlats = F;
+    for (const FNode& M : Mods)
+    {
+        if (M.Kind == EKind::Raise)
+        {
+            const double D = M.MoundDistance(X, Y);
+            const double Z = M.Z.Eval(X, Y);
+            // foot=floor: a filleted bank or roller stands on the floor after the flats, so a spine
+            // between two floor levels gets its own foot on each side and fills no pit beyond it.
+            const double Foot = M.bOnFloor ? AfterFlats : Base;
+            if (M.bBank && !M.bStepRadius)
+            {
+                F = FMath::Max(F, Z - FMath::Tan(FMath::DegreesToRadians(M.Bank)) * D);
+            }
+            else if (M.bBank)
+            {
+                F = FMath::Max(F, Z + BankDrop(D, Z - Foot, M.Bank, M.StepRadius));
+            }
+            else
+            {
+                const double H = FMath::Max(Z - Foot, 0.0);
+                const double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
+                const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
+                F = FMath::Max(F, Foot + SRise(W - D, H, M.StepRadius, M.RadiusTop));
+            }
+        }
+    }
+    for (const FNode& M : Mods)
+    {
+        if (M.Kind == EKind::Cradle)
+        {
+            // Behind the lip plane (through the centre, facing CradleOpen): inside the plan circle
+            // the floor is the lower inner hemisphere (up to the centre height at its edge, above
+            // the floor too); outside it a mound of revolution whose crest is the outer sphere and
+            // whose concave foot stands on the floor after the flats. In front of the plane the
+            // inner sphere only lowers the floor: the pit opens onto it.
+            const FVector2d Off(X - M.CradleAt.X, Y - M.CradleAt.Y);
+            const double D = Off.Length();
+            const bool bBack = M.bCradlePhi
+                ? FMath::Fmod(FMath::Fmod(FMath::RadiansToDegrees(FMath::Atan2(Off.Y, Off.X)) - M.CradlePhi.X, 360.0) + 360.0, 360.0)
+                    <= FMath::Fmod(FMath::Fmod(M.CradlePhi.Y - M.CradlePhi.X, 360.0) + 360.0, 360.0)
+                : Off.Dot(M.CradleOpen) <= 0.0;
+            const double R = M.CradleRadius;
+            const double Sphere = M.CradleAt.Z - FMath::Sqrt(FMath::Max(R * R - D * D, 0.0));
+            if (D < R)
+            {
+                F = bBack ? Sphere : FMath::Min(F, Sphere);
+            }
+            else if (bBack)
+            {
+                const double Outer = R + M.CradleShell;
+                const double H = FMath::Max(M.CradleAt.Z + Outer - AfterFlats, 0.0);
+                const double RS = FMath::Max(M.CradleFoot + Outer, 1.0e-9);
+                const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
+                F = FMath::Max(F, AfterFlats + SRise(W - D, H, M.CradleFoot, Outer));
+            }
+        }
+    }
+    double Add = -TNumericLimits<double>::Max();
+    for (const FNode& M : Mods)
+    {
+        if (M.Kind == EKind::Mound)
+        {
+            Add = FMath::Max(Add, M.MoundHeight(M.MoundDistance(X, Y)));
+        }
+    }
+    return Add > -TNumericLimits<double>::Max() ? F + Add : F;
+}
+
+// A prism's top: its field shaped by its block.
+double TopAt(const FNode& Node, double X, double Y)
+{
+    const double Top = Node.Top.Eval(X, Y);
+    return Node.Children.Num() ? ModifiedHeight(Node.Children, X, Y, Top) : Top;
+}
+
+// A carve's floor: floor (or rim - depth) shaped by its block.
+double FloorAt(const FNode& Node, double X, double Y, double Rim)
+{
+    const double Base = Node.Floor.IsSet() ? Node.Floor.Eval(X, Y) : Rim - Node.Depth.Eval(X, Y);
+    return Node.Children.Num() ? ModifiedHeight(Node.Children, X, Y, Base) : Base;
+}
+
+// Nearest point of a carve outline (every segment, or only Segments) to (X, Y): its arc length
+// along the outline and its distance.
+void NearestOnOutline(const FNode& Node, const TArray<int32>* Segments, double X, double Y, double& OutS, double& OutDist)
+{
+    const TArray<FVector2d>& P = Node.Outline.P;
+    const FCarveCache& C = *Node.Cache;
+    const int32 N = P.Num();
+    double Best = TNumericLimits<double>::Max();
+    auto Try = [&](int32 I)
+    {
+        const FVector2d& A = P[I];
+        const FVector2d E = P[(I + 1) % N] - A;
+        const double L2 = E.SquaredLength();
+        const double T = L2 > 0.0 ? FMath::Clamp(((X - A.X) * E.X + (Y - A.Y) * E.Y) / L2, 0.0, 1.0) : 0.0;
+        const double D2 = FMath::Square(X - (A.X + T * E.X)) + FMath::Square(Y - (A.Y + T * E.Y));
+        if (D2 < Best)
+        {
+            Best = D2;
+            OutS = C.SegStart[I] + T * FMath::Sqrt(L2);
+        }
+    };
+    if (Segments)
+    {
+        for (const int32 I : *Segments)
+        {
+            Try(I);
+        }
+    }
+    else
+    {
+        for (int32 I = 0; I < N; ++I)
+        {
+            Try(I);
+        }
+    }
+    OutDist = FMath::Sqrt(Best);
+}
+
+// The smoothed rim profile at arc length S, linear between samples and periodic.
+double ProfileAt(const FCarveCache& C, double S)
+{
+    const int32 N = C.Profile.Num();
+    const int32 I = FMath::Clamp(FMath::FloorToInt32(S / C.ProfileStep), 0, N - 1);
+    const double S0 = I * C.ProfileStep;
+    const double S1 = I + 1 < N ? (I + 1) * C.ProfileStep : C.Length;
+    const double T = S1 > S0 ? FMath::Clamp((S - S0) / (S1 - S0), 0.0, 1.0) : 0.0;
+    return FMath::Lerp(C.Profile[I], C.Profile[(I + 1) % N], T);
+}
+
+// A carve's rim height: its rim field, the smoothed profile at the nearest outline point, or Deck.
+double RimAt(const FNode& Node, double X, double Y, double Deck)
+{
+    if (Node.Rim.IsSet())
+    {
+        return Node.Rim.Eval(X, Y);
+    }
+    if (Node.RimSmooth > 0.0)
+    {
+        double S, Dist;
+        NearestOnOutline(Node, nullptr, X, Y, S, Dist);
+        return ProfileAt(*Node.Cache, S);
+    }
+    return Deck;
+}
+
+// A carve's transition radius at a point with floor depth D; PerPoint is the radius_outline value.
+double RadiusAt(const FNode& Node, double X, double Y, double D, double PerPoint)
+{
+    if (Node.RadiusByDepth.Num())
+    {
+        return Node.RadiusAtDepth(D);
+    }
+    if (Node.RadiusPerPoint.Num())
+    {
+        return PerPoint;
+    }
+    return Node.Radius.IsSet() ? Node.Radius.Eval(X, Y) : 0.0;
+}
+
+// Plan width of a transition of radius R into a floor D down: R, or the arc's chord when D < R.
+double PlanWidth(double D, double R)
+{
+    return D >= R ? R : FMath::Sqrt(FMath::Max(R * R - FMath::Square(R - D), 0.0));
+}
+
+// 0 below 0, 1 above Width, linear between; a step when Width is 0.
+double Ramp(double X, double Width)
+{
+    return Width > 0.0 ? FMath::Clamp(X / Width, 0.0, 1.0) : (X > 0.0 ? 1.0 : 0.0);
+}
+
 // Air distance of a carve's wall profile, positive in air. u: distance inside the outline,
-// v: height above the rim, D: depth (>= 0), R: transition radius; or a straight bank.
+// v: height above the rim, D: depth (>= 0), R: transition radius; or a straight bank, with an
+// optional toe fillet of radius Fillet.
 // Vertical extension from the rim down to the top of the transition, an arc of radius R tangent
 // to the floor, the floor at v = -D; when D < R the arc is cut at the rim.
-double ProfileAir(double U, double V, double D, double R, bool bBank, double BankDeg, double Eps)
+double ProfileAir(double U, double V, double D, double R, bool bBank, double BankDeg, double Fillet, double Eps)
 {
     D = FMath::Max(D, Eps);
     if (bBank)
@@ -296,7 +605,7 @@ double ProfileAir(double U, double V, double D, double R, bool bBank, double Ban
         const double Rad = FMath::DegreesToRadians(BankDeg);
         const double T = FMath::Tan(Rad);
         const double XC = D / T;
-        const double H = U <= 0.0 ? 0.0 : (U >= XC ? -D : -U * T);
+        const double H = U <= 0.0 ? 0.0 : Fillet > 0.0 ? BankDrop(U, D, BankDeg, Fillet) : (U >= XC ? -D : -U * T);
         const double DV = V - H;
         return (U > 0.0 && U < XC) ? DV * FMath::Cos(Rad) : DV;
     }
@@ -370,35 +679,99 @@ struct FEvalContext
     int32 Nz = 0;
 };
 
-// The carve floor at (X, Y): floor field, or rim minus depth, raised by the highest mound.
-// The carve floor: floor (or rim - depth), lowered by each flat to its height plus a circular rise
-// of its radius out of its outline, then raised by the highest mound.
-double CarveFloor(const FNode& Node, double X, double Y, double Rim)
+// The deck height at (X, Y) after the first Count statements of a block that started at Deck.
+double DeckAt(const TArray<FNode>& Nodes, int32 Count, double X, double Y, double Deck)
 {
-    double F = Node.Floor.IsSet() ? Node.Floor.Eval(X, Y) : Rim - Node.Depth.Eval(X, Y);
-    double Add = -TNumericLimits<double>::Max();
-    for (const FNode& Child : Node.Children)
+    for (int32 I = 0; I < Count; ++I)
     {
-        if (Child.Kind == EKind::Flat)
+        const FNode& Node = Nodes[I];
+        if (Node.Kind == EKind::Heightfield)
         {
-            const double D = FMath::Max(-Child.Outline.Signed(X, Y), 0.0);
-            const double R = Child.FlatRadius;
-            if (D < R)
-            {
-                F = FMath::Min(F, Child.Z.Eval(X, Y) + R - FMath::Sqrt(R * R - D * D));
-            }
+            Deck = Node.Z.Eval(X, Y);
+        }
+        else if (Node.Kind == EKind::Prism && Node.Outline.Signed(X, Y) > 0.0)
+        {
+            Deck = TopAt(Node, X, Y);
+        }
+    }
+    return Deck;
+}
+
+// One wall profile of a carve column; the carve removes the air of every one of them.
+struct FWallProfile
+{
+    double U, Rim, Depth, Radius;
+    bool bBank;
+    double Bank, Fillet;
+};
+
+struct FCarveColumn
+{
+    double U = 0.0;
+    double Rim = 0.0;
+    double Floor = 0.0;
+    TArray<FWallProfile, TInlineAllocator<8>> Walls;
+};
+
+// Everything a carve needs in lattice column (I, J): false where it has no rim.
+bool CarveColumn(const FNode& Node, double X, double Y, int32 I, int32 J, double Deck, FCarveColumn& C)
+{
+    C.Walls.Reset();
+    C.Rim = RimAt(Node, X, Y, Deck);
+    if (FMath::IsNaN(C.Rim))
+    {
+        return false;
+    }
+    double PerPoint = 0.0;
+    C.U = Node.RadiusPerPoint.Num() ? Node.Outline.Signed(X, Y, &Node.RadiusPerPoint, &PerPoint) : Node.Outline.Signed(X, Y);
+    C.Floor = FloorAt(Node, X, Y, C.Rim);
+    const double Local = FMath::Max(C.Rim - C.Floor, 0.0);
+    const FCarveCache* Cache = Node.Cache.Get();
+    double D = Local;
+    double R;
+    double A = 1.0;
+    if (Node.Foot > 0.0)
+    {
+        // The wall's depth was read at its foot; past the foot it hands over to the local floor.
+        const int32 Index = I * Cache->NY + J;
+        D = Cache->FootDepth[Index];
+        R = Cache->FootRadius[Index];
+        A = Ramp(C.U - PlanWidth(D, R), 1.5 * Node.FootBlur);
+    }
+    else
+    {
+        R = RadiusAt(Node, X, Y, D, PerPoint);
+    }
+    if (!Cache || Cache->Runs.IsEmpty())
+    {
+        C.Walls.Add({ C.U, C.Rim, D + A * (Local - D), R, Node.bBank, Node.Bank, 0.0 });
+        return true;
+    }
+    // Walls: each run carves from its own rim segments and its own rim height.
+    for (const FRun& Run : Cache->Runs)
+    {
+        double S, Dist;
+        NearestOnOutline(Node, &Run.Segments, X, Y, S, Dist);
+        const double Uw = C.U > 0.0 ? Dist : C.U;
+        const double Rw = (!Node.Rim.IsSet() && Node.RimSmooth > 0.0) ? ProfileAt(*Cache, S) : C.Rim;
+        if (Run.Wall && Run.Wall->bBank)
+        {
+            C.Walls.Add({ Uw, Rw, FMath::Max(Rw - C.Floor, 0.0), 0.0, true, Run.Wall->Bank,
+                          Run.Wall->bStepRadius ? Run.Wall->StepRadius : 0.0 });
         }
         else
         {
-            Add = FMath::Max(Add, Child.MoundHeight(Child.MoundDistance(X, Y)));
+            const double Shifted = D + (Rw - C.Rim);
+            C.Walls.Add({ Uw, Rw, FMath::Max(Shifted + A * (FMath::Max(Rw - C.Floor, 0.0) - Shifted), 0.0),
+                          Run.Wall ? Run.Wall->StepRadius : R, Run.Wall ? false : Node.bBank, Node.Bank, 0.0 });
         }
     }
-    return Add > -TNumericLimits<double>::Max() ? F + Add : F;
+    return true;
 }
 
 // Z extent of everything that can put a surface in the column. Deck tracks the top of the last
 // heightfield / prism containing the column (NaN when none).
-void RangeList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, double Seam,
+void RangeList(const TArray<FNode>& Nodes, double X, double Y, int32 I, int32 J, double& Deck, double Seam,
                double& Lo, double& Hi)
 {
     auto Include = [&Lo, &Hi](double Z)
@@ -406,6 +779,7 @@ void RangeList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, dou
         Lo = FMath::Min(Lo, Z);
         Hi = FMath::Max(Hi, Z);
     };
+    FCarveColumn Column;
     for (const FNode& Node : Nodes)
     {
         switch (Node.Kind)
@@ -417,9 +791,9 @@ void RangeList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, dou
         case EKind::Prism:
         {
             const double S = Node.Outline.Signed(X, Y);
-            if (S > -Seam - UE_DOUBLE_KINDA_SMALL_NUMBER)
+            if (S > -Seam - Node.Grow - UE_DOUBLE_KINDA_SMALL_NUMBER)
             {
-                const double Top = Node.Top.Eval(X, Y);
+                const double Top = TopAt(Node, X, Y);
                 Include(Top);
                 if (Node.Bottom.IsSet())
                 {
@@ -433,15 +807,21 @@ void RangeList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, dou
             break;
         }
         case EKind::Carve:
-        {
-            const double Rim = Node.Rim.IsSet() ? Node.Rim.Eval(X, Y) : Deck;
-            if (!FMath::IsNaN(Rim) && Node.Outline.Signed(X, Y) > -Seam)
+            if (Node.Outline.Signed(X, Y) > -Seam - FMath::Max(Node.Cap, Node.RimBlend) && CarveColumn(Node, X, Y, I, J, Deck, Column))
             {
-                Include(Rim);
-                Include(FMath::Min(CarveFloor(Node, X, Y, Rim), Rim));
+                Include(Column.Rim);
+                Include(FMath::Min(Column.Floor, Column.Rim));
+                if (Node.bFloorAboveRim)
+                {
+                    Include(Column.Floor);
+                }
+                for (const FWallProfile& Wall : Column.Walls)
+                {
+                    Include(Wall.Rim);
+                    Include(Wall.Rim - Wall.Depth);
+                }
             }
             break;
-        }
         case EKind::Mound:
         {
             const double Base = Node.Base.IsSet() ? Node.Base.Eval(X, Y) : Deck;
@@ -465,7 +845,7 @@ void RangeList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, dou
         default:
         {
             double InnerDeck = Deck;
-            RangeList(Node.Children, X, Y, InnerDeck, Seam, Lo, Hi);
+            RangeList(Node.Children, X, Y, I, J, InnerDeck, Seam, Lo, Hi);
             break;
         }
         }
@@ -498,11 +878,12 @@ double ShapeDistance(const FNode& Node, const FVector3d& P)
 
 // Applies one block's statements, in order, to the column accumulator Acc (air distance,
 // positive in air). Scratch holds one column per nesting depth for combinator blocks.
-void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, double* Acc,
+void EvalList(const TArray<FNode>& Nodes, double X, double Y, int32 I, int32 J, double& Deck, double* Acc,
               const FEvalContext& Ctx, TArray<TArray<double>>& Scratch, int32 Depth)
 {
     const int32 Nz = Ctx.Nz;
     auto ZAt = [&Ctx](int32 K) { return Ctx.ZLo + K * Ctx.Voxel; };
+    FCarveColumn Column;
 
     for (const FNode& Node : Nodes)
     {
@@ -521,19 +902,19 @@ void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, doub
         case EKind::Prism:
         {
             const double S = Node.Outline.Signed(X, Y);
-            const double Top = Node.Top.Eval(X, Y);
+            const double Top = TopAt(Node, X, Y);
             const bool bBottom = Node.Bottom.IsSet();
             const double Bottom = bBottom ? Node.Bottom.Eval(X, Y) : 0.0;
-            // replace clears the column exactly at the outline, so its walls sit on the outline.
-            // Alone that leaves a zero-thickness crack where it meets earlier solid flush; a strip
-            // one voxel either side of the outline re-adds the earlier solid below the lower of
-            // the two tops, which closes it without showing anywhere.
+            // replace clears the column exactly at the outline (grow inside it), so its walls sit on
+            // the outline (grow outside it). Alone that leaves a zero-thickness crack where it meets
+            // earlier solid flush; a strip one voxel either side of the outline re-adds the earlier
+            // solid below the lower of the two tops, which closes it without showing anywhere.
             const double Join = FMath::IsNaN(Deck) ? -Air : FMath::Min(Top, Deck);
             const double StripOut = FMath::Abs(S) - Ctx.Seam;
             for (int32 K = 0; K < Nz; ++K)
             {
                 const double Z = ZAt(K);
-                double Solid = FMath::Max(-S, Z - Top);
+                double Solid = FMath::Max(-S - Node.Grow, Z - Top);
                 if (bBottom)
                 {
                     Solid = FMath::Max(Solid, Bottom - Z);
@@ -542,7 +923,7 @@ void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, doub
                 {
                     const double Earlier = Acc[K];
                     const double Strip = FMath::Max(Earlier, FMath::Max(StripOut, Z - Join));
-                    Acc[K] = FMath::Min(FMath::Min(FMath::Max(Earlier, S), Solid), Strip);
+                    Acc[K] = FMath::Min(FMath::Min(FMath::Max(Earlier, S - Node.Grow), Solid), Strip);
                 }
                 else
                 {
@@ -557,27 +938,66 @@ void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, doub
         }
         case EKind::Carve:
         {
-            const double Rim = Node.Rim.IsSet() ? Node.Rim.Eval(X, Y) : Deck;
-            if (FMath::IsNaN(Rim))
+            if (!CarveColumn(Node, X, Y, I, J, Deck, Column))
             {
                 break;
             }
-            double R = 0.0;
-            const double U = Node.RadiusPerPoint.Num()
-                ? Node.Outline.Signed(X, Y, &Node.RadiusPerPoint, &R) : Node.Outline.Signed(X, Y);
-            const double D = FMath::Max(Rim - CarveFloor(Node, X, Y, Rim), 0.0);
-            if (Node.RadiusByDepth.Num())
-            {
-                R = Node.RadiusAtDepth(D);
-            }
-            else if (!Node.bBank && !Node.RadiusPerPoint.Num())
-            {
-                R = Node.Radius.Eval(X, Y);
-            }
+            const double U = Column.U;
+            // rim_blend: where the rim is above the deck, the deck outside slopes up from the deck at
+            // the band's outer edge to the rim height at the outline, so the deck meets the wall top
+            // (and a coping on it).
+            const bool bBlend = Node.RimBlend > 0.0 && !FMath::IsNaN(Deck) && U <= 0.0 && U > -Node.RimBlend
+                && Column.Rim > Deck;
+            const double Blended = bBlend ? Column.Rim + (Deck - Column.Rim) * (-U / Node.RimBlend) : Deck;
+            const bool bCap = Node.Cap > 0.0 && !FMath::IsNaN(Deck);
+            const double CapBand = FMath::Min(U + Node.Cap, Node.Cap - U);
+            // With rim_blend the cap clears above the blended deck outside and the rim inside.
+            const double CapDeck = Node.RimBlend > 0.0 && U > 0.0 ? Column.Rim : Blended;
             for (int32 K = 0; K < Nz; ++K)
             {
-                const double C = ProfileAir(U, ZAt(K) - Rim, D, R, Node.bBank, Node.Bank, Ctx.Eps);
-                Acc[K] = RoundMax(Acc[K], FMath::Min(C, U), Node.Edge);
+                const double Z = ZAt(K);
+                double C = Air;
+                for (const FWallProfile& W : Column.Walls)
+                {
+                    C = FMath::Min(C, ProfileAir(W.U, Z - W.Rim, W.Depth, W.Radius, W.bBank, W.Bank, W.Fillet, Ctx.Eps));
+                }
+                if (Node.bFloorAboveRim)
+                {
+                    C = FMath::Min(C, Z - Column.Floor); // walls never cut below the floor
+                }
+                // edge= rounds the corner between the wall and the rim level only. Rounding against
+                // everything earlier would also round against a level's vertical side where it
+                // runs close to the wall, and the varying gap between the two outlines then shows
+                // as vertical flutes down the wall.
+                const double Carved = FMath::Min(C, U);
+                Acc[K] = FMath::Max(Acc[K], Carved);
+                const double BelowRim = Z - Column.Rim;
+                if (Node.Edge > 0.0 && Acc[K] <= 0.0 && BelowRim <= 0.0 && BelowRim > -Node.Edge
+                    && Carved <= 0.0 && Carved > -Node.Edge)
+                {
+                    // Only in the corner square below the rim level and outside the wall, and only
+                    // where the solid so far reaches it: RoundMax never falls below max(), so used
+                    // anywhere else it would clear every solid standing above the rim level. The
+                    // square's zero sides are included so samples on them leave the corner too.
+                    Acc[K] = FMath::Max(Acc[K], RoundMax(BelowRim, Carved, Node.Edge));
+                }
+                if (bBlend)
+                {
+                    // Fill only: a deck above the rim is a real level (the rim runs over several), and
+                    // cutting it down to a smoothed rim would carve a ramp into it.
+                    Acc[K] = FMath::Min(Acc[K], Z - Blended);
+                }
+                if (bCap)
+                {
+                    Acc[K] = FMath::Max(Acc[K], FMath::Min(Z - CapDeck, CapBand));
+                }
+                if (Node.bFloorAboveRim)
+                {
+                    // The floor inside the rim is solid, so where it rises above the rim it is added.
+                    // Continuous across the outline (a floor-above-rim mask would crack where the
+                    // rim height jumps along the medial axis).
+                    Acc[K] = FMath::Min(Acc[K], FMath::Max(Z - Column.Floor, -U));
+                }
             }
             break;
         }
@@ -614,7 +1034,7 @@ void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, doub
             TArray<double>& Inner = Scratch[Depth];
             Inner.Init(Air, Nz);
             double InnerDeck = Deck;
-            EvalList(Node.Children, X, Y, InnerDeck, Inner.GetData(), Ctx, Scratch, Depth + 1);
+            EvalList(Node.Children, X, Y, I, J, InnerDeck, Inner.GetData(), Ctx, Scratch, Depth + 1);
             for (int32 K = 0; K < Nz; ++K)
             {
                 switch (Node.Kind)
@@ -628,6 +1048,362 @@ void EvalList(const TArray<FNode>& Nodes, double X, double Y, double& Deck, doub
         }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Per-generate preparation of carves: rim profile, wall runs, foot depth
+// ---------------------------------------------------------------------------
+
+// The sample lattice of one generate.
+struct FLattice
+{
+    double X0 = 0.0;
+    double Y0 = 0.0;
+    double Voxel = 1.0;
+    int32 NX = 0;
+    int32 NY = 0;
+};
+
+using FDeckFn = TFunctionRef<double(double, double)>;
+
+// Periodic running median of window K (odd), then a periodic Gaussian of Sigma samples truncated
+// at 4 sigma: the rim profile's filter.
+void SmoothPeriodic(TArray<double>& H, int32 K, double Sigma)
+{
+    const int32 N = H.Num();
+    TArray<double> Med;
+    Med.SetNumUninitialized(N);
+    TArray<double> Window;
+    for (int32 I = 0; I < N; ++I)
+    {
+        Window.Reset();
+        for (int32 O = -K / 2; O <= K / 2; ++O)
+        {
+            Window.Add(H[((I + O) % N + N) % N]);
+        }
+        Window.Sort();
+        Med[I] = Window[Window.Num() / 2];
+    }
+    const int32 Radius = int32(4.0 * Sigma + 0.5);
+    TArray<double> Weights;
+    double Sum = 0.0;
+    for (int32 O = -Radius; O <= Radius; ++O)
+    {
+        Weights.Add(FMath::Exp(-0.5 * O * O / (Sigma * Sigma)));
+        Sum += Weights.Last();
+    }
+    for (int32 I = 0; I < N; ++I)
+    {
+        double V = 0.0;
+        for (int32 O = -Radius; O <= Radius; ++O)
+        {
+            V += Weights[O + Radius] * Med[((I + O) % N + N) % N];
+        }
+        H[I] = V / Sum;
+    }
+}
+
+// Separable Gaussian of Sigma cells over an MX x MY grid (index I * MY + J), edges held: the foot
+// depth's blur.
+void GaussianBlur2D(TArray<double>& Grid, int32 MX, int32 MY, double Sigma)
+{
+    const int32 Radius = int32(4.0 * Sigma + 0.5);
+    TArray<double> Weights;
+    double Sum = 0.0;
+    for (int32 O = -Radius; O <= Radius; ++O)
+    {
+        Weights.Add(FMath::Exp(-0.5 * O * O / (Sigma * Sigma)));
+        Sum += Weights.Last();
+    }
+    for (double& W : Weights)
+    {
+        W /= Sum;
+    }
+    TArray<double> Tmp;
+    Tmp.SetNumUninitialized(Grid.Num());
+    ParallelFor(MX, [&](int32 I)
+    {
+        for (int32 J = 0; J < MY; ++J)
+        {
+            double V = 0.0;
+            for (int32 O = -Radius; O <= Radius; ++O)
+            {
+                V += Weights[O + Radius] * Grid[I * MY + FMath::Clamp(J + O, 0, MY - 1)];
+            }
+            Tmp[I * MY + J] = V;
+        }
+    });
+    ParallelFor(MX, [&](int32 I)
+    {
+        for (int32 J = 0; J < MY; ++J)
+        {
+            double V = 0.0;
+            for (int32 O = -Radius; O <= Radius; ++O)
+            {
+                V += Weights[O + Radius] * Tmp[FMath::Clamp(I + O, 0, MX - 1) * MY + J];
+            }
+            Grid[I * MY + J] = V;
+        }
+    });
+}
+
+bool PrepareCarve(FNode& Node, const FLattice& L, FDeckFn DeckHere, FString& Error)
+{
+    Node.Cache = MakeShared<FCarveCache>();
+    FCarveCache& C = *Node.Cache;
+    const TArray<FVector2d>& P = Node.Outline.P;
+    const int32 N = P.Num();
+    for (int32 I = 0; I < N; ++I)
+    {
+        C.SegStart.Add(C.Length);
+        C.Length += FVector2d::Distance(P[I], P[(I + 1) % N]);
+    }
+
+    // Walls: each outline segment belongs to the first wall whose select polygon holds its midpoint.
+    TArray<int32> Owner;
+    Owner.Init(INDEX_NONE, N);
+    for (const FNode& Child : Node.Children)
+    {
+        if (Child.Kind != EKind::Wall)
+        {
+            continue;
+        }
+        const int32 WallIndex = C.Walls.Add(&Child);
+        for (int32 I = 0; I < N; ++I)
+        {
+            const FVector2d Mid = 0.5 * (P[I] + P[(I + 1) % N]);
+            if (Owner[I] == INDEX_NONE && Child.Outline.Signed(Mid.X, Mid.Y) > 0.0)
+            {
+                Owner[I] = WallIndex;
+            }
+        }
+    }
+    if (C.Walls.Num())
+    {
+        for (int32 W = INDEX_NONE; W < C.Walls.Num(); ++W)
+        {
+            FRun Run;
+            Run.Wall = W == INDEX_NONE ? nullptr : C.Walls[W];
+            for (int32 I = 0; I < N; ++I)
+            {
+                if (Owner[I] == W)
+                {
+                    Run.Segments.Add(I);
+                }
+            }
+            if (Run.Segments.Num())
+            {
+                C.Runs.Add(MoveTemp(Run));
+            }
+        }
+    }
+
+    // rim_smooth: the deck just outside the outline (median of three offsets), every tenth of the
+    // window, then a running median over the window and a Gaussian of 0.15 window.
+    if (Node.RimSmooth > 0.0)
+    {
+        const double Win = Node.RimSmooth;
+        C.ProfileStep = Win / 10.0;
+        const int32 Count = FMath::Max(3, FMath::CeilToInt32(C.Length / C.ProfileStep - 1.0e-9));
+        double Area = 0.0;
+        for (int32 I = 0; I < N; ++I)
+        {
+            Area += P[I].X * P[(I + 1) % N].Y - P[(I + 1) % N].X * P[I].Y;
+        }
+        TArray<FVector2d> Pts;
+        Pts.SetNumUninitialized(Count);
+        for (int32 K = 0, Seg = 0; K < Count; ++K)
+        {
+            const double S = K * C.ProfileStep;
+            while (Seg + 1 < N && C.SegStart[Seg + 1] <= S)
+            {
+                ++Seg;
+            }
+            const double Len = (Seg + 1 < N ? C.SegStart[Seg + 1] : C.Length) - C.SegStart[Seg];
+            Pts[K] = FMath::Lerp(P[Seg], P[(Seg + 1) % N], Len > 0.0 ? (S - C.SegStart[Seg]) / Len : 0.0);
+        }
+        C.Profile.SetNumUninitialized(Count);
+        bool bMissing = false;
+        for (int32 K = 0; K < Count; ++K)
+        {
+            FVector2d T = Pts[(K + 1) % Count] - Pts[(K + Count - 1) % Count];
+            T /= FMath::Max(T.Length(), 1.0e-12);
+            const FVector2d Out = Area > 0.0 ? FVector2d(T.Y, -T.X) : FVector2d(-T.Y, T.X);
+            double H[3];
+            int32 Idx = 0;
+            for (const double O : { 0.15, 0.3, 0.5 })
+            {
+                const FVector2d Q = Pts[K] + Out * (O * Win);
+                H[Idx++] = DeckHere(Q.X, Q.Y);
+            }
+            bMissing |= FMath::IsNaN(H[0]) || FMath::IsNaN(H[1]) || FMath::IsNaN(H[2]);
+            C.Profile[K] = FMath::Max(FMath::Min(H[0], H[1]), FMath::Min(FMath::Max(H[0], H[1]), H[2]));
+        }
+        if (bMissing)
+        {
+            Error = TEXT("rim_smooth= reads the deck just outside the outline, and part of the outline has no heightfield or prism outside it.");
+            return false;
+        }
+        if (Node.bRimAlong)
+        {
+            SmoothPeriodic(C.Profile, FMath::Max(1, FMath::RoundToInt32(Win / C.ProfileStep)) | 1, 1.5);
+        }
+    }
+
+    if (Node.Foot <= 0.0)
+    {
+        return true;
+    }
+
+    // foot: the wall's depth is read at its foot, Foot inward along the outline's normal and then
+    // at the transition's own plan width, twice; then blurred within 3 sigma inward of the foot.
+    const double V = L.Voxel;
+    const double SigmaCells = Node.FootBlur / V;
+    const int32 Pad = (SigmaCells > 0.0 ? int32(4.0 * SigmaCells + 0.5) : 0) + 1;
+    const int32 MX = L.NX + 2 * Pad;
+    const int32 MY = L.NY + 2 * Pad;
+    const int64 Cells = int64(MX) * MY;
+    TArray<double> U, Rim, PerPoint, Gx, Gy, Wb, Tan, D, W;
+    for (TArray<double>* A : { &U, &Rim, &PerPoint, &Gx, &Gy, &Wb, &Tan, &D, &W })
+    {
+        A->SetNumZeroed(int32(Cells));
+    }
+    auto XAt = [&](int32 I) { return L.X0 + (I - Pad) * V; };
+    auto YAt = [&](int32 J) { return L.Y0 + (J - Pad) * V; };
+    ParallelFor(MX, [&](int32 I)
+    {
+        for (int32 J = 0; J < MY; ++J)
+        {
+            const int64 K = int64(I) * MY + J;
+            const double X = XAt(I);
+            const double Y = YAt(J);
+            U[K] = Node.RadiusPerPoint.Num() ? Node.Outline.Signed(X, Y, &Node.RadiusPerPoint, &PerPoint[K]) : Node.Outline.Signed(X, Y);
+            Rim[K] = RimAt(Node, X, Y, Node.Rim.IsSet() || Node.RimSmooth > 0.0 ? 0.0 : DeckHere(X, Y));
+            if (C.Walls.Num())
+            {
+                // Bank weight: 1 where the nearest rim point lies in a wall's select polygon, falling
+                // to 0 at 5 sigma from it; the slope is that of the nearest wall.
+                double S, Dist;
+                NearestOnOutline(Node, nullptr, X, Y, S, Dist);
+                int32 Seg = 0;
+                while (Seg + 1 < N && C.SegStart[Seg + 1] <= S)
+                {
+                    ++Seg;
+                }
+                const double Len = FVector2d::Distance(P[Seg], P[(Seg + 1) % N]);
+                const FVector2d Q = FMath::Lerp(P[Seg], P[(Seg + 1) % N], Len > 0.0 ? (S - C.SegStart[Seg]) / Len : 0.0);
+                double Best = TNumericLimits<double>::Max();
+                double Deg = 45.0;
+                for (const FNode* Wall : C.Walls)
+                {
+                    if (!Wall->bBank)
+                    {
+                        continue;   // a radius run keeps the template's plan width
+                    }
+                    const double Ds = FMath::Max(-Wall->Outline.Signed(Q.X, Q.Y), 0.0);
+                    if (Ds < Best)
+                    {
+                        Best = Ds;
+                        Deg = Wall->Bank;
+                    }
+                }
+                Wb[K] = 1.0 - Ramp(Best, 5.0 * Node.FootBlur);
+                Tan[K] = FMath::Tan(FMath::DegreesToRadians(Deg));
+            }
+        }
+    });
+    // Central differences inside, one-sided at the edges.
+    ParallelFor(MX, [&](int32 I)
+    {
+        for (int32 J = 0; J < MY; ++J)
+        {
+            const int64 K = int64(I) * MY + J;
+            const int32 I0 = FMath::Max(I - 1, 0), I1 = FMath::Min(I + 1, MX - 1);
+            const int32 J0 = FMath::Max(J - 1, 0), J1 = FMath::Min(J + 1, MY - 1);
+            Gx[K] = (U[int64(I1) * MY + J] - U[int64(I0) * MY + J]) / ((I1 - I0) * V);
+            Gy[K] = (U[int64(I) * MY + J1] - U[int64(I) * MY + J0]) / ((J1 - J0) * V);
+            W[K] = Node.Foot;
+        }
+    });
+    for (int32 Pass = 0; Pass < 2; ++Pass)
+    {
+        ParallelFor(MX, [&](int32 I)
+        {
+            for (int32 J = 0; J < MY; ++J)
+            {
+                const int64 K = int64(I) * MY + J;
+                const double Step = FMath::Max(W[K] - U[K], 0.0);
+                const double GN = FMath::Max(FMath::Sqrt(Gx[K] * Gx[K] + Gy[K] * Gy[K]), 1.0e-12);
+                const double FX = XAt(I) + Gx[K] / GN * Step;
+                const double FY = YAt(J) + Gy[K] / GN * Step;
+                const double FootRim = RimAt(Node, FX, FY, Node.Rim.IsSet() || Node.RimSmooth > 0.0 ? 0.0 : DeckHere(FX, FY));
+                D[K] = FMath::Max(Rim[K] - FloorAt(Node, FX, FY, FootRim), 0.0);
+                const double R = RadiusAt(Node, XAt(I), YAt(J), D[K], PerPoint[K]);
+                W[K] = PlanWidth(D[K], R);
+                if (C.Walls.Num())
+                {
+                    W[K] += Wb[K] * (D[K] / Tan[K] - W[K]);
+                }
+            }
+        });
+    }
+    if (SigmaCells > 0.0 && !Node.bFootNone)
+    {
+        TArray<double> Blurred;
+        Blurred.SetNumUninitialized(int32(Cells));
+        for (int64 K = 0; K < Cells; ++K)
+        {
+            Blurred[K] = Node.bFootFloor ? Rim[K] - D[K] : D[K];
+        }
+        GaussianBlur2D(Blurred, MX, MY, SigmaCells);
+        for (int64 K = 0; K < Cells; ++K)
+        {
+            const double A = Ramp(W[K] + 3.0 * Node.FootBlur - U[K], 3.0 * Node.FootBlur);
+            D[K] = Node.bFootFloor ? FMath::Max(Rim[K] - (A * Blurred[K] + (1.0 - A) * (Rim[K] - D[K])), 0.0)
+                                   : A * Blurred[K] + (1.0 - A) * D[K];
+        }
+    }
+    C.NY = L.NY;
+    C.FootDepth.SetNumUninitialized(L.NX * L.NY);
+    C.FootRadius.SetNumUninitialized(L.NX * L.NY);
+    for (int32 I = 0; I < L.NX; ++I)
+    {
+        for (int32 J = 0; J < L.NY; ++J)
+        {
+            const int64 K = int64(I + Pad) * MY + (J + Pad);
+            C.FootDepth[int64(I) * L.NY + J] = D[K];
+            C.FootRadius[int64(I) * L.NY + J] = RadiusAt(Node, XAt(I + Pad), YAt(J + Pad), D[K], PerPoint[K]);
+        }
+    }
+    return true;
+}
+
+// Prepares every carve of a block; DeckBefore gives the deck where the block starts.
+bool PrepareList(TArray<FNode>& Nodes, const FLattice& L, FDeckFn DeckBefore, FString& Error)
+{
+    for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+    {
+        FNode& Node = Nodes[Index];
+        auto DeckHere = [&Nodes, Index, &DeckBefore](double X, double Y)
+        {
+            return DeckAt(Nodes, Index, X, Y, DeckBefore(X, Y));
+        };
+        if (Node.Kind == EKind::Carve)
+        {
+            if (!PrepareCarve(Node, L, DeckHere, Error))
+            {
+                return false;
+            }
+        }
+        else if (Node.Kind == EKind::Union || Node.Kind == EKind::Subtract || Node.Kind == EKind::Intersection)
+        {
+            if (!PrepareList(Node.Children, L, DeckHere, Error))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -855,6 +1631,116 @@ struct FBuilder
         return true;
     }
 
+    // A prism's or carve's block: flat, raise and mound shape its height field; wall (carve only)
+    // gives a run of its rim its own bank.
+    bool BuildModifiers(const FPwOp& Op, FNode& Node)
+    {
+        using namespace PwValueRead;
+        for (const FPwOp& Child : Op.Children)
+        {
+            FNode& ChildNode = Node.Children.AddDefaulted_GetRef();
+            const FString& ChildName = Child.OpName;
+            if (ChildName == TEXT("flat"))
+            {
+                ChildNode.Kind = EKind::Flat;
+                ChildNode.StepRadius = GetNumber(Child.Params, TEXT("radius"), 0.0);
+                ChildNode.bRadiusTop = HasValue(Child.Params, TEXT("radius_top"));
+                ChildNode.RadiusTop = FMath::Max(GetNumber(Child.Params, TEXT("radius_top"), 0.0), 0.0);
+                if (!(ChildNode.StepRadius > 0.0))
+                {
+                    return Fail(Child, TEXT("radius= must be greater than 0."));
+                }
+                if (!ReadOutline(Child, TEXT("outline"), ChildNode.Outline) || !ReadField(Child, TEXT("z"), ChildNode.Z))
+                {
+                    return false;
+                }
+            }
+            else if (ChildName == TEXT("raise"))
+            {
+                ChildNode.Kind = EKind::Raise;
+                ChildNode.bBank = HasValue(Child.Params, TEXT("bank"));
+                ChildNode.Bank = GetNumber(Child.Params, TEXT("bank"), 45.0);
+                ChildNode.bStepRadius = HasValue(Child.Params, TEXT("radius"));
+                ChildNode.StepRadius = FMath::Max(GetNumber(Child.Params, TEXT("radius"), 0.0), 0.0);
+                ChildNode.RadiusTop = FMath::Max(GetNumber(Child.Params, TEXT("radius_top"), 0.0), 0.0);
+                ChildNode.bOnFloor = GetIdentifier(Child.Params, TEXT("foot"), TEXT("base")) == TEXT("floor");
+                if (ChildNode.bBank && !(ChildNode.Bank > 0.0 && ChildNode.Bank < 90.0))
+                {
+                    return Fail(Child, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
+                }
+                if (!ChildNode.bBank && !(ChildNode.StepRadius + ChildNode.RadiusTop > 0.0))
+                {
+                    return Fail(Child, TEXT("a raise without bank= is a roller and needs radius= (or radius_top=) greater than 0."));
+                }
+                if (HasValue(Child.Params, TEXT("path")))
+                {
+                    ChildNode.MoundShape = FNode::EMoundShape::Path;
+                    for (const FVector2D& P : GetPointList2(Child.Params, TEXT("path")))
+                    {
+                        ChildNode.Path.Add(FVector2d(P));
+                    }
+                    if (ChildNode.Path.Num() < 2)
+                    {
+                        return Fail(Child, TEXT("path= needs at least 2 points."));
+                    }
+                }
+                else
+                {
+                    ChildNode.MoundShape = FNode::EMoundShape::Outline;
+                    if (!ReadOutline(Child, TEXT("outline"), ChildNode.Outline))
+                    {
+                        return false;
+                    }
+                }
+                if (!ReadField(Child, TEXT("z"), ChildNode.Z))
+                {
+                    return false;
+                }
+            }
+            else if (ChildName == TEXT("cradle"))
+            {
+                ChildNode.Kind = EKind::Cradle;
+                ChildNode.CradleAt = FVector3d(GetVector3(Child.Params, TEXT("at"), FVector::ZeroVector));
+                ChildNode.CradleRadius = GetNumber(Child.Params, TEXT("radius"), 0.0);
+                ChildNode.CradleShell = FMath::Max(GetNumber(Child.Params, TEXT("shell"), 0.0), 0.0);
+                ChildNode.CradleFoot = FMath::Max(GetNumber(Child.Params, TEXT("radius_foot"), 0.0), 0.0);
+                const FVector2D Open = GetVector2(Child.Params, TEXT("open"), FVector2D::ZeroVector);
+                if (!(ChildNode.CradleRadius > 0.0) || Open.IsNearlyZero())
+                {
+                    return Fail(Child, TEXT("cradle needs radius= > 0 and a non-zero open= direction."));
+                }
+                ChildNode.CradleOpen = FVector2d(Open).GetSafeNormal();
+                ChildNode.bCradlePhi = HasValue(Child.Params, TEXT("phi"));
+                ChildNode.CradlePhi = FVector2d(GetVector2(Child.Params, TEXT("phi"), FVector2D::ZeroVector));
+            }
+            else if (ChildName == TEXT("wall"))
+            {
+                ChildNode.Kind = EKind::Wall;
+                ChildNode.bBank = HasValue(Child.Params, TEXT("bank"));
+                ChildNode.Bank = GetNumber(Child.Params, TEXT("bank"), 45.0);
+                ChildNode.bStepRadius = HasValue(Child.Params, TEXT("radius"));
+                ChildNode.StepRadius = FMath::Max(GetNumber(Child.Params, TEXT("radius"), 0.0), 0.0);
+                if (ChildNode.bBank && !(ChildNode.Bank > 0.0 && ChildNode.Bank < 90.0))
+                {
+                    return Fail(Child, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
+                }
+                if (!ChildNode.bBank && !(ChildNode.StepRadius > 0.0))
+                {
+                    return Fail(Child, TEXT("wall needs bank= (a straight bank) or radius= > 0 (a transition of its own radius)."));
+                }
+                if (!ReadOutline(Child, TEXT("select"), ChildNode.Outline))
+                {
+                    return false;
+                }
+            }
+            else if (!BuildMound(Child, ChildNode))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
     bool BuildMound(const FPwOp& Op, FNode& Node)
     {
         using namespace PwValueRead;
@@ -906,8 +1792,9 @@ struct FBuilder
         {
             Node.Kind = EKind::Prism;
             Node.bReplace = GetBool(Op.Params, TEXT("replace"), false);
+            Node.Grow = FMath::Max(GetNumber(Op.Params, TEXT("grow"), 0.0), 0.0);
             return ReadOutline(Op, TEXT("outline"), Node.Outline) && ReadField(Op, TEXT("top"), Node.Top)
-                && ReadField(Op, TEXT("bottom"), Node.Bottom);
+                && ReadField(Op, TEXT("bottom"), Node.Bottom) && BuildModifiers(Op, Node);
         }
         if (Name == TEXT("carve"))
         {
@@ -915,6 +1802,15 @@ struct FBuilder
             Node.bBank = HasValue(Op.Params, TEXT("bank"));
             Node.Bank = GetNumber(Op.Params, TEXT("bank"), 45.0);
             Node.Edge = FMath::Max(GetNumber(Op.Params, TEXT("edge"), 0.0), 0.0);
+            Node.Foot = FMath::Max(GetNumber(Op.Params, TEXT("foot"), 0.0), 0.0);
+            Node.FootBlur = FMath::Max(GetNumber(Op.Params, TEXT("foot_blur"), 0.0), 0.0);
+            Node.bFootFloor = GetIdentifier(Op.Params, TEXT("foot_smooth"), TEXT("depth")) == TEXT("floor");
+            Node.bFootNone = GetIdentifier(Op.Params, TEXT("foot_smooth"), TEXT("depth")) == TEXT("none");
+            Node.RimSmooth = FMath::Max(GetNumber(Op.Params, TEXT("rim_smooth"), 0.0), 0.0);
+            Node.bRimAlong = GetBool(Op.Params, TEXT("rim_smooth_along"), true);
+            Node.bFloorAboveRim = GetBool(Op.Params, TEXT("floor_above_rim"), false);
+            Node.Cap = FMath::Max(GetNumber(Op.Params, TEXT("cap"), 0.0), 0.0);
+            Node.RimBlend = FMath::Max(GetNumber(Op.Params, TEXT("rim_blend"), 0.0), 0.0);
             if (Node.bBank && !(Node.Bank > 0.0 && Node.Bank < 90.0))
             {
                 return Fail(Op, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
@@ -954,36 +1850,15 @@ struct FBuilder
                     return Fail(Op, TEXT("radius_by_depth= needs at least one (depth, radius) row."));
                 }
             }
-            for (const FPwOp& Child : Op.Children)
-            {
-                FNode& ChildNode = Node.Children.AddDefaulted_GetRef();
-                if (Child.OpName == TEXT("flat"))
-                {
-                    ChildNode.Kind = EKind::Flat;
-                    ChildNode.FlatRadius = GetNumber(Child.Params, TEXT("radius"), 0.0);
-                    if (!(ChildNode.FlatRadius > 0.0))
-                    {
-                        return Fail(Child, TEXT("radius= must be greater than 0."));
-                    }
-                    if (!ReadOutline(Child, TEXT("outline"), ChildNode.Outline) || !ReadField(Child, TEXT("z"), ChildNode.Z))
-                    {
-                        return false;
-                    }
-                }
-                else if (!BuildMound(Child, ChildNode))
-                {
-                    return false;
-                }
-            }
-            return true;
+            return BuildModifiers(Op, Node);
         }
         if (Name == TEXT("mound"))
         {
             return BuildMound(Op, Node);
         }
-        if (Name == TEXT("flat"))
+        if (Name == TEXT("flat") || Name == TEXT("raise") || Name == TEXT("cradle") || Name == TEXT("wall"))
         {
-            return Fail(Op, TEXT("flat lowers a carve floor and belongs inside a carve block."));
+            return Fail(Op, TEXT("flat, raise and cradle shape a prism top or a carve floor, and wall splits a carve rim; they belong inside a prism or carve block."));
         }
         if (Name == TEXT("box"))
         {
@@ -1030,8 +1905,17 @@ struct FBuilder
 // 256-case marching-cubes table it has no ambiguous face, so the surface of the piecewise-linear
 // field is watertight and manifold by construction. Single-threaded on purpose: vertices and
 // triangles come out in lattice order, so identical input gives an identical mesh.
+// The triangles one lattice cube emitted: contiguous, in emission (lattice) order, so the list is
+// sorted by Key = (I * NY + J) * NZ + K of the cube's low corner.
+struct FCellTris
+{
+    int64 Key = 0;
+    int32 First = 0;
+    int32 Count = 0;
+};
+
 void MarchTetrahedra(const TArray<float>& Field, int32 NX, int32 NY, int32 NZ, const FVector3d& Origin,
-                     double Voxel, FDynamicMesh3& Mesh)
+                     double Voxel, FDynamicMesh3& Mesh, TArray<FCellTris>& Cells)
 {
     // Corner offsets, bit 0 = +X, bit 1 = +Y, bit 2 = +Z.
     static const int32 Tets[6][4] = {
@@ -1100,6 +1984,14 @@ void MarchTetrahedra(const TArray<float>& Field, int32 NX, int32 NY, int32 NZ, c
                 {
                     continue;
                 }
+                const int32 Before = Mesh.MaxTriangleID();
+                ON_SCOPE_EXIT
+                {
+                    if (Mesh.MaxTriangleID() > Before)
+                    {
+                        Cells.Add({ Ids[0], Before, Mesh.MaxTriangleID() - Before });
+                    }
+                };
                 for (const int32* Tet : Tets)
                 {
                     int32 In[4], Out[4];
@@ -1157,6 +2049,317 @@ void MarchTetrahedra(const TArray<float>& Field, int32 NX, int32 NY, int32 NZ, c
     }
 }
 
+// ---------------------------------------------------------------------------
+// Bounded simplification
+// ---------------------------------------------------------------------------
+
+TAutoConsoleVariable<int32> CVarSdfSimplifyBlock(
+    TEXT("pinwright.SdfSimplifyBlock"), 40,
+    TEXT("sdf reduce=: lattice cubes per side of the blocks simplified in parallel before the whole-mesh pass. 0 simplifies the whole mesh in one pass. The result is deterministic for any value."));
+
+// Projection onto the sampled surface, answered from the lattice. Every sampled triangle lies in
+// the cube that emitted it, so a surface point within Tol of P lies in one of the (at most eight)
+// cubes the Tol-ball around P touches: for the simplifier's only question, whether the surface is
+// within Tol, this is exact, at a few triangle distances instead of a tree query. A point with no
+// surface in those cubes comes back as a point beyond Tol.
+class FLatticeProjection final : public IProjectionTarget
+{
+public:
+    const FDynamicMesh3* Mesh = nullptr;
+    const TArray<FCellTris>* Cells = nullptr;
+    FVector3d Origin = FVector3d::ZeroVector;
+    double Voxel = 1.0;
+    double Tol = 0.0;
+    int32 N[3] = { 0, 0, 0 }; // lattice samples per axis
+
+    virtual FVector3d Project(const FVector3d& P, int Identifier = -1) override
+    {
+        const FVector3d L = (P - Origin) / Voxel;
+        const double T = Tol / Voxel;
+        int32 Lo[3], Hi[3];
+        for (int32 A = 0; A < 3; ++A)
+        {
+            Lo[A] = FMath::Clamp(FMath::FloorToInt32(L[A] - T), 0, N[A] - 2);
+            Hi[A] = FMath::Clamp(FMath::FloorToInt32(L[A] + T), 0, N[A] - 2);
+        }
+        double Best = TNumericLimits<double>::Max();
+        FVector3d BestPoint = P + FVector3d(2.0 * Tol + Voxel, 0.0, 0.0);
+        for (int32 I = Lo[0]; I <= Hi[0]; ++I)
+        {
+            for (int32 J = Lo[1]; J <= Hi[1]; ++J)
+            {
+                for (int32 K = Lo[2]; K <= Hi[2]; ++K)
+                {
+                    const int64 Key = (int64(I) * N[1] + J) * N[2] + K;
+                    const int32 At = Algo::LowerBoundBy(*Cells, Key, [](const FCellTris& C) { return C.Key; });
+                    if (At >= Cells->Num() || (*Cells)[At].Key != Key)
+                    {
+                        continue;
+                    }
+                    const FCellTris& Cell = (*Cells)[At];
+                    for (int32 Tid = Cell.First; Tid < Cell.First + Cell.Count; ++Tid)
+                    {
+                        if (!Mesh->IsTriangle(Tid))
+                        {
+                            continue;
+                        }
+                        FTriangle3d Tri;
+                        Mesh->GetTriVertices(Tid, Tri.V[0], Tri.V[1], Tri.V[2]);
+                        FDistPoint3Triangle3d Dist(P, Tri);
+                        const double D2 = Dist.GetSquared();
+                        if (D2 < Best)
+                        {
+                            Best = D2;
+                            BestPoint = Dist.ClosestTrianglePoint;
+                        }
+                    }
+                }
+            }
+        }
+        return BestPoint;
+    }
+};
+
+// One QEM pass: boundary edges and Pinned vertices fixed, no collapse moving the surface more than
+// the target's tolerance from the sampled surface.
+void SimplifyPass(FDynamicMesh3& Mesh, FLatticeProjection& Target, int32 TargetCount, const TFunctionRef<bool(int32)> IsPinned)
+{
+    FMeshConstraints Constraints;
+    for (const int32 EdgeID : Mesh.BoundaryEdgeIndicesItr())
+    {
+        Constraints.SetOrUpdateEdgeConstraint(EdgeID, FEdgeConstraint::FullyConstrained());
+        const FIndex2i EdgeV = Mesh.GetEdgeV(EdgeID);
+        Constraints.SetOrUpdateVertexConstraint(EdgeV.A, FVertexConstraint::FullyConstrained());
+        Constraints.SetOrUpdateVertexConstraint(EdgeV.B, FVertexConstraint::FullyConstrained());
+    }
+    for (const int32 Vid : Mesh.VertexIndicesItr())
+    {
+        if (IsPinned(Vid))
+        {
+            Constraints.SetOrUpdateVertexConstraint(Vid, FVertexConstraint::FullyConstrained());
+        }
+    }
+    FQEMSimplification Simplifier(&Mesh);
+    Simplifier.SetExternalConstraints(MoveTemp(Constraints));
+    Simplifier.SetProjectionTarget(&Target);
+    Simplifier.GeometricErrorConstraint = FQEMSimplification::EGeometricErrorCriteria::PredictedPointToProjectionTarget;
+    Simplifier.GeometricErrorTolerance = Target.Tol;
+    Simplifier.bPreventTinyTriangles = true;
+    // No collapse may turn a neighbouring triangle by more than ~78 degrees. With the default (0, only
+    // a full reversal is refused) a vertex next to a fixed side (a block side, the region boundary)
+    // could collapse onto it and leave an ear of three side vertices standing on edge: a fin, a
+    // bowtie where two fins meet, or a near-zero-area triangle.
+    Simplifier.SetEdgeFlipTolerance(0.2);
+    // On a plane every collapse costs zero, so QEM would collapse in arbitrary order into fans of
+    // slivers around a few vertices of huge valence (and every tolerance check walks those rings:
+    // a tilted plane took minutes). A small pull towards the edge midpoint makes short edges go
+    // first, which keeps flat ground even and the pass near-linear.
+    Simplifier.RegularizeWeight = 0.01;
+    Simplifier.RegularizeMethod = ERegularizeSimplificationMethod::Position;
+    Simplifier.SimplifyToTriangleCount(FMath::Max(1, TargetCount));
+}
+
+// Smallest angle of a triangle, in radians.
+double MinAngle(const FVector3d& A, const FVector3d& B, const FVector3d& C)
+{
+    return VectorUtil::TriangleInternalAngles(A, B, C).GetMin();
+}
+
+// Edge flips on the simplified mesh. Every collapse on a plane is free to QEM, so flat ground ends
+// up as fans of slivers around a few vertices. An interior edge is flipped when that raises the
+// smaller of its two triangles' smallest angles, neither new triangle turns over, and the new
+// edge's midpoint and the new centroids stay within Tol of the sampled surface. Edges go in ID
+// order, pass after pass until none flips, so the result is deterministic.
+void FlipSlivers(FDynamicMesh3& Mesh, FLatticeProjection& Target, int32 MaxPasses)
+{
+    const double TolSq = Target.Tol * Target.Tol;
+    const double Margin = FMath::DegreesToRadians(1.0);
+    auto Within = [&Target, TolSq](const FVector3d& P) { return DistanceSquared(Target.Project(P), P) <= TolSq; };
+    for (int32 Pass = 0; Pass < MaxPasses; ++Pass)
+    {
+        int32 Flips = 0;
+        for (const int32 E : Mesh.EdgeIndicesItr())
+        {
+            if (Mesh.IsBoundaryEdge(E))
+            {
+                continue;
+            }
+            const FDynamicMesh3::FEdge Edge = Mesh.GetEdge(E);
+            int32 A = Edge.Vert[0];
+            int32 B = Edge.Vert[1];
+            const int32 C = IndexUtil::OrientTriEdgeAndFindOtherVtx(A, B, Mesh.GetTriangle(Edge.Tri[0]));
+            const int32 D = IndexUtil::FindTriOtherVtx(A, B, Mesh.GetTriangle(Edge.Tri[1]));
+            if (C == IndexConstants::InvalidID || D == IndexConstants::InvalidID || Mesh.FindEdge(C, D) != IndexConstants::InvalidID)
+            {
+                continue;
+            }
+            const FVector3d PA = Mesh.GetVertex(A), PB = Mesh.GetVertex(B), PC = Mesh.GetVertex(C), PD = Mesh.GetVertex(D);
+            const double Before = FMath::Min(MinAngle(PA, PB, PC), MinAngle(PB, PA, PD));
+            const double After = FMath::Min(MinAngle(PC, PD, PB), MinAngle(PD, PC, PA));
+            if (After <= Before + Margin)
+            {
+                continue;
+            }
+            const FVector3d N0 = VectorUtil::Normal(PA, PB, PC), N1 = VectorUtil::Normal(PB, PA, PD);
+            const FVector3d M0 = VectorUtil::Normal(PC, PD, PB), M1 = VectorUtil::Normal(PD, PC, PA);
+            if (M0.Dot(N0) <= 0.5 || M0.Dot(N1) <= 0.5 || M1.Dot(N0) <= 0.5 || M1.Dot(N1) <= 0.5)
+            {
+                continue;
+            }
+            if (!Within(0.5 * (PC + PD)) || !Within((PC + PD + PB) / 3.0) || !Within((PD + PC + PA) / 3.0))
+            {
+                continue;
+            }
+            FDynamicMesh3::FEdgeFlipInfo Info;
+            if (Mesh.FlipEdge(E, Info) == EMeshResult::Ok)
+            {
+                ++Flips;
+            }
+        }
+        if (Flips == 0)
+        {
+            break;
+        }
+    }
+}
+
+// Simplifies Sampled (the marching output, triangle IDs as emitted) to at most (1 - Reduce) of its
+// triangles. Blocks of BlockCubes x BlockCubes lattice columns are simplified in parallel with
+// their sides fixed, then the merged mesh is simplified as a whole, which also thins the block
+// seams. Pinned holds sampled vertex IDs that must not move.
+FDynamicMesh3 SimplifyBounded(const FDynamicMesh3& Sampled, const TArray<FCellTris>& Cells, FLatticeProjection& Target,
+                              double Reduce, int32 BlockCubes, const TSet<int32>& Pinned)
+{
+    const int32 FinalCount = FMath::RoundToInt32(Sampled.TriangleCount() * (1.0 - Reduce));
+    const int32 NY = Target.N[1];
+    const int32 NZ = Target.N[2];
+    const int32 BX = BlockCubes > 0 ? FMath::DivideAndRoundUp(Target.N[0] - 1, BlockCubes) : 1;
+    const int32 BY = BlockCubes > 0 ? FMath::DivideAndRoundUp(NY - 1, BlockCubes) : 1;
+    if (BX * BY <= 1)
+    {
+        FDynamicMesh3 Whole(Sampled);
+        SimplifyPass(Whole, Target, FinalCount, [&Pinned](int32 Vid) { return Pinned.Contains(Vid); });
+        FlipSlivers(Whole, Target, 8);
+        return Whole;
+    }
+
+    TArray<TArray<int32>> BlockTris;
+    BlockTris.SetNum(BX * BY);
+    for (const FCellTris& Cell : Cells)
+    {
+        const int32 I = int32(Cell.Key / (int64(NY) * NZ));
+        const int32 J = int32((Cell.Key / NZ) % NY);
+        TArray<int32>& Tris = BlockTris[(I / BlockCubes) * BY + J / BlockCubes];
+        for (int32 Tid = Cell.First; Tid < Cell.First + Cell.Count; ++Tid)
+        {
+            if (Sampled.IsTriangle(Tid))
+            {
+                Tris.Add(Tid);
+            }
+        }
+    }
+
+    struct FBlock
+    {
+        FDynamicMesh3 Mesh;
+        TArray<int32> ToSampled; // block vertex ID -> sampled vertex ID
+    };
+    TArray<FBlock> Blocks;
+    Blocks.SetNum(BX * BY);
+    ParallelFor(Blocks.Num(), [&](int32 B)
+    {
+        FBlock& Block = Blocks[B];
+        TMap<int32, int32> FromSampled;
+        for (const int32 Tid : BlockTris[B])
+        {
+            const FIndex3i Tri = Sampled.GetTriangle(Tid);
+            FIndex3i Local;
+            for (int32 C = 0; C < 3; ++C)
+            {
+                if (const int32* Found = FromSampled.Find(Tri[C]))
+                {
+                    Local[C] = *Found;
+                }
+                else
+                {
+                    Local[C] = Block.Mesh.AppendVertex(Sampled.GetVertex(Tri[C]));
+                    Block.ToSampled.Add(Tri[C]);
+                    FromSampled.Add(Tri[C], Local[C]);
+                }
+            }
+            Block.Mesh.AppendTriangle(Local);
+        }
+        if (Block.Mesh.TriangleCount() > 0)
+        {
+            SimplifyPass(Block.Mesh, Target, FMath::RoundToInt32(Block.Mesh.TriangleCount() * (1.0 - Reduce)),
+                [&Block, &Pinned](int32 Vid) { return Pinned.Contains(Block.ToSampled[Vid]); });
+        }
+    });
+
+    // Merge in block order. A vertex on a block side never moved and is shared by sampled ID; an
+    // inner vertex belongs to one block, so keying by sampled ID is exact for both.
+    FDynamicMesh3 Merged;
+    TArray<int32> ToMerged;
+    ToMerged.Init(INDEX_NONE, Sampled.MaxVertexID());
+    TArray<int32> MergedToSampled;
+    for (FBlock& Block : Blocks)
+    {
+        for (const int32 Tid : Block.Mesh.TriangleIndicesItr())
+        {
+            const FIndex3i Tri = Block.Mesh.GetTriangle(Tid);
+            FIndex3i Out;
+            for (int32 C = 0; C < 3; ++C)
+            {
+                int32& Id = ToMerged[Block.ToSampled[Tri[C]]];
+                if (Id == INDEX_NONE)
+                {
+                    Id = Merged.AppendVertex(Block.Mesh.GetVertex(Tri[C]));
+                    MergedToSampled.Add(Block.ToSampled[Tri[C]]);
+                }
+                Out[C] = Id;
+            }
+            Merged.AppendTriangle(Out);
+        }
+        Block.Mesh.Clear();
+    }
+    SimplifyPass(Merged, Target, FinalCount, [&MergedToSampled, &Pinned](int32 Vid) { return Pinned.Contains(MergedToSampled[Vid]); });
+    FlipSlivers(Merged, Target, 8);
+    return Merged;
+}
+
+// Triangle pairs of Mesh that cross or coincide (the health report's definition), as boxes.
+TArray<FAxisAlignedBox3d> SelfIntersectionBoxes(const FDynamicMesh3& Mesh)
+{
+    FDynamicMeshAABBTree3 Tree(&Mesh, true);
+    const TFunction<bool(FIntrTriangle3Triangle3d&)> IntersectFn = [](FIntrTriangle3Triangle3d& Intr)
+    {
+        Intr.SetReportCoplanarIntersection(true);
+        return FDynamicMeshAABBTree3::TriangleIntersection(Intr);
+    };
+    const MeshIntersection::FIntersectionsQueryResult Hits =
+        Tree.FindAllSelfIntersections(/*bIgnoreTopoConnected=*/true, IMeshSpatial::FQueryOptions(), IntersectFn);
+    TArray<FAxisAlignedBox3d> Boxes;
+    auto Add = [&Mesh, &Boxes](int32 A, int32 B)
+    {
+        FAxisAlignedBox3d Box = Mesh.GetTriBounds(A);
+        Box.Contain(Mesh.GetTriBounds(B));
+        Boxes.Add(Box);
+    };
+    for (const MeshIntersection::FPointIntersection& Hit : Hits.Points)
+    {
+        Add(Hit.TriangleID[0], Hit.TriangleID[1]);
+    }
+    for (const MeshIntersection::FSegmentIntersection& Hit : Hits.Segments)
+    {
+        Add(Hit.TriangleID[0], Hit.TriangleID[1]);
+    }
+    for (const MeshIntersection::FPolygonIntersection& Hit : Hits.Polygons)
+    {
+        Add(Hit.TriangleID[0], Hit.TriangleID[1]);
+    }
+    return Boxes;
+}
+
 // Lattice budget: the field is one float per sample, so this is a 256 MB ceiling.
 constexpr int64 MaxSamples = 64ll * 1024 * 1024;
 } // namespace PwModelSdfPrivate
@@ -1202,11 +2405,16 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("outline"), T::PointList2, TEXT(""), OutlineText, true),
             Param(TEXT("replace"), T::Bool, TEXT("false"),
                 TEXT("Clear everything already inside the outline's column before adding the prism, so a lower level can sit inside a higher one. Statement order is priority: a later replace prism wins where outlines overlap. Its walls sit exactly on its outline, and it joins flush neighbours without a seam.")),
+            Param(TEXT("grow"), T::Number, TEXT("0"),
+                TEXT("The solid stands this far outside the outline, while replace= still clears only inside it less grow: walls stand proud of the plan, and where two prisms meet the taller wall wins over the band, as in a union of dilated levels.")),
         };
         AppendFieldParams(P, TEXT("top"), TEXT("Top surface height"));
         AppendFieldParams(P, TEXT("bottom"), TEXT("Bottom surface height; omitted, the prism reaches down through the sampled region"));
-        Ops.Add(SdfOp(TEXT("prism"),
-            TEXT("A polygon outline extruded vertically between two height fields: a deck, a level, a ramp or bank (a tilted top), a wall. Sets the deck height to its top inside the outline."), MoveTemp(P)));
+        FPwModelOpSpec Prism = SdfOp(TEXT("prism"),
+            TEXT("A polygon outline extruded vertically between two height fields: a deck, a level, a ramp or bank (a tilted top), a wall. Its optional block holds flat, raise and mound statements that shape its top (terraces, banks, rollers). Sets the deck height to its top inside the outline."), MoveTemp(P));
+        Prism.bAcceptsBlock = true;
+        Prism.bBlockOptional = true;
+        Ops.Add(MoveTemp(Prism));
     }
     {
         TArray<FPwModelParamSpec> P = {
@@ -1215,7 +2423,27 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
                 TEXT("Straight wall at this slope in degrees (0-90 exclusive) from the rim down to the floor, instead of the radius profile. Exclusive with radius.")),
             Param(TEXT("edge"), T::Number, TEXT("0"),
                 TEXT("Rounds the rim, where the wall meets the deck, to an arc of this radius (bullnose or pool coping). 0 keeps a sharp rim; a sharp edge that does not follow the voxel grid meshes as a saw-tooth up to half a voxel deep, so give a visible rim at least 1.5 voxel.")),
+            Param(TEXT("foot"), T::Number, TEXT("0"),
+                TEXT("Reads each wall's depth at its foot instead of under the point: the floor this far inward along the rim normal, then at the transition's own plan width, twice. A wall then follows its local floor (sloped floors, spines, mesas) and keeps one profile down to it; past the foot the floor is the local one. 0 is off.")),
+            Param(TEXT("foot_blur"), T::Number, TEXT("0"),
+                TEXT("Gaussian sigma (units) applied to the foot depth within 3 sigma inward of the wall foot, so walls meeting at a corner (where the foot direction flips) leave no cliff. Also sets the hand-over from the foot depth to the local floor (1.5 sigma past the foot) and the blend of a wall's bank into the foot width (5 sigma from its select polygon).")),
+            Param(TEXT("rim_smooth"), T::Number, TEXT(""),
+                TEXT("Rim height from the deck just outside the outline, smoothed along it: the deck at 0.15, 0.3 and 0.5 of this window outside each point every tenth of it (median of the three), a running median over the window and a Gaussian of 0.15 window. For a rim over several deck levels: a level change along the rim becomes a ramp about one window long, and zone edges near the rim do not cut the wall. Exclusive with every rim spelling.")),
+            Param(TEXT("rim_smooth_along"), T::Bool, TEXT("true"),
+                TEXT("With rim_smooth: false keeps each point's median of the three deck samples and skips the running median and Gaussian along the outline, so a deck ledge meeting the rim stays a step (one profile step, a tenth of the window, long).")),
+            Param(TEXT("floor_above_rim"), T::Bool, TEXT("false"),
+                TEXT("Where the floor rises above the rim inside the outline, the floor is added as solid instead of being capped at the rim, and no wall cuts below the floor: rollers or crests higher than the deck, raised floors beside a wall.")),
+            Param(TEXT("rim_blend"), T::Number, TEXT("0"),
+                TEXT("Where the rim (rim= or rim_smooth=) is above the deck, fills a band this wide outside the outline so the deck slopes linearly up from its own height at the band's edge to the rim height at the outline: the deck meets the wall top, and a coping placed on the rim sits on concrete. A deck above the rim is left as it is.")),
+            Param(TEXT("cap"), T::Number, TEXT("0"),
+                TEXT("Also clears everything above the deck in a band this wide on both sides of the rim, so a neighbouring level that overlaps the rim (grow=) leaves no blade standing where the deck outside is lower.")),
         };
+        {
+            FPwModelParamSpec Smooth = Param(TEXT("foot_smooth"), T::Enum, TEXT("depth"),
+                TEXT("What foot_blur smooths: depth (the wall depth), floor (the floor height at the foot, so the depth follows a rim that changes quickly along it) or none (no blur: each wall keeps its own constant-radius profile; foot_blur still sets the hand-over widths)."));
+            Smooth.AllowedValues = { TEXT("depth"), TEXT("floor"), TEXT("none") };
+            P.Add(MoveTemp(Smooth));
+        }
         AppendFieldParams(P, TEXT("rim"), TEXT("Rim height; omitted, the deck height under each point (the top of the last heightfield or prism in this block containing it), and nothing is carved where there is none"));
         AppendFieldParams(P, TEXT("floor"), TEXT("Floor height. Exclusive with depth"));
         AppendFieldParams(P, TEXT("depth"), TEXT("Floor depth below the rim. Exclusive with floor"));
@@ -1225,7 +2453,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
         P.Add(Param(TEXT("radius_outline"), T::NumberList, TEXT(""),
             TEXT("Transition radius per wall: one value per outline point, linear along each outline segment, taken from the segment nearest the point. Equal values along the points of a wall give it a constant radius. Exclusive with radius and bank.")));
         FPwModelOpSpec Carve = SdfOp(TEXT("carve"),
-            TEXT("Removes a pocket below a rim outline: a pool, bowl, quarter pipe, ditch or channel. The wall profile is a function of the distance inside the outline: vertical extension, then a transition of `radius` into the floor, or a straight `bank`. Its optional block holds `flat` statements that lower the floor to flat terraces and `mound` statements that raise it (humps, hips, spines; the highest mound wins)."),
+            TEXT("Removes a pocket below a rim outline: a pool, bowl, quarter pipe, ditch or channel. The wall profile is a function of the distance inside the outline: vertical extension, then a transition of `radius` into the floor, or a straight `bank`. Its optional block holds `flat` statements that lower the floor to terraces, `raise` statements that lift it (banked mesas, spines, rollers), `mound` statements that add humps (the highest mound wins), and `wall` statements that give runs of the rim their own straight bank."),
             MoveTemp(P));
         Carve.bAcceptsBlock = true;
         Carve.bBlockOptional = true;
@@ -1239,18 +2467,56 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("height"), T::Number, TEXT(""), TEXT("Height of the core above the base."), true),
             Param(TEXT("radius"), T::Number, TEXT(""), TEXT("Shoulder width: the height falls off as a half cosine from the core to zero at this distance."), true),
         };
-        AppendFieldParams(P, TEXT("base"), TEXT("Base height; omitted, the deck height. Not allowed inside carve, where the carve floor is the base"));
+        AppendFieldParams(P, TEXT("base"), TEXT("Base height; omitted, the deck height. Not allowed inside carve or prism, where the floor or top is the base"));
         {
             TArray<FPwModelParamSpec> F = {
                 Param(TEXT("outline"), T::PointList2, TEXT(""), TEXT("The flat area [(x, y), ...]: at least 3 points, either winding."), true),
                 Param(TEXT("radius"), T::Number, TEXT(""), TEXT("Transition radius: outside the outline the floor rises from the flat on a circular arc of this radius until it meets the carve floor."), true),
             };
+            F.Add(Param(TEXT("radius_top"), T::Number, TEXT(""),
+                TEXT("Makes the rise an S-curve up to the base level: concave `radius` at the flat, convex `radius_top` into the base, tangent, with a vertical between them when the step is taller than the two radii. Omitted, the concave arc meets the base at a crease.")));
             AppendFieldParams(F, TEXT("z"), TEXT("Height of the flat"));
             Ops.Add(SdfOp(TEXT("flat"),
-                TEXT("Inside a carve block only: lowers the carve floor to a flat terrace at z inside its outline, rising out of it with a circular transition of `radius`; the carve floor is the lowest of its own floor and every flat. Mounds then raise the result."), MoveTemp(F)));
+                TEXT("Inside a carve or prism block: lowers the floor (or top) to a flat terrace at z inside its outline, rising out of it with a circular transition of `radius` (an S-curve with `radius_top`); the result is the lowest of the base and every flat. Raises and mounds then lift it."), MoveTemp(F)));
         }
+        {
+            TArray<FPwModelParamSpec> R = {
+                Param(TEXT("outline"), T::PointList2, TEXT(""), TEXT("A raised area [(x, y), ...]: full height inside. One of outline, path.")),
+                Param(TEXT("path"), T::PointList2, TEXT(""), TEXT("A raised line [(x, y), ...] (a crest, a spine, the top line of a bank): full height on it. One of outline, path.")),
+                Param(TEXT("bank"), T::Number, TEXT(""),
+                    TEXT("Falls away at this slope in degrees (0-90 exclusive): a banked mesa or spine. Without radius it falls until it meets the surface; with radius it stops at the base with a toe fillet of that radius.")),
+                Param(TEXT("radius"), T::Number, TEXT(""),
+                    TEXT("With bank: the toe fillet into the base. Without bank: a roller, the concave radius at its foot on the base.")),
+                Param(TEXT("radius_top"), T::Number, TEXT("0"),
+                    TEXT("Roller only: the convex radius at its crest, tangent to the concave foot (a vertical between them when the height exceeds both radii).")),
+            };
+            {
+                FPwModelParamSpec Foot = Param(TEXT("foot"), T::Enum, TEXT("base"),
+                    TEXT("What a filleted bank or roller stands on: base (the block's own field) or floor (the surface after the flat statements, so a spine between two floor levels has its own foot on each side and fills no pit beyond its width)."));
+                Foot.AllowedValues = { TEXT("base"), TEXT("floor") };
+                R.Add(MoveTemp(Foot));
+            }
+            AppendFieldParams(R, TEXT("z"), TEXT("Height of the raised area or line"));
+            Ops.Add(SdfOp(TEXT("raise"),
+                TEXT("Inside a carve or prism block: lifts the floor (or top) to z on an outline or along a path, falling to the base (the statement's own field) as a straight bank (`bank`, optionally filleted) or a roller (`radius`, `radius_top`). The result is the highest of the flats' result and every raise. Needs bank or radius."), MoveTemp(R)));
+        }
+        Ops.Add(SdfOp(TEXT("cradle"),
+            TEXT("Inside a carve or prism block, after flat and raise: a spherical cradle. Behind the lip plane through `at` (facing `open`) the floor inside the plan circle of `radius` is the lower inner hemisphere, and outside it a mound of revolution rises from the floor (concave `radius_foot`) to the outer sphere (`radius` + `shell`) as its crest; in front of the plane the inner sphere is carved below the floor, opening the pit to it. An overhanging shell (hood) is a separate solid."), {
+            Param(TEXT("at"), T::Vector3, TEXT(""), TEXT("Sphere centre (x, y, z); the lip plane passes through it."), true),
+            Param(TEXT("radius"), T::Number, TEXT(""), TEXT("Inner sphere radius."), true),
+            Param(TEXT("open"), T::Vector2, TEXT(""), TEXT("Plan direction (x, y) the cradle opens towards: the lip plane's normal."), true),
+            Param(TEXT("shell"), T::Number, TEXT("0"), TEXT("Shell thickness: the mound behind crests on the sphere of radius + shell.")),
+            Param(TEXT("radius_foot"), T::Number, TEXT("0"), TEXT("Concave radius where the mound behind meets the floor.")),
+            Param(TEXT("phi"), T::Vector2, TEXT(""), TEXT("(from, to) azimuths in degrees, counter-clockwise from +X: the back is this wedge instead of the half-plane behind the lip (a lip that flares past the great circle at its foot).")),
+        }));
+        Ops.Add(SdfOp(TEXT("wall"),
+            TEXT("Inside a carve block only: the rim segments whose midpoint lies inside `select` carve their own wall from their own run of the rim: a straight bank of `bank` degrees down to the floor under each point, or (radius without bank) the carve's transition profile with this constant radius. The rest keep the carve's profile. Where unlike walls meet, the edge is crisp."), {
+            Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...] choosing rim segments by their midpoint. A segment belongs to the first wall that selects it."), true),
+            Param(TEXT("bank"), T::Number, TEXT(""), TEXT("Slope in degrees, 0-90 exclusive. Omitted, the wall is a transition of `radius`.")),
+            Param(TEXT("radius"), T::Number, TEXT(""), TEXT("With bank: toe fillet into the floor, tangent to the slope and the floor (omitted, a crease). Without bank: the wall's own transition radius (needed).")),
+        }));
         Ops.Add(SdfOp(TEXT("mound"),
-            TEXT("A cosine-shouldered raise: bump, ridge or mesa. On its own it adds a solid mound on its base (a jump, a hump); inside a carve block it raises that carve's floor."), MoveTemp(P)));
+            TEXT("A cosine-shouldered raise: bump, ridge or mesa. On its own it adds a solid mound on its base (a jump, a hump); inside a carve or prism block it adds to that floor or top."), MoveTemp(P)));
     }
     Ops.Add(SdfOp(TEXT("box"), TEXT("An exact box solid, centred at `at`."), {
         Param(TEXT("at"), T::Vector3, TEXT(""), TEXT("Centre."), true),
@@ -1304,17 +2570,18 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
             ErrorAt(PwSourceDiagnosticCodes::PWSRC_BAD_VALUE, Region,
                 TEXT("region=(x0, y0, x1, y1) needs x1 > x0 and y1 > y0."));
         }
-        // flat only means something inside a carve block; anywhere else in the sdf it is refused.
+        // flat, raise and wall only mean something inside a carve or prism block (their own
+        // Validate checks those children); anywhere else in the sdf they are refused.
         TFunction<void(const TArray<FPwOp>&)> FindStrayFlats = [&](const TArray<FPwOp>& Statements)
         {
             for (const FPwOp& Statement : Statements)
             {
-                if (Statement.OpName == TEXT("flat"))
+                if (Statement.OpName == TEXT("flat") || Statement.OpName == TEXT("raise") || Statement.OpName == TEXT("cradle") || Statement.OpName == TEXT("wall"))
                 {
                     Error(PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP, Statement.Line, Statement.Column,
-                        TEXT("'flat' lowers a carve floor and belongs inside a carve block."));
+                        FString::Printf(TEXT("'%s' shapes a prism top or a carve floor and belongs inside a prism or carve block."), *Statement.OpName));
                 }
-                else if (Statement.OpName != TEXT("carve"))
+                else if (Statement.OpName != TEXT("carve") && Statement.OpName != TEXT("prism"))
                 {
                     FindStrayFlats(Statement.Children);
                 }
@@ -1340,10 +2607,12 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
         { TEXT("heightfield"), { TEXT("z") }, { true }, true },
         { TEXT("prism"), { TEXT("top") }, { true }, true },
         { TEXT("prism"), { TEXT("bottom") }, { true }, false },
-        { TEXT("carve"), { TEXT("rim") }, { true }, false },
+        { TEXT("carve"), { TEXT("rim"), TEXT("rim_smooth") }, { true, false }, false },
         { TEXT("carve"), { TEXT("floor"), TEXT("depth") }, { true, true }, true },
         { TEXT("carve"), { TEXT("radius"), TEXT("radius_outline"), TEXT("radius_by_depth"), TEXT("bank") }, { true, false, false, false }, true },
         { TEXT("flat"), { TEXT("z") }, { true }, true },
+        { TEXT("raise"), { TEXT("z") }, { true }, true },
+        { TEXT("raise"), { TEXT("outline"), TEXT("path") }, { false, false }, true },
         { TEXT("mound"), { TEXT("at"), TEXT("path"), TEXT("outline") }, { false, false, false }, true },
         { TEXT("mound"), { TEXT("base") }, { true }, false },
     };
@@ -1389,7 +2658,7 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
         }
     }
 
-    for (const TCHAR* ListName : { TEXT("outline"), TEXT("path") })
+    for (const TCHAR* ListName : { TEXT("outline"), TEXT("path"), TEXT("select") })
     {
         const FPwValue* List = Op.Params.Find(ListName);
         const int32 Min = FCString::Strcmp(ListName, TEXT("path")) == 0 ? 2 : 3;
@@ -1400,23 +2669,33 @@ void PwModelSdf::Validate(const FPwOp& Op, EPwModelOpContext Context, FErrorFn E
         }
     }
 
-    if (Name == TEXT("carve"))
+    if (Name == TEXT("raise") && !Op.Params.Contains(TEXT("bank")) && !Op.Params.Contains(TEXT("radius")) && !Op.Params.Contains(TEXT("radius_top")))
     {
+        ErrorAt(PwSourceDiagnosticCodes::PWSRC_MISSING_PARAM, nullptr,
+            TEXT("'raise' needs bank= (a straight fall) or radius= (a roller)."));
+    }
+
+    if (Name == TEXT("carve") || Name == TEXT("prism"))
+    {
+        const bool bCarve = Name == TEXT("carve");
         for (const FPwOp& Child : Op.Children)
         {
-            if (Child.OpName == TEXT("flat"))
+            const FString& ChildName = Child.OpName;
+            if (ChildName == TEXT("flat") || ChildName == TEXT("raise") || ChildName == TEXT("cradle") || (bCarve && ChildName == TEXT("wall")))
             {
                 continue;
             }
-            if (Child.OpName != TEXT("mound"))
+            if (ChildName != TEXT("mound"))
             {
-                Error(PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP, Child.Line, Child.Column,
-                    FString::Printf(TEXT("'%s' cannot appear inside carve; its block holds only flat statements, which lower the carve floor, and mound statements, which raise it."), *Child.OpName));
+                Error(PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP, Child.Line, Child.Column, bCarve
+                    ? FString::Printf(TEXT("'%s' cannot appear inside carve; its block holds flat, raise and mound statements, which shape the floor, and wall statements, which bank runs of the rim."), *ChildName)
+                    : FString::Printf(TEXT("'%s' cannot appear inside prism; its block holds flat, raise and mound statements, which shape the top."), *ChildName));
             }
             else if (CountSlot(Child, TEXT("base")) > 0)
             {
                 ErrorAt(PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT, FirstSpelling(Child, TEXT("base")),
-                    TEXT("A mound inside carve stands on the carve floor; base= would give it a second base. Drop base=, or move the mound out of the carve block."));
+                    FString::Printf(TEXT("A mound inside %s stands on its %s; base= would give it a second base. Drop base=, or move the mound out of the block."),
+                        *Name, bCarve ? TEXT("floor") : TEXT("top")));
             }
         }
     }
@@ -1445,6 +2724,7 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
             TEXT("sdf region spans less than one voxel (%g) on an axis."), Voxel));
     }
 
+    const double TStart = FPlatformTime::Seconds();
     FBuilder Builder;
     if (!SourcePath.IsEmpty())
     {
@@ -1456,6 +2736,20 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
     if (!Builder.BuildList(Op.Children, Nodes))
     {
         return FOpResult::Fail(ErrorCodes::ERR_INVALID_ARGUMENT, Builder.Error);
+    }
+
+    {
+        FLattice Lattice;
+        Lattice.X0 = X0;
+        Lattice.Y0 = Y0;
+        Lattice.Voxel = Voxel;
+        Lattice.NX = NX;
+        Lattice.NY = NY;
+        FString PrepareError;
+        if (!PrepareList(Nodes, Lattice, [](double, double) { return NoDeck; }, PrepareError))
+        {
+            return FOpResult::Fail(ErrorCodes::ERR_INVALID_ARGUMENT, PrepareError);
+        }
     }
 
     FEvalContext Ctx;
@@ -1472,7 +2766,7 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
         for (int32 J = 0; J < NY; ++J)
         {
             double Deck = NoDeck;
-            RangeList(Nodes, X0 + I * Voxel, Y0 + J * Voxel, Deck, Ctx.Seam, RowLo[I], RowHi[I]);
+            RangeList(Nodes, X0 + I * Voxel, Y0 + J * Voxel, I, J, Deck, Ctx.Seam, RowLo[I], RowHi[I]);
         }
     });
     double Lo = TNumericLimits<double>::Max();
@@ -1503,7 +2797,7 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
     // task only, so the array is the same whatever the scheduling.
     TArray<float> Field;
     Field.SetNumUninitialized(int32(Samples));
-    const double Snap = 1.0e-3 * Voxel;
+    const double Snap = 1.0e-2 * Voxel;
     ParallelFor(NX, [&](int32 I)
     {
         TArray<double> Acc;
@@ -1512,21 +2806,23 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
         {
             Acc.Init(Air, Ctx.Nz);
             double Deck = NoDeck;
-            EvalList(Nodes, X0 + I * Voxel, Y0 + J * Voxel, Deck, Acc.GetData(), Ctx, Scratch, 0);
+            EvalList(Nodes, X0 + I * Voxel, Y0 + J * Voxel, I, J, Deck, Acc.GetData(), Ctx, Scratch, 0);
             float* Column = Field.GetData() + (int64(I) * NY + J) * Ctx.Nz;
             for (int32 K = 0; K < Ctx.Nz; ++K)
             {
-                // Solid-positive. A sample within a thousandth of a voxel of the surface is put
+                // Solid-positive. A sample within a hundredth of a voxel of the surface is put
                 // on it (zero, see MarchTetrahedra): the crossings next to it would otherwise be
-                // that close together and leave sliver triangles.
+                // that close together and leave near-zero-area triangles that no collapse can remove.
                 const double V = -Acc[K];
                 Column[K] = FMath::Abs(V) < Snap ? 0.f : float(V);
             }
         }
     });
 
+    const double TField = FPlatformTime::Seconds();
     FDynamicMesh3 Mesh;
-    MarchTetrahedra(Field, NX, NY, Ctx.Nz, FVector3d(X0, Y0, Ctx.ZLo), Voxel, Mesh);
+    TArray<FCellTris> Cells;
+    MarchTetrahedra(Field, NX, NY, Ctx.Nz, FVector3d(X0, Y0, Ctx.ZLo), Voxel, Mesh, Cells);
     Field.Empty();
     if (Mesh.TriangleCount() == 0)
     {
@@ -1534,33 +2830,67 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
             TEXT("sdf produced no surface in region (%g, %g)-(%g, %g): the solid is empty or fills it."),
             X0, Y0, RegionValue->Tuple[2], RegionValue->Tuple[3]));
     }
-    const int32 Sampled = Mesh.TriangleCount();
 
+    const double TMarch = FPlatformTime::Seconds();
+    const int32 SampledTris = Mesh.TriangleCount();
+    int32 Rounds = 0;
+    double TCheck = 0.0;
+    TArray<FString> Warnings;
     if (Reduce > 0.0)
     {
-        // The region boundary is fixed so a neighbouring region's mesh meets this one exactly.
-        FMeshConstraints Constraints;
-        for (const int32 EdgeID : Mesh.BoundaryEdgeIndicesItr())
-        {
-            Constraints.SetOrUpdateEdgeConstraint(EdgeID, FEdgeConstraint::FullyConstrained());
-            const FIndex2i EdgeV = Mesh.GetEdgeV(EdgeID);
-            Constraints.SetOrUpdateVertexConstraint(EdgeV.A, FVertexConstraint::FullyConstrained());
-            Constraints.SetOrUpdateVertexConstraint(EdgeV.B, FVertexConstraint::FullyConstrained());
-        }
         // No collapse may move the surface more than a tenth of a voxel from the sampled mesh, so
         // reduce is an upper bound: flat ground thins out, curves and edges keep their density.
-        const FDynamicMesh3 Sampled3(Mesh);
-        FDynamicMeshAABBTree3 Spatial(&Sampled3, true);
-        FMeshProjectionTarget Target(&Sampled3, &Spatial);
-        FQEMSimplification Simplifier(&Mesh);
-        Simplifier.SetExternalConstraints(MoveTemp(Constraints));
-        Simplifier.SetProjectionTarget(&Target);
-        Simplifier.GeometricErrorConstraint = FQEMSimplification::EGeometricErrorCriteria::PredictedPointToProjectionTarget;
-        Simplifier.GeometricErrorTolerance = 0.1 * Voxel;
-        Simplifier.bPreventTinyTriangles = true;
-        Simplifier.SimplifyToTriangleCount(FMath::Max(1, FMath::RoundToInt(Sampled * (1.0 - Reduce))));
+        // The region boundary is fixed, so a neighbouring region's mesh meets this one exactly.
+        FLatticeProjection Target;
+        Target.Mesh = &Mesh;
+        Target.Cells = &Cells;
+        Target.Origin = FVector3d(X0, Y0, Ctx.ZLo);
+        Target.Voxel = Voxel;
+        Target.Tol = 0.1 * Voxel;
+        Target.N[0] = NX;
+        Target.N[1] = NY;
+        Target.N[2] = Ctx.Nz;
+        const int32 BlockCubes = FMath::Max(CVarSdfSimplifyBlock.GetValueOnAnyThread(), 0);
+
+        // A collapse can fold a sliver through a neighbouring sheet, which the bound does not see.
+        // Each crossing pins the sampled vertices around it and the simplification is redone, so
+        // those places keep their sampled triangles; a few rounds, then the sampled mesh itself.
+        TSet<int32> Pinned;
+        bool bClean = false;
+        for (int32 Round = 0; Round < 4 && !bClean; ++Round)
+        {
+            ++Rounds;
+            FDynamicMesh3 Reduced = SimplifyBounded(Mesh, Cells, Target, Reduce, BlockCubes, Pinned);
+            const double TCheck0 = FPlatformTime::Seconds();
+            const TArray<FAxisAlignedBox3d> Crossings = SelfIntersectionBoxes(Reduced);
+            TCheck += FPlatformTime::Seconds() - TCheck0;
+            bClean = Crossings.IsEmpty();
+            if (bClean)
+            {
+                Mesh = MoveTemp(Reduced);
+                break;
+            }
+            for (FAxisAlignedBox3d Box : Crossings)
+            {
+                Box.Expand(Voxel * (1 << Round));
+                for (const int32 Vid : Mesh.VertexIndicesItr())
+                {
+                    if (Box.Contains(Mesh.GetVertex(Vid)))
+                    {
+                        Pinned.Add(Vid);
+                    }
+                }
+            }
+        }
+        if (!bClean)
+        {
+            Warnings.Add(TEXT("sdf: simplification kept crossing itself after 4 rounds, so this region is left unsimplified (reduce= ignored)."));
+        }
         Mesh.CompactInPlace();
     }
+
+    UE_LOG(LogPwModelSdf, Log, TEXT("sdf %dx%dx%d: field %.2f s, march %.2f s (%d tris), reduce %.2f s (%d rounds, crossing checks %.2f s, %d tris)"),
+        NX, NY, Ctx.Nz, TField - TStart, TMarch - TField, SampledTris, FPlatformTime::Seconds() - TMarch, Rounds, TCheck, Mesh.TriangleCount());
 
     Mesh.EnableAttributes();
     FMeshNormals::InitializeOverlayToPerVertexNormals(Mesh.Attributes()->PrimaryNormals(), false);
@@ -1570,6 +2900,7 @@ GeometryOps::FOpResult PwModelSdf::Generate(const FPwOp& Op, UDynamicMesh* Out, 
     }
 
     FOpResult Result = FOpResult::Ok();
+    Result.Warnings = MoveTemp(Warnings);
     Result.TrianglesAfter = Mesh.TriangleCount();
     Result.VerticesAfter = Mesh.VertexCount();
     Result.bChanged = true;

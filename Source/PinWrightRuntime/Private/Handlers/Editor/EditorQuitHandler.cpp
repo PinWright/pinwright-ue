@@ -5,6 +5,7 @@
 // stop the editor via MCP instead of force-killing the OS process.
 //
 // Guards against silent data loss: if any user content/map package is dirty
+// (engine content excepted, EditorQuitPolicy::IsIgnoredDirtyPackage)
 // the caller must explicitly opt into discarding (discard:true) or saving
 // (save:true). Without one of those the handler refuses to exit and reports
 // UNSAVED_CHANGES instead, so the editor never silently drops or silently
@@ -147,7 +148,7 @@ static void EditorQuit_WaitForPieStopThenExit(const TSharedRef<FAsyncResponseTok
 
 // ---- editor.quit ----
 REGISTER_RPC_HANDLER("editor.quit", "editor",
-    "Gracefully request the editor to exit. This editor is shared: if another client has driven it within the last 5 minutes, refuses with EDITOR_IN_USE naming that client's last method and how long ago, unless force:true is passed - an editor nobody is driving falls silent, so a genuinely abandoned one stops refusing once the window elapses. If user content/map packages are dirty, refuses with UNSAVED_CHANGES unless save:true (save first) or discard:true (exit without saving) is passed. An active Play-In-Editor session is ended first and waited out (exiting with PIE live crashes the editor during Slate shutdown); the response is held until the session is gone and reports pieWasActive/pieStopped, or fails with PIE_STOP_FAILED (no exit) if PIE will not stop within 15s. Every open asset editor is then closed (one left open crashes the editor in its own destructor during Slate shutdown) and counted as assetEditorsClosed/assetEditorsRemaining. Every job still running is then ended - cancelled if it has a cancel hook, otherwise failed with EDITOR_EXITING - so streaming clients get a terminal event before the process goes, and its tickets are listed as jobsTerminated. Acks once clear, then exits ~1s later so the async response flushes before the engine tears down. In a -game / packaged process the same in-use check and job termination apply, there are no packages, PIE or asset editors (dirtyCount 0, pieWasActive false), and the game process exits.",
+    "Gracefully request the editor to exit. This editor is shared: if another client has driven it within the last 5 minutes, refuses with EDITOR_IN_USE naming that client's last method and how long ago, unless force:true is passed - an editor nobody is driving falls silent, so a genuinely abandoned one stops refusing once the window elapses. If user content/map packages are dirty, refuses with UNSAVED_CHANGES unless save:true (save first) or discard:true (exit without saving) is passed. Engine content (/Engine/...), which the editor dirties by itself, never refuses and is never saved: its dirty flags are cleared on exit and it is listed as ignoredDirtyPackages; untitled /Temp/ maps still refuse. An active Play-In-Editor session is ended first and waited out (exiting with PIE live crashes the editor during Slate shutdown); the response is held until the session is gone and reports pieWasActive/pieStopped, or fails with PIE_STOP_FAILED (no exit) if PIE will not stop within 15s. Every open asset editor is then closed (one left open crashes the editor in its own destructor during Slate shutdown) and counted as assetEditorsClosed/assetEditorsRemaining. Every job still running is then ended - cancelled if it has a cancel hook, otherwise failed with EDITOR_EXITING - so streaming clients get a terminal event before the process goes, and its tickets are listed as jobsTerminated. Acks once clear, then exits ~1s later so the async response flushes before the engine tears down. In a -game / packaged process the same in-use check and job termination apply, there are no packages, PIE or asset editors (dirtyCount 0, pieWasActive false), and the game process exits.",
     RPC_PARAMS(
         RPC_PARAM_OPT("reason", "string", "Optional reason string recorded in the exit log."),
         RPC_PARAM_OPT("save", "boolean", "If true, save all dirty content/map packages (unattended, no prompt) before exiting."),
@@ -209,14 +210,28 @@ REGISTER_RPC_HANDLER("editor.quit", "editor",
   }
 #endif
 
+  // Engine content the editor dirtied by itself neither blocks nor gets
+  // saved (EditorQuitPolicy::IsIgnoredDirtyPackage); their flags are cleared below once the
+  // exit is committed.
+  TArray<UPackage*> IgnoredPackages;
   TArray<FString> DirtyNames;
   DirtyNames.Reserve(DirtyPackages.Num());
+  for (int32 i = DirtyPackages.Num() - 1; i >= 0; --i)
+  {
+    UPackage* Pkg = DirtyPackages[i];
+    if (!Pkg)
+    {
+      DirtyPackages.RemoveAt(i);
+    }
+    else if (EditorQuitPolicy::IsIgnoredDirtyPackage(Pkg->GetName()))
+    {
+      IgnoredPackages.Add(Pkg);
+      DirtyPackages.RemoveAt(i);
+    }
+  }
   for (const UPackage* Pkg : DirtyPackages)
   {
-    if (Pkg)
-    {
-      DirtyNames.Add(Pkg->GetName());
-    }
+    DirtyNames.Add(Pkg->GetName());
   }
   const int32 DirtyCount = DirtyNames.Num();
 
@@ -264,6 +279,15 @@ REGISTER_RPC_HANDLER("editor.quit", "editor",
   bool bSaved = false;
   bool bDiscarded = false;
 
+  // Before the save, so save:true never writes engine content, and so shutdown has nothing
+  // left to prompt about.
+  TArray<TSharedPtr<FJsonValue>> IgnoredNames;
+  for (UPackage* Pkg : IgnoredPackages)
+  {
+    IgnoredNames.Add(MakeShared<FJsonValueString>(Pkg->GetName()));
+    Pkg->SetDirtyFlag(false);
+  }
+
 #if WITH_EDITOR
   if (bSave && DirtyCount > 0)
   {
@@ -305,6 +329,7 @@ REGISTER_RPC_HANDLER("editor.quit", "editor",
   Resp->SetBoolField(TEXT("saved"), bSaved);
   Resp->SetBoolField(TEXT("discarded"), bDiscarded);
   Resp->SetNumberField(TEXT("dirtyCount"), DirtyCount);
+  Resp->SetArrayField(TEXT("ignoredDirtyPackages"), IgnoredNames);
 
   // 4) End any live PIE session BEFORE requesting exit (see the teardown-ordering
   // note at the top of this file). IsPlaySessionInProgress() also covers a session

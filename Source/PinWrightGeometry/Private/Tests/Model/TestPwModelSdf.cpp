@@ -22,6 +22,9 @@
 #include "Model/PwModelDiagnostic.h"
 #include "Model/PwModelParser.h"
 #include "Model/PwModelSdf.h"
+#include "Model/PwModelShapeOps.h"
+#include "DynamicMesh/DynamicMeshAABBTree3.h"
+#include "DynamicMesh/DynamicMeshAttributeSet.h"
 
 namespace
 {
@@ -185,6 +188,18 @@ bool FPwModelSdfCarveEdgeTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("the rounded rim at 45 degrees"), SdfTest_SurfaceZ(Mesh, -308.79, 0), -8.79, 1.5);
     TestNearlyEqual(TEXT("the deck beyond the round is untouched"), SdfTest_SurfaceZ(Mesh, -340, 0), 0.0, 0.5);
     TestTrue(TEXT("on the rim line the surface has dropped the full radius"), SdfTest_SurfaceZ(Mesh, -300.5, 0) < -20.0);
+
+    // The round is the corner between the wall and the rim level only: a deck standing above a
+    // lower rim= keeps its height outside the outline, and a level whose side runs along the wall
+    // just inside the outline is not rounded against.
+    UE::Geometry::FDynamicMesh3 HighDeck;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=50\n        carve outline=%s rim=0 floor=-150 radius=100 edge=10\n"),
+            *SdfTest_Circle(0, 0, 300, 360))), HighDeck))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("a deck above the rim keeps its height outside the outline"), SdfTest_SurfaceZ(HighDeck, -330, 0), 50.0, 0.5);
     return true;
 }
 
@@ -477,6 +492,14 @@ bool FPwModelSdfParserTest::RunTest(const FString& Parameters)
         { TEXT("        cylinder radius=1\n"), PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP },
         { TEXT("        flat outline=[(0, 0), (10, 0), (0, 10)] z=-1 radius=1\n"), PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP },
         { TEXT("        carve outline=[(0, 0), (10, 0), (0, 10)] floor=-1 radius=1 radius_by_depth=[(0, 1), (5, 2)]\n"), PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT },
+        { TEXT("        carve outline=[(0, 0), (10, 0), (0, 10)] rim=0 rim_smooth=10 floor=-1 radius=1\n"), PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT },
+        { TEXT("        prism outline=[(0, 0), (10, 0), (0, 10)] top=1 {\n            raise path=[(0, 0), (5, 5)] z=2\n        }\n"), PwSourceDiagnosticCodes::PWSRC_MISSING_PARAM },
+        { TEXT("        prism outline=[(0, 0), (10, 0), (0, 10)] top=1 {\n            raise path=[(0, 0), (5, 5)] outline=[(0, 0), (1, 0), (0, 1)] z=2 bank=30\n        }\n"), PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT },
+        { TEXT("        prism outline=[(0, 0), (10, 0), (0, 10)] top=1 {\n            wall select=[(0, 0), (1, 0), (0, 1)] bank=30\n        }\n"), PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP },
+        { TEXT("        wall select=[(0, 0), (1, 0), (0, 1)] bank=30\n"), PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP },
+        { TEXT("        raise path=[(0, 0), (5, 5)] z=2 bank=30\n"), PwSourceDiagnosticCodes::PWSRC_UNKNOWN_OP },
+        { TEXT("        prism outline=[(0, 0), (10, 0), (0, 10)] top=1 {\n            mound at=(1, 1) height=1 radius=1 base=0\n        }\n"), PwModelDiagnosticCodes::PWMODEL_FIELD_CONFLICT },
+        { TEXT("        carve outline=[(0, 0), (10, 0), (0, 10)] floor=-1 radius=1 foot=2 foot_smooth=sideways\n"), PwSourceDiagnosticCodes::PWSRC_BAD_VALUE },
     };
     for (const FCase& Case : Cases)
     {
@@ -497,8 +520,525 @@ bool FPwModelSdfParserTest::RunTest(const FString& Parameters)
         TEXT("        heightfield z_points=[(0, 0, 1), (100, 100, 3)]\n")
         TEXT("        prism outline=[(10, 10), (90, 10), (50, 90)] top_plane=(5, 0.1, 0) replace=true\n")
         TEXT("        subtract blend=5 {\n            sphere at=(50, 50, 10) radius=20\n        }\n")
-        TEXT("        carve outline=[(20, 20), (80, 20), (80, 80), (20, 80)] depth=30 bank=40\n")),
+        TEXT("        carve outline=[(20, 20), (80, 20), (80, 80), (20, 80)] depth=30 bank=40\n")
+        TEXT("        prism outline=[(0, 0), (40, 0), (40, 40)] top=2 grow=1 replace=true {\n")
+        TEXT("            flat outline=[(5, 5), (10, 5), (10, 10)] z=1 radius=2 radius_top=1\n")
+        TEXT("            raise path=[(0, 0), (30, 30)] z=4 bank=20 radius=3\n")
+        TEXT("            raise outline=[(0, 0), (3, 0), (0, 3)] z=3 radius=2 radius_top=1\n")
+        TEXT("            mound at=(5, 5) height=1 radius=2\n")
+        TEXT("        }\n")
+        TEXT("        carve outline=[(20, 20), (80, 20), (80, 80), (20, 80)] floor=-30 radius_by_depth=[(10, 5), (30, 9)] foot=10 foot_blur=2 foot_smooth=floor rim_smooth=20 floor_above_rim=true cap=1 {\n")
+        TEXT("            wall select=[(70, 0), (100, 0), (100, 100), (70, 100)] bank=30 radius=4\n")
+        TEXT("            raise path=[(30, 50), (70, 50)] z=5 radius=8 radius_top=6\n")
+        TEXT("        }\n")),
         Document, Diagnostics);
     TestTrue(*FString::Printf(TEXT("a well-formed body parses clean. %s"), *SdfTest_Join(Diagnostics)), bClean);
+    return true;
+}
+
+// flat radius_top: the rise is an S-curve (concave radius, convex radius_top, tangent) up to the
+// base level. Step 100, R 80, Rt 60: theta = acos(1 - 100/140), concave part 80 sin(theta) = 76.7
+// wide, whole step 140 sin(theta) = 134.2 wide.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFlatSCurveTest,
+    "PinWright.Model.Sdf.FlatRadiusTopIsAnSCurve",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFlatSCurveTest::RunTest(const FString& Parameters)
+{
+    const FString Body = FString::Printf(
+        TEXT("        heightfield z=0\n")
+        TEXT("        carve outline=%s floor=-100 radius=50 {\n")
+        TEXT("            flat outline=%s z=-200 radius=80 radius_top=60\n")
+        TEXT("        }\n"), *SdfTest_Circle(0, 0, 420, 96), *SdfTest_Square(-100, -100, 100, 100));
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-450, -450, 450, 450)"), Body), Mesh))
+    {
+        return false;
+    }
+    const double W = 140.0 * FMath::Sin(FMath::Acos(1.0 - 100.0 / 140.0));
+    TestNearlyEqual(TEXT("inside the flat"), SdfTest_SurfaceZ(Mesh, 0, 0), -200.0, 0.5);
+    // 40 out: concave arc, 80 - sqrt(80^2 - 40^2) above the flat.
+    TestNearlyEqual(TEXT("the concave part"), SdfTest_SurfaceZ(Mesh, 140, 0), -189.28, 1.0);
+    // 120 out: convex arc, 100 - (60 - sqrt(60^2 - (W - 120)^2)) above the flat.
+    const double Convex = -200.0 + 100.0 - (60.0 - FMath::Sqrt(3600.0 - FMath::Square(W - 120.0)));
+    TestNearlyEqual(TEXT("the convex part"), SdfTest_SurfaceZ(Mesh, 220, 0), Convex, 1.0);
+    TestNearlyEqual(TEXT("past the step the base holds, with no crease"), SdfTest_SurfaceZ(Mesh, 245, 0), -100.0, 0.5);
+    return true;
+}
+
+// raise in a prism block: a straight bank (unclipped), a filleted bank (stops at the base with a
+// toe arc) and a roller (S-curve, measured from the crest).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRaiseTest,
+    "PinWright.Model.Sdf.RaiseBanksAndRollers",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRaiseTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=5 region=(-300, -300, 300, 300)");
+    auto Build = [&](const TCHAR* Raise, UE::Geometry::FDynamicMesh3& Mesh)
+    {
+        return SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=-50\n")
+            TEXT("        prism outline=%s top=0 replace=true {\n            %s\n        }\n"),
+            *SdfTest_Square(-280, -280, 280, 280), Raise)), Mesh);
+    };
+    UE::Geometry::FDynamicMesh3 Bank, Fillet, Roller;
+    if (!Build(TEXT("raise path=[(-400, 0), (400, 0)] z=100 bank=45"), Bank)
+        || !Build(TEXT("raise path=[(-400, 0), (400, 0)] z=100 bank=30 radius=100"), Fillet)
+        || !Build(TEXT("raise path=[(-400, 0), (400, 0)] z=100 radius=80 radius_top=60"), Roller))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("bank: on the line"), SdfTest_SurfaceZ(Bank, 10, 0), 100.0, 0.5);
+    TestNearlyEqual(TEXT("bank: 45 degrees, 50 out"), SdfTest_SurfaceZ(Bank, 10, 50), 50.0, 0.8);
+    TestNearlyEqual(TEXT("bank: meets the base"), SdfTest_SurfaceZ(Bank, 10, 150), 0.0, 0.5);
+
+    // 30 degrees, H 100, fillet 100: straight to 100/tan30 - 100 tan15 cos30 = 150.0, the arc
+    // ends at 100/tan30 + 100 tan15 = 200.0.
+    TestNearlyEqual(TEXT("filleted bank: the straight part"), SdfTest_SurfaceZ(Fillet, 10, -100), 100.0 - 100.0 * FMath::Tan(FMath::DegreesToRadians(30.0)), 0.8);
+    const double C = 100.0 / FMath::Tan(FMath::DegreesToRadians(30.0)) + 100.0 * FMath::Tan(FMath::DegreesToRadians(15.0));
+    TestNearlyEqual(TEXT("filleted bank: the toe arc"), SdfTest_SurfaceZ(Fillet, 10, -180), 100.0 - 100.0 + 100.0 - FMath::Sqrt(10000.0 - FMath::Square(C - 180.0)), 0.8);
+    TestNearlyEqual(TEXT("filleted bank: the base"), SdfTest_SurfaceZ(Fillet, 10, -230), 0.0, 0.5);
+
+    // Roller: H 100, R 80, Rt 60, W = 140 sin(acos(1 - 100/140)); at distance d from the crest
+    // line the height is SRise(W - d).
+    const double W = 140.0 * FMath::Sin(FMath::Acos(1.0 - 100.0 / 140.0));
+    TestNearlyEqual(TEXT("roller: the crest"), SdfTest_SurfaceZ(Roller, 10, 0), 100.0, 0.5);
+    TestNearlyEqual(TEXT("roller: the convex shoulder"), SdfTest_SurfaceZ(Roller, 10, W - 120.0),
+        100.0 - (60.0 - FMath::Sqrt(3600.0 - FMath::Square(W - 120.0))), 1.0);
+    TestNearlyEqual(TEXT("roller: the concave foot"), SdfTest_SurfaceZ(Roller, 10, W - 40.0), 80.0 - FMath::Sqrt(6400.0 - 1600.0), 1.0);
+    TestNearlyEqual(TEXT("roller: the base"), SdfTest_SurfaceZ(Roller, 10, W + 20.0), 0.0, 0.5);
+    return true;
+}
+
+// wall: the selected run of the rim is a straight bank, the rest keeps the carve's radius profile.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfWallTest,
+    "PinWright.Model.Sdf.WallBanksARunOfTheRim",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfWallTest::RunTest(const FString& Parameters)
+{
+    const FString Body = FString::Printf(
+        TEXT("        heightfield z=0\n")
+        TEXT("        carve outline=%s floor=-150 radius=100 {\n")
+        TEXT("            wall select=%s bank=45\n")
+        TEXT("        }\n"), *SdfTest_Square(-300, -300, 300, 300), *SdfTest_Square(250, -400, 400, 400));
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-400, -400, 400, 400)"), Body), Mesh))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("the east wall is a 45 degree bank: 40 in, 40 down"), SdfTest_SurfaceZ(Mesh, 260, 0), -40.0, 0.8);
+    TestNearlyEqual(TEXT("and meets the floor 150 in"), SdfTest_SurfaceZ(Mesh, 140, 0), -150.0, 0.5);
+    TestNearlyEqual(TEXT("the west wall keeps its radius profile"), SdfTest_SurfaceZ(Mesh, -250, 0), -136.60, 1.5);
+    return true;
+}
+
+// wall radius= without bank: the run keeps the transition profile with its own radius. Radius 50 into a
+// floor 150 down: 20 in from the east rim the arc centre is 30 further in, 100 down, so z = -100 - 40.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfWallRadiusTest,
+    "PinWright.Model.Sdf.WallRadiusGivesARunItsOwnTransition",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfWallRadiusTest::RunTest(const FString& Parameters)
+{
+    const FString Body = FString::Printf(
+        TEXT("        heightfield z=0\n")
+        TEXT("        carve outline=%s floor=-150 radius=100 {\n")
+        TEXT("            wall select=%s radius=50\n")
+        TEXT("        }\n"), *SdfTest_Square(-300, -300, 300, 300), *SdfTest_Square(250, -400, 400, 400));
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-400, -400, 400, 400)"), Body), Mesh))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("the east run: radius 50"), SdfTest_SurfaceZ(Mesh, 280, 0), -140.0, 1.0);
+    TestNearlyEqual(TEXT("the west wall keeps the carve's radius 100"), SdfTest_SurfaceZ(Mesh, -250, 0), -136.60, 1.5);
+    return true;
+}
+
+// foot: the wall's depth is read at its foot. East wall of a square pocket, floor rising toward
+// the wall (-200 + 0.2 x), radius 100: the foot is 100 in, where the floor is 160 down, so 50 in the
+// wall is the profile of a 160-deep wall, not of the 150 under the point.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFootTest,
+    "PinWright.Model.Sdf.FootReadsTheDepthAtTheWallFoot",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFootTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=5 region=(100, -100, 400, 100)");
+    auto Body = [](const TCHAR* Extra)
+    {
+        return FString::Printf(TEXT("        heightfield z=0\n        carve outline=%s floor_plane=(-200, 0.2, 0) radius=100 %s\n"),
+            *SdfTest_Square(-300, -300, 300, 300), Extra);
+    };
+    UE::Geometry::FDynamicMesh3 Under, Foot;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT(""))), Under)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("foot=100"))), Foot))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("without foot: the depth under the point (150)"), SdfTest_SurfaceZ(Under, 250, 0), -50.0 - FMath::Sqrt(7500.0), 1.5);
+    TestNearlyEqual(TEXT("with foot: the depth at the foot (160)"), SdfTest_SurfaceZ(Foot, 250, 0), -60.0 - FMath::Sqrt(7500.0), 1.5);
+    TestNearlyEqual(TEXT("past the foot the local floor"), SdfTest_SurfaceZ(Foot, 150, 0), -170.0, 0.5);
+    UE::Geometry::FDynamicMesh3 NoBlur;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("foot=100 foot_blur=10 foot_smooth=none"))), NoBlur))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("foot_smooth=none: the unblurred foot depth"), SdfTest_SurfaceZ(NoBlur, 250, 0), -60.0 - FMath::Sqrt(7500.0), 1.5);
+    return true;
+}
+
+// rim_smooth reads the rim from the deck OUTSIDE the outline: a pit whose own column is a low deck
+// keeps the higher rim of the level around it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRimSmoothTest,
+    "PinWright.Model.Sdf.RimSmoothFollowsTheDeckOutside",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRimSmoothTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=5 region=(-400, -400, 400, 400)");
+    auto Body = [](const TCHAR* Rim)
+    {
+        return FString::Printf(
+            TEXT("        heightfield z=0\n")
+            TEXT("        prism outline=%s top=40 replace=true\n")
+            TEXT("        prism outline=%s top=0 replace=true\n")
+            TEXT("        carve outline=%s floor=-200 radius=300 %s\n"),
+            *SdfTest_Square(0, -500, 500, 500), *SdfTest_Circle(0, 0, 300, 96), *SdfTest_Circle(0, 0, 300, 96), Rim);
+    };
+    UE::Geometry::FDynamicMesh3 Ground, Smooth;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT(""))), Ground)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("rim_smooth=100"))), Smooth))
+    {
+        return false;
+    }
+    // 40 inside the east rim, radius 300 into a floor 240 (rim 40) or 200 (rim 0) down.
+    auto Arc = [](double Rim, double U)
+    {
+        const double D = Rim + 200.0;
+        const double XC = FMath::Sqrt(90000.0 - FMath::Square(300.0 - D));
+        return Rim + (300.0 - D) - FMath::Sqrt(90000.0 - FMath::Square(XC - U));
+    };
+    TestNearlyEqual(TEXT("deck rim: the pit's own deck (0)"), SdfTest_SurfaceZ(Ground, 260, 0), Arc(0.0, 40.0), 1.5);
+    TestNearlyEqual(TEXT("rim_smooth: the level outside (40)"), SdfTest_SurfaceZ(Smooth, 260, 0), Arc(40.0, 40.0), 1.5);
+    TestNearlyEqual(TEXT("rim_smooth: the west rim stays at 0"), SdfTest_SurfaceZ(Smooth, -260, 0), Arc(0.0, 40.0), 1.5);
+
+    // A 40-wide ledge crossing the north rim: the running median over the window removes it,
+    // rim_smooth_along=false keeps it.
+    auto Ledge = [](const TCHAR* Extra)
+    {
+        return FString::Printf(
+            TEXT("        heightfield z=0\n")
+            TEXT("        prism outline=%s top=40 replace=true\n")
+            TEXT("        prism outline=%s top=0 replace=true\n")
+            TEXT("        carve outline=%s floor=-200 radius=300 rim_smooth=100 %s\n"),
+            *SdfTest_Square(-20, 0, 20, 500), *SdfTest_Circle(0, 0, 300, 96), *SdfTest_Circle(0, 0, 300, 96), Extra);
+    };
+    UE::Geometry::FDynamicMesh3 Along, Raw;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Ledge(TEXT(""))), Along)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, Ledge(TEXT("rim_smooth_along=false"))), Raw))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("smoothed along: the narrow ledge is gone"), SdfTest_SurfaceZ(Along, 0, 260), Arc(0.0, 40.0), 1.5);
+    TestNearlyEqual(TEXT("rim_smooth_along=false: the ledge sets the rim"), SdfTest_SurfaceZ(Raw, 0, 260), Arc(40.0, 40.0), 1.5);
+    return true;
+}
+
+// floor_above_rim: a roller whose crest is above the deck stands as solid; without it the carve
+// only removes and the crest is capped at the rim.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFloorAboveRimTest,
+    "PinWright.Model.Sdf.FloorAboveRimAddsSolid",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFloorAboveRimTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=5 region=(-350, -350, 350, 350)");
+    auto Body = [](const TCHAR* Flag)
+    {
+        return FString::Printf(
+            TEXT("        heightfield z=0\n")
+            TEXT("        carve outline=%s floor=-150 radius=50 %s {\n")
+            TEXT("            raise path=[(-100, 0), (100, 0)] z=40 radius=100 radius_top=100\n")
+            TEXT("        }\n"), *SdfTest_Circle(0, 0, 300, 96), Flag);
+    };
+    UE::Geometry::FDynamicMesh3 Capped, Raised;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT(""))), Capped)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, Body(TEXT("floor_above_rim=true"))), Raised))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("without: the crest is capped at the rim"), SdfTest_SurfaceZ(Capped, 0, 0), 0.0, 0.5);
+    TestNearlyEqual(TEXT("with: the crest stands 40 above the rim"), SdfTest_SurfaceZ(Raised, 0, 0), 40.0, 0.5);
+    TestNearlyEqual(TEXT("the floor away from it is unchanged"), SdfTest_SurfaceZ(Raised, 0, -230), -150.0, 0.5);
+    return true;
+}
+
+// prism grow: the taller of two meeting levels stands grow past the shared outline, whichever
+// comes first; carve cap clears what stands above the deck in a band around the rim.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfGrowCapTest,
+    "PinWright.Model.Sdf.PrismGrowAndCarveCap",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfGrowCapTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=2 region=(-60, -60, 60, 60)");
+    UE::Geometry::FDynamicMesh3 TallFirst, TallLast, Blade, Capped;
+    const FString West = SdfTest_Square(-100, -100, 0, 100);
+    const FString East = SdfTest_Square(0, -100, 100, 100);
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(TEXT("        heightfield z=0\n        prism outline=%s top=30 replace=true grow=10\n        prism outline=%s top=10 replace=true grow=10\n"), *West, *East)), TallFirst)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(TEXT("        heightfield z=0\n        prism outline=%s top=10 replace=true grow=10\n        prism outline=%s top=30 replace=true grow=10\n"), *East, *West)), TallLast))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("taller level first: it stands 10 past the outline"), SdfTest_SurfaceZ(TallFirst, 5, 0), 30.0, 0.5);
+    TestNearlyEqual(TEXT("taller level first: beyond the band the lower level"), SdfTest_SurfaceZ(TallFirst, 15, 0), 10.0, 0.5);
+    TestNearlyEqual(TEXT("taller level last: the same"), SdfTest_SurfaceZ(TallLast, 5, 0), 30.0, 0.5);
+
+    const FString Base = SdfTest_Square(-40, -40, 40, 40);
+    auto Pit = [&](const TCHAR* Cap)
+    {
+        return SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        prism outline=%s top=20 replace=true grow=6\n")
+            TEXT("        carve outline=%s floor=-30 radius=10 %s\n"), *Base, *Base, Cap));
+    };
+    if (!SdfTest_Generate(*this, Pit(TEXT("")), Blade) || !SdfTest_Generate(*this, Pit(TEXT("cap=8")), Capped))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("the grown base deck leaves a blade outside the rim"), SdfTest_SurfaceZ(Blade, 43, 0), 20.0, 0.5);
+    TestNearlyEqual(TEXT("cap clears it to the deck outside"), SdfTest_SurfaceZ(Capped, 43, 0), 0.0, 0.5);
+    TestNearlyEqual(TEXT("cap leaves the deck beyond its band"), SdfTest_SurfaceZ(Capped, 55, 0), 0.0, 0.5);
+    return true;
+}
+
+// raise foot=floor stands a roller on the floor after the flats: in a pit it rises from the pit
+// floor and leaves the pit beyond its width alone. On the base (default) the same roller, lower than
+// the base, lifts everything back to the base and fills the pit.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRaiseFootTest,
+    "PinWright.Model.Sdf.RaiseFootStandsOnTheFloor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRaiseFootTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Foot)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-100, -30, 40, 30)"), FString::Printf(
+            TEXT("        heightfield z=-100\n        prism outline=%s top=0 replace=true {\n")
+            TEXT("            flat outline=%s z=-40 radius=5\n")
+            TEXT("            raise path=[(-60, -300), (-60, 300)] z=-20 radius=10 radius_top=10%s\n        }\n"),
+            *SdfTest_Square(-300, -300, 300, 300), *SdfTest_Square(-300, -300, 0, 300), Foot));
+    };
+    UE::Geometry::FDynamicMesh3 OnBase, OnFloor;
+    if (!SdfTest_Generate(*this, Doc(TEXT("")), OnBase) || !SdfTest_Generate(*this, Doc(TEXT(" foot=floor")), OnFloor))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("foot=floor: the crest"), SdfTest_SurfaceZ(OnFloor, -60, 0), -20.0, 0.5);
+    TestNearlyEqual(TEXT("foot=floor: the pit beyond the roller's 20 width"), SdfTest_SurfaceZ(OnFloor, -20, 0), -40.0, 0.5);
+    // S-curve of 20 on concave 10 / convex 10: half way out (d = 10) it is half way up.
+    TestNearlyEqual(TEXT("foot=floor: half way down the flank"), SdfTest_SurfaceZ(OnFloor, -50, 0), -30.0, 0.5);
+    TestNearlyEqual(TEXT("foot=base: the roller fills the pit to the base"), SdfTest_SurfaceZ(OnBase, -20, 0), 0.0, 0.5);
+    return true;
+}
+
+// cradle: inside its circle behind the lip the floor is the inner sphere, behind it the mound crests
+// on the outer sphere, and in front of the lip the sphere only lowers the floor.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfCradleTest,
+    "PinWright.Model.Sdf.CradleFollowsItsSpheres",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfCradleTest::RunTest(const FString& Parameters)
+{
+    // Floor -70, sphere centre at z -40, inner radius 50 (its bottom 20 below the floor), shell 10, opening
+    // towards +X: behind is x < 0.
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(-140, -20, 80, 20)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-70 radius=20 {\n")
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400))), Mesh))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("behind, inside the circle: the inner sphere"), SdfTest_SurfaceZ(Mesh, -30, 0), -80.0, 0.6);
+    TestNearlyEqual(TEXT("in front: the inner sphere below the floor"), SdfTest_SurfaceZ(Mesh, 10, 0), -40.0 - FMath::Sqrt(2400.0), 0.6);
+    TestNearlyEqual(TEXT("in front, where the sphere is above the floor: the floor"), SdfTest_SurfaceZ(Mesh, 45, 0), -70.0, 0.6);
+    // Mound behind: 90 above the floor, as tall as foot 30 + outer 60, so it is an S-curve whose
+    // convex part is the outer sphere: at d = 52 that is -40 + sqrt(60^2 - 52^2).
+    TestNearlyEqual(TEXT("behind, just outside the circle: the outer sphere"), SdfTest_SurfaceZ(Mesh, -52, 0),
+        -40.0 + FMath::Sqrt(60.0 * 60.0 - 52.0 * 52.0), 0.8);
+
+    // phi=(90, 180): only the north-west quadrant is behind. 45 out at 135 degrees the inner sphere is
+    // above the floor and taken; at 225 degrees (in front) the floor stays.
+    UE::Geometry::FDynamicMesh3 Wedge;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(-80, -60, 20, 60)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-70 radius=20 {\n")
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30 phi=(90, 180)\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400))), Wedge))
+    {
+        return false;
+    }
+    const double C45 = 45.0 * UE_DOUBLE_HALF_SQRT_2;
+    TestNearlyEqual(TEXT("phi: inside the wedge, the inner sphere"), SdfTest_SurfaceZ(Wedge, -C45, C45), -40.0 - FMath::Sqrt(2500.0 - 2025.0), 1.0);
+    TestNearlyEqual(TEXT("phi: outside the wedge, the floor"), SdfTest_SurfaceZ(Wedge, -C45, -C45), -70.0, 1.0);
+    return true;
+}
+
+// rim_blend slopes the deck outside the rim up from the deck to a higher rim, so the deck meets the
+// wall top: half way across the band, half way up. A deck above the rim is left alone.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfRimBlendTest,
+    "PinWright.Model.Sdf.RimBlendMeetsTheDeck",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfRimBlendTest::RunTest(const FString& Parameters)
+{
+    const FString Pit = SdfTest_Square(-40, -40, 40, 40);
+    auto Doc = [&](const TCHAR* Extra)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-70, -70, 70, 70)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-30 radius=10 %s\n"), *Pit, Extra));
+    };
+    UE::Geometry::FDynamicMesh3 Plain, Above, Below;
+    if (!SdfTest_Generate(*this, Doc(TEXT("rim=20")), Plain)
+        || !SdfTest_Generate(*this, Doc(TEXT("rim=20 rim_blend=10")), Above)
+        || !SdfTest_Generate(*this, Doc(TEXT("rim=-10 rim_blend=10 cap=2")), Below))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("without rim_blend the deck stays below a higher rim"), SdfTest_SurfaceZ(Plain, 45, 0), 0.0, 0.5);
+    TestNearlyEqual(TEXT("filled half way up to the rim, half way across the band"), SdfTest_SurfaceZ(Above, 45, 0), 10.0, 0.5);
+    TestNearlyEqual(TEXT("filled to the rim at the outline"), SdfTest_SurfaceZ(Above, 41, 0), 18.0, 0.5);
+    TestNearlyEqual(TEXT("the deck beyond the band"), SdfTest_SurfaceZ(Above, 55, 0), 0.0, 0.5);
+    TestNearlyEqual(TEXT("a deck above the rim is left alone"), SdfTest_SurfaceZ(Below, 45, 0), 0.0, 0.5);
+    return true;
+}
+
+// reduce keeps its bound: every vertex, edge midpoint and triangle centroid of the reduced mesh
+// lies within a tenth of a voxel of the sampled surface, and the result does not cross itself.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfReduceBoundTest,
+    "PinWright.Model.Sdf.ReduceStaysWithinATenthOfAVoxel",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfReduceBoundTest::RunTest(const FString& Parameters)
+{
+    // Sharp rims (no edge=) at an angle to the lattice: the saw-tooth case decimation can fold.
+    const FString Body = FString::Printf(
+        TEXT("        heightfield z_plane=(0, 0.03, 0.01)\n")
+        TEXT("        carve outline=%s floor=-120 radius=60\n")
+        TEXT("        carve outline=[(-380, -100), (-100, -380), (-60, -340), (-340, -60)] depth=50 bank=40\n"),
+        *SdfTest_Circle(80, 60, 260, 37));
+    UE::Geometry::FDynamicMesh3 Sampled, Reduced;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-400, -400, 400, 400)"), Body), Sampled)
+        || !SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=5 region=(-400, -400, 400, 400) reduce=0.95"), Body), Reduced))
+    {
+        return false;
+    }
+    TestTrue(*FString::Printf(TEXT("reduce removed triangles (%d -> %d)"), Sampled.TriangleCount(), Reduced.TriangleCount()),
+        Reduced.TriangleCount() < Sampled.TriangleCount() / 4);
+    UE::Geometry::FDynamicMeshAABBTree3 Tree(&Sampled, true);
+    double Worst = 0.0;
+    auto Check = [&](const FVector3d& P)
+    {
+        double DistSq = 0.0;
+        Tree.FindNearestTriangle(P, DistSq);
+        Worst = FMath::Max(Worst, FMath::Sqrt(DistSq));
+    };
+    for (const int32 V : Reduced.VertexIndicesItr())
+    {
+        Check(Reduced.GetVertex(V));
+    }
+    for (const int32 E : Reduced.EdgeIndicesItr())
+    {
+        const UE::Geometry::FIndex2i EV = Reduced.GetEdgeV(E);
+        Check(0.5 * (Reduced.GetVertex(EV.A) + Reduced.GetVertex(EV.B)));
+    }
+    for (const int32 T : Reduced.TriangleIndicesItr())
+    {
+        Check(Reduced.GetTriCentroid(T));
+    }
+    TestTrue(*FString::Printf(TEXT("worst sample %.4f within 0.5 (a tenth of the voxel)"), Worst), Worst <= 0.5 + 1e-6);
+
+    const FPwModelCompileResult Health = SdfTest_Validate(SdfTest_Doc(TEXT("voxel=5 region=(-400, -400, 400, 400) reduce=0.95"), Body));
+    TestEqual(TEXT("no self-intersections"), Health.MeshSelfIntersections, 0);
+    TestEqual(TEXT("no degenerate triangles"), Health.MeshDegenerateTriangles, 0);
+    TestEqual(TEXT("consistent orientation"), Health.MeshInconsistentEdges, 0);
+    return true;
+}
+
+// filter_outline cuts the mesh along the polygon before selecting, so the material border is the
+// outline itself, not the triangles' saw teeth, and the surface stays watertight.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFilterOutlineTest,
+    "PinWright.Model.Sdf.FilterOutlineCutsTheBorder",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFilterOutlineTest::RunTest(const FString& Parameters)
+{
+    FPwModelDocument Document;
+    TArray<FPwDiagnostic> Diagnostics;
+    if (!FPwModelParser::Parse(SdfTest_Doc(TEXT("voxel=20 region=(-200, -200, 200, 200) reduce=0.9"), TEXT("        heightfield z=0\n")),
+            Document, Diagnostics))
+    {
+        AddError(SdfTest_Join(Diagnostics));
+        return false;
+    }
+    TStrongObjectPtr<UDynamicMesh> Mesh(NewObject<UDynamicMesh>(GetTransientPackage()));
+    if (!PwModelSdf::Generate(Document.Parts[0].Ops[0], Mesh.Get(), FTransform::Identity, FString()).bSuccess)
+    {
+        AddError(TEXT("the plane generates"));
+        return false;
+    }
+    PwModelShapeOps::FRegion Region;
+    Region.Outline = { FVector2d(-123.4, -150.0), FVector2d(140.0, -97.3), FVector2d(31.7, 162.9) };
+    const GeometryOps::FOpResult Result = PwModelShapeOps::SetMaterialInRegion(Mesh.Get(), Region, 1);
+    TestTrue(*FString::Printf(TEXT("set_material succeeds: %s"), *Result.ErrorMessage), Result.bSuccess);
+
+    auto Side = [&Region](const FVector3d& P)
+    {
+        // +1 inside the triangle outline (all edges counter-clockwise), -1 outside, 0 on an edge.
+        double MinS = TNumericLimits<double>::Max();
+        for (int32 I = 0; I < 3; ++I)
+        {
+            const FVector2d A = Region.Outline[I];
+            const FVector2d E = Region.Outline[(I + 1) % 3] - A;
+            MinS = FMath::Min(MinS, (E.X * (P.Y - A.Y) - E.Y * (P.X - A.X)) / E.Length());
+        }
+        return MinS > 1e-6 ? 1 : (MinS < -1e-6 ? -1 : 0);
+    };
+    int32 Wrong = 0;
+    double Area = 0.0;
+    Mesh->ProcessMesh([&](const UE::Geometry::FDynamicMesh3& Built)
+    {
+        const UE::Geometry::FDynamicMeshMaterialAttribute* Ids = Built.Attributes()->GetMaterialID();
+        for (const int32 T : Built.TriangleIndicesItr())
+        {
+            FVector3d A, B, C;
+            Built.GetTriVertices(T, A, B, C);
+            const int32 Want = Ids->GetValue(T) == 1 ? 1 : -1;
+            for (const FVector3d& P : { A, B, C })
+            {
+                const int32 S = Side(P);
+                Wrong += (S != 0 && S != Want) ? 1 : 0;
+            }
+            if (Want == 1)
+            {
+                Area += 0.5 * FMath::Abs((B.X - A.X) * (C.Y - A.Y) - (C.X - A.X) * (B.Y - A.Y));
+            }
+        }
+        TestTrue(TEXT("the cut mesh is valid (no T-junctions, manifold)"), Built.CheckValidity({}, UE::Geometry::EValidityCheckFailMode::ReturnOnly));
+        int32 Inner = 0;
+        for (const int32 E : Built.BoundaryEdgeIndicesItr())
+        {
+            const FVector3d P = Built.GetVertex(Built.GetEdgeV(E).A);
+            Inner += (FMath::IsNearlyEqual(FMath::Abs(P.X), 200.0, 1e-6) || FMath::IsNearlyEqual(FMath::Abs(P.Y), 200.0, 1e-6)) ? 0 : 1;
+        }
+        TestEqual(TEXT("the cut opened no hole"), Inner, 0);
+    });
+    TestEqual(TEXT("no triangle straddles the outline"), Wrong, 0);
+    const FVector2d E1 = Region.Outline[1] - Region.Outline[0];
+    const FVector2d E2 = Region.Outline[2] - Region.Outline[0];
+    const double Expected = 0.5 * FMath::Abs(E1.X * E2.Y - E1.Y * E2.X);
+    TestNearlyEqual(TEXT("the selected area is the outline's area"), Area, Expected, 1e-3 * Expected);
     return true;
 }

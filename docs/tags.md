@@ -99,7 +99,7 @@ Tags for maintainer- and development-process docs listed in the Internal section
 
 | Tag | Pages |
 |---|---|
-| audit | [RPC hard-removal rejected candidates](rpc-hard-removal-rejected-candidates.md), [floating geometry audit](floating-geometry-audit.md), [geometry audit component winding](geometry-audit-component-winding.md), [geometry audit z-fighting](geometry-audit-z-fighting.md), [z-fighting fixer plan](geometry-audit-z-fighting-fixer.md), [z-fighting audit completion review](geometry-audit-z-fighting-review.md) |
+| audit | [RPC hard-removal rejected candidates](rpc-hard-removal-rejected-candidates.md), [floating geometry audit](floating-geometry-audit.md), [geometry audit component winding](geometry-audit-component-winding.md), [geometry audit z-fighting](geometry-audit-z-fighting.md), [z-fighting fixer plan](geometry-audit-z-fighting-fixer.md), [z-fighting audit completion review](geometry-audit-z-fighting-review.md), [skatepark UE pipeline gaps](research/skatepark-ue-pipeline-gaps-2026-12.md) |
 | backlog | [defect backlog](defect-backlog.md) |
 | runtime-module | [runtime module](runtime-module.md) |
 | cleanup | [RPC hard-removal rejected candidates](rpc-hard-removal-rejected-candidates.md) |

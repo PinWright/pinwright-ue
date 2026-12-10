@@ -324,6 +324,137 @@ FOpResult GenerateHexahedron(UDynamicMesh* Mesh, TArray<FVector> Corners, const 
     return Result;
 }
 
+namespace
+{
+bool PwShapeOps_InsideOutline(const TArray<FVector2d>& P, double X, double Y)
+{
+    bool bInside = false;
+    for (int32 I = 0, J = P.Num() - 1; I < P.Num(); J = I++)
+    {
+        if ((P[J].Y > Y) != (P[I].Y > Y) && X < P[J].X + (Y - P[J].Y) * (P[I].X - P[J].X) / (P[I].Y - P[J].Y))
+        {
+            bInside = !bInside;
+        }
+    }
+    return bInside;
+}
+
+// Splits every mesh edge that crosses an edge of the X-Y polygon (within that edge's span) at the
+// crossing. Splitting an edge splits both its triangles, so the cut stays watertight, and the two
+// cut edges of one triangle meet in a mesh edge along the outline. A crossing within a millionth
+// of the mesh's size of a vertex is that vertex and splits nothing.
+void PwShapeOps_CutAlongOutline(FDynamicMesh3& Mesh, const TArray<FVector2d>& Outline)
+{
+    const double Eps = 1.0e-6 * FMath::Max(Mesh.GetBounds().MaxDim(), 1.0);
+    const int32 N = Outline.Num();
+
+    // Every outline corner becomes a vertex of each triangle under it in plan (a split of the edge
+    // it lies on, or a poke), so the cut turns its corners on mesh vertices.
+    for (const FVector2d& Corner : Outline)
+    {
+        TArray<int32> Under;
+        for (const int32 Tid : Mesh.TriangleIndicesItr())
+        {
+            FVector3d A, B, C;
+            Mesh.GetTriVertices(Tid, A, B, C);
+            if (Corner.X < FMath::Min3(A.X, B.X, C.X) - Eps || Corner.X > FMath::Max3(A.X, B.X, C.X) + Eps
+                || Corner.Y < FMath::Min3(A.Y, B.Y, C.Y) - Eps || Corner.Y > FMath::Max3(A.Y, B.Y, C.Y) + Eps)
+            {
+                continue;
+            }
+            Under.Add(Tid);
+        }
+        for (const int32 Tid : Under)
+        {
+            if (!Mesh.IsTriangle(Tid))
+            {
+                continue;
+            }
+            FVector3d A, B, C;
+            Mesh.GetTriVertices(Tid, A, B, C);
+            const double Den = (B.Y - C.Y) * (A.X - C.X) + (C.X - B.X) * (A.Y - C.Y);
+            const double Scale = FMath::Max(FMath::Max3(FVector3d::Dist(A, B), FVector3d::Dist(B, C), FVector3d::Dist(C, A)), Eps);
+            if (FMath::Abs(Den) < Eps * Scale)
+            {
+                continue; // vertical in plan
+            }
+            const double L0 = ((B.Y - C.Y) * (Corner.X - C.X) + (C.X - B.X) * (Corner.Y - C.Y)) / Den;
+            const double L1 = ((C.Y - A.Y) * (Corner.X - C.X) + (A.X - C.X) * (Corner.Y - C.Y)) / Den;
+            const FVector3d Bary(L0, L1, 1.0 - L0 - L1);
+            const double Tol = Eps / Scale;
+            if (Bary.GetMin() < -Tol || Bary.GetMax() > 1.0 - Tol)
+            {
+                continue; // outside, or already a vertex
+            }
+            const UE::Geometry::FIndex3i Tri = Mesh.GetTriangle(Tid);
+            int32 OnEdge = INDEX_NONE;
+            for (int32 K = 0; K < 3; ++K)
+            {
+                OnEdge = Bary[K] <= Tol ? K : OnEdge;
+            }
+            if (OnEdge == INDEX_NONE)
+            {
+                UE::Geometry::FDynamicMesh3::FPokeTriangleInfo Info;
+                Mesh.PokeTriangle(Tid, Bary, Info);
+                continue;
+            }
+            // On the edge opposite vertex OnEdge: split it there.
+            const int32 VA = Tri[(OnEdge + 1) % 3];
+            const int32 VB = Tri[(OnEdge + 2) % 3];
+            const int32 EdgeID = Mesh.FindEdge(VA, VB);
+            const UE::Geometry::FIndex2i EV = Mesh.GetEdgeV(EdgeID);
+            const double WA = Bary[(OnEdge + 1) % 3];
+            const double WB = Bary[(OnEdge + 2) % 3];
+            UE::Geometry::FDynamicMesh3::FEdgeSplitInfo Info;
+            Mesh.SplitEdge(EdgeID, Info, EV.A == VA ? WB / (WA + WB) : WA / (WA + WB));
+        }
+    }
+
+    for (int32 I = 0; I < N; ++I)
+    {
+        const FVector2d P0 = Outline[I];
+        const FVector2d D = Outline[(I + 1) % N] - P0;
+        const double Length = D.Length();
+        if (Length <= Eps)
+        {
+            continue;
+        }
+        const FVector2d Normal(-D.Y / Length, D.X / Length);
+        const FVector2d Lo(FMath::Min(P0.X, P0.X + D.X) - Eps, FMath::Min(P0.Y, P0.Y + D.Y) - Eps);
+        const FVector2d Hi(FMath::Max(P0.X, P0.X + D.X) + Eps, FMath::Max(P0.Y, P0.Y + D.Y) + Eps);
+        TArray<TPair<int32, double>> Splits;
+        for (const int32 EdgeID : Mesh.EdgeIndicesItr())
+        {
+            const UE::Geometry::FIndex2i V = Mesh.GetEdgeV(EdgeID);
+            const FVector3d A = Mesh.GetVertex(V.A);
+            const FVector3d B = Mesh.GetVertex(V.B);
+            if (FMath::Max(A.X, B.X) < Lo.X || FMath::Min(A.X, B.X) > Hi.X || FMath::Max(A.Y, B.Y) < Lo.Y || FMath::Min(A.Y, B.Y) > Hi.Y)
+            {
+                continue;
+            }
+            const double SA = (FVector2d(A.X, A.Y) - P0).Dot(Normal);
+            const double SB = (FVector2d(B.X, B.Y) - P0).Dot(Normal);
+            if (!((SA > Eps && SB < -Eps) || (SA < -Eps && SB > Eps)))
+            {
+                continue;
+            }
+            const double T = SA / (SA - SB);
+            const FVector3d Q = A + T * (B - A);
+            const double Along = (FVector2d(Q.X, Q.Y) - P0).Dot(D) / (Length * Length);
+            if (Along >= -Eps / Length && Along <= 1.0 + Eps / Length)
+            {
+                Splits.Emplace(EdgeID, T);
+            }
+        }
+        for (const TPair<int32, double>& Split : Splits)
+        {
+            UE::Geometry::FDynamicMesh3::FEdgeSplitInfo Info;
+            Mesh.SplitEdge(Split.Key, Info, Split.Value);
+        }
+    }
+}
+}
+
 TArray<int32> SelectRegion(const FDynamicMesh3& Mesh, const FRegion& Region)
 {
     const FVector Direction = Region.Direction.GetSafeNormal();
@@ -340,6 +471,14 @@ TArray<int32> SelectRegion(const FDynamicMesh3& Mesh, const FRegion& Region)
         {
             continue;
         }
+        if (Region.Outline.Num() >= 3)
+        {
+            const FVector3d Centroid = Mesh.GetTriCentroid(TriangleID);
+            if (!PwShapeOps_InsideOutline(Region.Outline, Centroid.X, Centroid.Y))
+            {
+                continue;
+            }
+        }
         Selected.Add(TriangleID);
     }
     return Selected;
@@ -350,13 +489,13 @@ namespace
 FOpResult PwShapeOps_RefuseUnsetRegion(FOpResult& Result, const TCHAR* Op)
 {
     return FOpResult::FailIn(Result, ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
-        TEXT("%s needs a region: face_direction, or both filter_box_min and filter_box_max"), Op));
+        TEXT("%s needs a region: face_direction, filter_outline, or both filter_box_min and filter_box_max"), Op));
 }
 
 void PwShapeOps_WarnEmpty(FOpResult& Result, const TCHAR* Op)
 {
     Result.Warnings.Add(FString::Printf(
-        TEXT("%s: the region (face_direction / filter_box_min..filter_box_max) matched no triangle, so nothing changed"), Op));
+        TEXT("%s: the region (face_direction / filter_outline / filter_box_min..filter_box_max) matched no triangle, so nothing changed"), Op));
 }
 }
 
@@ -372,6 +511,10 @@ FOpResult SetMaterialInRegion(UDynamicMesh* Mesh, const FRegion& Region, int32 M
     int32 Moved = 0;
     Mesh->EditMesh([&](FDynamicMesh3& Edit)
     {
+        if (Region.Outline.Num() >= 3)
+        {
+            PwShapeOps_CutAlongOutline(Edit, Region.Outline);
+        }
         const TArray<int32> Selected = SelectRegion(Edit, Region);
         if (Selected.Num() == 0)
         {
@@ -413,6 +556,10 @@ FOpResult DeleteFacesInRegion(UDynamicMesh* Mesh, const FRegion& Region)
     int32 Removed = 0;
     Mesh->EditMesh([&](FDynamicMesh3& Edit)
     {
+        if (Region.Outline.Num() >= 3)
+        {
+            PwShapeOps_CutAlongOutline(Edit, Region.Outline);
+        }
         for (const int32 TriangleID : SelectRegion(Edit, Region))
         {
             if (Edit.RemoveTriangle(TriangleID, /*bRemoveIsolatedVertices=*/true, /*bPreserveManifold=*/false)

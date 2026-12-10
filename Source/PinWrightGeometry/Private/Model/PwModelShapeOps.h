@@ -36,8 +36,11 @@ namespace PwModelShapeOps
         double AngleTolerance = 45.0;
         bool bHasBox = false;
         FBox Box = FBox(ForceInit);
+        // filter_outline: an X-Y polygon (even-odd). The mesh is first cut along its edges, so the
+        // selection by centroid follows the outline instead of the triangles' saw teeth.
+        TArray<FVector2d> Outline;
 
-        bool IsSet() const { return bHasDirection || bHasBox; }
+        bool IsSet() const { return bHasDirection || bHasBox || Outline.Num() >= 3; }
     };
     TArray<int32> SelectRegion(const UE::Geometry::FDynamicMesh3& Mesh, const FRegion& Region);
 

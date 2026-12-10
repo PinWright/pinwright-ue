@@ -253,6 +253,14 @@ PwModelShapeOps::FRegion ReadRegion(const TMap<FString, FPwValue>& Params)
         Region.Box = FBox(GetVector3(Params, TEXT("filter_box_min"), FVector::ZeroVector),
             GetVector3(Params, TEXT("filter_box_max"), FVector::ZeroVector));
     }
+    for (const FVector2D& Point : GetPointList2(Params, TEXT("filter_outline")))
+    {
+        Region.Outline.Add(FVector2d(Point));
+    }
+    if (Region.Outline.Num() >= 2 && Region.Outline[0].Equals(Region.Outline.Last()))
+    {
+        Region.Outline.Pop(); // an explicitly closed ring
+    }
     return Region;
 }
 

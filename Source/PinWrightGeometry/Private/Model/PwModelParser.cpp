@@ -1112,12 +1112,14 @@ TArray<FPwModelOpSpec> BuildOpTable()
                 TEXT("Lower corner of a part-local box; a triangle is selected when its centroid is inside. Both corners or neither.")),
             MakeParam(TEXT("filter_box_max"), EPwModelParamType::Vector3, TEXT(""),
                 TEXT("Upper corner of the box.")),
+            MakeParam(TEXT("filter_outline"), EPwModelParamType::PointList2, TEXT(""),
+                TEXT("Part-local X-Y polygon [(x, y), ...] (at least 3 points, even-odd): a triangle is selected when its centroid is inside in plan. The mesh is first split along the polygon's edges, so the border follows the outline exactly (a paint line, a decal area) instead of the triangles' saw teeth; the cut is watertight.")),
         };
     };
 
     {
         FPwModelOpSpec SetMaterial = MakeModifier(TEXT("set_material"),
-            TEXT("Move the selected triangles of the accumulated part onto a material slot. Needs face_direction or a filter box; a selection that matches nothing warns."),
+            TEXT("Move the selected triangles of the accumulated part onto a material slot. Needs face_direction, filter_outline or a filter box; a selection that matches nothing warns."),
             RegionParams());
         AcceptMaterialSlot(SetMaterial, TEXT("Material slot the selected triangles move to. Required."));
         SetMaterial.Params.Last().bRequired = true;
@@ -1127,7 +1129,7 @@ TArray<FPwModelOpSpec> BuildOpTable()
     }
 
     Ops.Add(MakeModifier(TEXT("delete_faces"),
-        TEXT("Delete the selected triangles of the accumulated part, and any vertex left unused. Needs face_direction or a filter box. The result is usually open: a hidden-face cull, not a modelling cut."),
+        TEXT("Delete the selected triangles of the accumulated part, and any vertex left unused. Needs face_direction, filter_outline or a filter box. The result is usually open: a hidden-face cull, not a modelling cut."),
         RegionParams()));
 
     Ops.Add(MakeModifier(TEXT("vertex_color_ramp"), TEXT("Write a linear colour ramp along one part-local axis into the vertex colour overlay: start_color at start and below, end_color at end and above."), {

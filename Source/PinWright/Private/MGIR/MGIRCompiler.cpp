@@ -20,6 +20,7 @@
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialFunction.h"
 #include "Misc/PackageName.h"
+#include "Misc/ScopeExit.h"
 #include "MaterialShared.h"
 #include "Handlers/Material/MaterialFunctionIdentity.h"
 #include "Handlers/Material/MaterialLandscapeConsumers.h"
@@ -1000,6 +1001,85 @@ FMGIRCompileResult ApplyMaterialProperties(
     return FMGIRCompileResult();
 }
 
+// Runs a block's instructions (and a material block's properties) against a transient copy of
+// the target, or a fresh transient asset when the target does not exist yet, and throws it away.
+// The real pass creates the target (new path) or empties it (Append) BEFORE the first
+// instruction runs, so a document that failed half-way used to leave an empty material
+// registered at a new path, or an existing one emptied in memory for the next save to write.
+// Rehearsing first means a failing document never reaches the target. The real pass then runs
+// the same instructions over the same starting graph: DuplicateObject keeps every
+// MaterialExpressionGuid (UMaterialExpression::PostDuplicate), so Extend's handle guard sees
+// the same handles. Per block, not per document, because a later block may call a function an
+// earlier block creates. ponytail: earlier blocks of a multi-block document stay written when a
+// later block fails; a whole-document rollback would need a snapshot of every target.
+template <typename TAsset, typename TFactory>
+FMGIRCompileResult RehearseBlock(
+    const FMGIREntryBlock& Block,
+    const FMGIRCompileOptions& Options,
+    const FString& AssetPath,
+    const TArray<MGIRMaterialProperties::FParsed>& Properties)
+{
+    FString TargetRefusal;
+    TAsset* Existing = PinWrightGuardedLoad::LoadObjectChecked<TAsset>(AssetPath, &TargetRefusal);
+    if (!TargetRefusal.IsEmpty())
+    {
+        return FMGIRCompileResult::MakeError(TEXT("MGIR_INVALID_TARGET"), TargetRefusal);
+    }
+
+    UPackage* TransientPackage = GetTransientPackage();
+    const FName ScratchName =
+        MakeUniqueObjectName(TransientPackage, TAsset::StaticClass(), TEXT("MGIRRehearsal"));
+    TAsset* Scratch = Existing
+        ? DuplicateObject<TAsset>(Existing, TransientPackage, ScratchName)
+        : Cast<TAsset>(NewObject<TFactory>()->FactoryCreateNew(
+            TAsset::StaticClass(), TransientPackage, ScratchName, RF_Transient, nullptr, GWarn));
+    if (!Scratch)
+    {
+        return FMGIRCompileResult::MakeError(
+            TEXT("MGIR_CREATE_FAILED"),
+            FString::Printf(TEXT("Failed to create a scratch copy of '%s' to compile against."), *AssetPath));
+    }
+    ON_SCOPE_EXIT
+    {
+        Scratch->ClearFlags(RF_Standalone | RF_Public);
+        Scratch->MarkAsGarbage();
+    };
+
+    if (Options.Mode == EMGIRCompileMode::Append)
+    {
+        if constexpr (std::is_same_v<TAsset, UMaterial>)
+        {
+            ClearMaterialGraph(Scratch);
+        }
+        else
+        {
+            ClearMaterialFunctionGraph(Scratch);
+        }
+    }
+
+    FMGIRExpressionEmitter Emitter(Scratch);
+    if (Options.Mode == EMGIRCompileMode::Extend)
+    {
+        Emitter.GuardExistingExpressionHandles();
+    }
+
+    int32 ExpressionsCreated = 0;
+    FMGIRCompileResult InstructionsResult = CompileBlockInstructions(Block, Emitter, ExpressionsCreated);
+    if (!InstructionsResult.ErrorCode.IsEmpty())
+    {
+        return InstructionsResult;
+    }
+
+    if constexpr (std::is_same_v<TAsset, UMaterial>)
+    {
+        return ApplyMaterialProperties(Scratch, Properties);
+    }
+    else
+    {
+        return FMGIRCompileResult();
+    }
+}
+
 FMGIRCompileResult CompileMaterialBlock(
     const FMGIREntryBlock& Block,
     const FMGIRCompileOptions& Options,
@@ -1016,6 +1096,13 @@ FMGIRCompileResult CompileMaterialBlock(
     if (AssetPath.IsEmpty())
     {
         return FMGIRCompileResult::MakeError(TEXT("MGIR_INVALID_TARGET"), TEXT("Material entry has no target asset path."));
+    }
+
+    FMGIRCompileResult RehearsalResult =
+        RehearseBlock<UMaterial, UMaterialFactoryNew>(Block, Options, AssetPath, Properties);
+    if (!RehearsalResult.ErrorCode.IsEmpty())
+    {
+        return RehearsalResult;
     }
 
     UMaterial* Material = nullptr;
@@ -1099,6 +1186,13 @@ FMGIRCompileResult CompileFunctionBlock(
     if (AssetPath.IsEmpty())
     {
         return FMGIRCompileResult::MakeError(TEXT("MGIR_INVALID_TARGET"), TEXT("Function entry has no target asset path."));
+    }
+
+    FMGIRCompileResult RehearsalResult = RehearseBlock<UMaterialFunction, UMaterialFunctionFactoryNew>(
+        Block, Options, AssetPath, TArray<MGIRMaterialProperties::FParsed>());
+    if (!RehearsalResult.ErrorCode.IsEmpty())
+    {
+        return RehearsalResult;
     }
 
     UMaterialFunction* Function = nullptr;

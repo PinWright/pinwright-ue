@@ -726,6 +726,14 @@ selects. The selectors are the ones the face ops and `bevel` already use:
 |---|---|
 | `face_direction=(x, y, z)` with `face_angle_tolerance=` (degrees, default 45) | its face normal is within the angle of the direction |
 | `filter_box_min=` and `filter_box_max=` (part-local, both or neither) | its centroid is inside the box |
+| `filter_outline=[(x, y), …]` (part-local plan polygon, even-odd) | its centroid is inside the polygon in plan |
+
+With `filter_outline`, the mesh is first cut along the polygon: each corner becomes a vertex of the
+triangles under it and every edge crossing a polygon side is split there, with the new vertices
+shared, so the selection border is the outline itself rather than the saw teeth of the triangles
+that happen to lie across it, and the surface stays watertight. That is how paint regions go on a
+decimated terrain: `set_material filter_outline=[…] material="Paint"`, with a `filter_box` as a
+height band if needed.
 
 Selectors combine: with both, a triangle must pass both. A region with neither is
 `PWMODEL_OP_FAILED`; a region that matches nothing is a `PWMODEL_STAGE_WARNING` and changes
@@ -1416,10 +1424,13 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 | Statement | Solid | Combines |
 |---|---|---|
 | `heightfield z…` | everything below the field | union |
-| `prism outline= top… [bottom…] [replace=]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
-| `carve outline= [rim…] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [{ flat … mound … }]` | the pocket below the rim | removes it |
-| `flat outline= z… radius=` (inside `carve` only) | a flat terrace of the carve floor | lowers the floor to it |
-| `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve`: raises the floor) |
+| `prism outline= top… [bottom…] [replace=] [grow=] [{ flat … raise … cradle … mound … }]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
+| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [{ flat … raise … cradle … mound … wall … }]` | the pocket below the rim | removes it |
+| `flat outline= z… radius= [radius_top=]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
+| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
+| `cradle at= radius= open= [shell=] [radius_foot=] [phi=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
+| `wall select= bank= [radius=]` or `wall select= radius=` (inside `carve` only) | a straight bank, or a transition of its own radius, on a run of the rim | its own wall profile |
+| `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
 | `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
 | `union { … }`, `subtract { … }`, `intersection { … }` with `blend=` | the block's own solid, built from empty | union / removal / intersection, smoothed over `blend` |
 
@@ -1461,8 +1472,85 @@ the flat's `z`, outside it rises on a circular arc of the flat's `radius` until 
 floor; the floor is the lowest of the carve's own and every flat's, and mounds then raise it. Mounds in its block raise
 the floor (the highest wins at each point); a mound tall enough to clear the rim leaves an island of
 deck. Two pockets meeting make a spine or hip where their walls cross.
-`edge=` rounds the rim itself, where the wall meets the deck, to a circular arc of that radius
-(bullnose or pool coping).
+`edge=` rounds the rim itself, where the wall meets the rim level, to a circular arc of that radius
+(bullnose or pool coping). It rounds against the rim level only, not against whatever stood there
+before, so a level whose side runs close to the wall does not print flutes down it.
+
+**Floor and top modifiers.** The block of a `carve` (its floor) or a `prism` (its top) shapes that
+field in a fixed order, whatever the statement order: every `flat` lowers it (the lowest wins), then
+every `raise` lifts it (the highest wins), then every `cradle` replaces it locally, then the highest
+`mound` adds to it.
+
+- `flat … radius_top=` makes the rise out of the flat an S-curve up to the base: concave `radius` at the
+  flat, convex `radius_top` into the base, tangent, with a vertical between them when the step is
+  taller than both radii. Without it the concave arc meets the base at a crease.
+- `raise` is full height `z` on its `outline` (or along its `path`) and falls away by distance to it:
+  `bank=` alone falls at that slope until it meets the surface; `bank=` with `radius=` stops at the base
+  with a toe fillet of that radius; `radius=` / `radius_top=` without `bank` is a roller (concave foot,
+  convex crest, S-curve as above). It never lowers the field. `foot=floor` stands a filleted bank or a
+  roller on the field after the flats instead of the base, so a spine between two floor levels has a
+  foot on each side and fills no pit beyond its own width. A straight bank across a zone is a `prism`
+  at the toe height holding one `raise path=` along the top line (extended past the zone, since the
+  distance is to the polyline) at the top height.
+- `cradle` is a sphere of `radius` centred at `at` whose lip plane passes through the centre facing
+  `open`: behind the plane the floor inside the plan circle is the lower inner hemisphere and outside
+  it a mound of revolution rises from the floor after the flats (concave `radius_foot`) to the outer
+  sphere of `radius + shell`; in front of it the inner sphere only lowers the floor. `phi=(a0, a1)`
+  (degrees counter-clockwise from +X) makes the back the azimuth wedge from a0 to a1 instead of the
+  half-plane, for a lip that flares past the great circle at its foot. An overhanging shell over it is
+  a separate solid.
+
+**Carve walls by run.** `wall select=[…] bank= [radius=]` statements split the rim: every outline
+segment whose midpoint lies inside a `select` polygon (the first that holds it) belongs to that wall,
+which banks straight at `bank` degrees, with an optional toe fillet, down to the floor under each
+point, carved from its own run of the rim; `wall select= radius=` without `bank` instead gives the run
+the carve's transition profile with that constant radius. The remaining segments keep the carve's own
+profile. The
+wall solids are combined as a union, so a hip between a bank and a transition wall is a crisp
+intersection.
+
+**Rim height.** Without a rim spelling the rim is the deck under each point. `rim_smooth=W` reads it
+from the deck *outside* the outline instead and smooths it along the outline, for a rim that runs over
+several deck levels: every W/10 along the outline (in its written order from its first point) the
+median of the deck at 0.15, 0.3 and 0.5 W outside, then a running median over W and a Gaussian of
+0.15 W, linear between samples; each point takes the value at its nearest outline point. Deck steps,
+grid noise and stair-stepped outlines then never reach the wall as cuts, and real level changes
+along the rim become ramps about W long. `rim_smooth_along=false` keeps each sample's median and
+skips the running median and Gaussian, so a deck ledge meeting the rim stays a step (W/10 long).
+`rim_blend=B` fills a band B wide outside the outline where the rim
+is above the deck, so the deck slopes up from its own height at the band edge to the rim at the
+outline: a coping placed on the rim then sits on concrete. A deck above the rim is a real level and
+is left alone.
+
+**Wall foot.** By default a wall's depth is `rim − floor` under each point. `foot=w` reads it at the
+wall's foot instead: from each point the floor is sampled `w` inward along the rim normal, then at the
+transition's own plan width, twice, so a wall follows its local floor (sloped floors, spines, mesas)
+and keeps one profile over its whole height. `foot_blur=σ` Gaussian-smooths that depth within 3σ of
+the foot band (`foot_smooth=floor` smooths the floor height at the foot instead, so the depth follows
+a rim that changes quickly along it; `foot_smooth=none` skips the blur, so each wall keeps its own
+constant-radius profile), and past the foot the profile hands over to the local floor
+over 1.5σ. `radius_by_depth` then reads the foot depth. The foot maps are computed on the region's
+lattice padded by eight samples, so neighbouring tiles agree.
+
+**Raised floors, levels and caps.** `floor_above_rim=true` makes the floor inside the outline solid,
+so where it rises above the rim (a roller crest above the deck) it is added instead of being capped,
+and no wall cuts below it. `prism grow=g` stands the prism's solid g outside its outline while
+`replace` still clears only inside it, the union of slightly dilated levels; where two levels meet
+the taller wall wins over the band. A carve's `cap=c` clears everything above the deck in a band c
+wide either side of its rim, so a grown level the pocket cut away leaves no blade standing at the rim.
+
+**Simplification.** `reduce` runs quadric simplification under a fixed bound: no collapse may move
+the surface more than a tenth of a voxel from the sampled one (checked at the new vertex, every new
+edge midpoint and every new triangle centroid against the sampled triangles of the lattice cubes in
+reach, so the check is exact), turn a neighbouring triangle by more than about 78°, or create a tiny
+triangle. A small pull of each collapse towards its edge's midpoint keeps planes from collapsing
+into fans of slivers around a few vertices, and a final pass flips edges where that raises the
+smaller angle of their two triangles and keeps the bound. Blocks of 40 × 40 lattice columns
+(console variable `pinwright.SdfSimplifyBlock`, 0 = one pass) are simplified in parallel with their
+sides fixed, then the whole mesh once more. If the result crosses itself, the sampled vertices
+around each crossing are pinned and the simplification redone (up to four rounds, widening the pins);
+after that the region is left unsimplified with a warning. A 10 m tile at 5 cm (about 400 000
+sampled triangles to 20 000) takes about 2 s.
 
 **Sharp edges and the lattice.** Smooth surfaces (planes, arcs, cosine shoulders) mesh to within a
 small fraction of a voxel (measured: 0.02 voxel at the 95th percentile, normals within 3°). A sharp
@@ -1498,7 +1586,9 @@ in the same order.
 Statement-level mistakes are parse errors: two spellings of one value, or two members of an
 either/or group (`floor` / `depth`, `radius` / `bank`, `at` / `path` / `outline`, a `base` on a
 mound inside a carve) are `PWMODEL_FIELD_CONFLICT`; a missing one is `PWSRC_MISSING_PARAM`; anything
-but `flat` or `mound` inside `carve`, and `flat` anywhere else, is `PWSRC_UNKNOWN_OP`; an outline under three points or a region with
+but `flat`, `raise`, `cradle`, `mound` or `wall` inside `carve` (no `wall` inside `prism`), and any of
+them except `mound` anywhere else, is `PWSRC_UNKNOWN_OP`; `rim` with `rim_smooth`, `outline` with
+`path` on a raise, and a `raise` with neither `bank` nor a radius are refused too; an outline under three points or a region with
 `x1 <= x0` is `PWSRC_BAD_VALUE`. An unreadable grid, an empty result or an oversized lattice fails the
 op with `PWMODEL_OP_FAILED` on its line.
 

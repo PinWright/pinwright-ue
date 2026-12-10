@@ -65,7 +65,8 @@ had been imported as a 1.2 M-triangle mesh because nothing in the format could s
   marching cubes before `reduce=`; authors set `reduce=` for the density they want.
 - `prism replace=true` clears exactly at its outline, so walls sit on their outlines; a one-voxel
   strip re-adds earlier solid below the lower top so equal-height levels join without a crack.
-  park_geo instead grows every zone by 2 cm, so its zone walls stand 2 cm proud of the plan.
+  `grow=` stands a level's walls proud of its outline (park_geo grows every zone by 2 cm), and a
+  carve's `cap=` clears the blade such a grown level would leave along a rim.
 - Sharp edges that do not follow the lattice mesh as a saw-tooth up to about half a voxel deep
   (measured on a probe at 5 cm: 2.2 cm max, face normals off 40-50°; smooth parts 0.08 cm and 3°).
   The remedy is a radius, not a smarter mesher: `carve edge=` rounds a rim, and at 2 voxels the
@@ -73,5 +74,7 @@ had been imported as a 1.2 M-triangle mesh because nothing in the format could s
   guarantee, so it was not adopted. `prism` edges have no radius yet.
 - Decimation is bounded: no collapse may move the surface more than 0.1 voxel, so `reduce` is a
   ceiling and decimation cannot add saw of its own.
-- park_geo's `foot` (wall depth read at the wall foot, then Gaussian-smoothed on the sample grid)
-  depends on the grid and is not expressed; `radius_by_depth` reads the depth under each point.
+- A carve's `foot=` (wall depth read at the wall foot, Gaussian-smoothed with `foot_blur=`) and
+  `rim_smooth=` (rim profile along the outline) are computed on the region's lattice, padded by
+  eight samples so neighbouring tiles agree, rather than evaluated per point: they are the two
+  statements whose value at a point depends on samples around it.

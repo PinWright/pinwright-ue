@@ -432,6 +432,8 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
             { TEXT("carve"), TEXT(" floor=-50 radius=20") },
             { TEXT("mound"), TEXT(" at=(5, 5)") },
             { TEXT("flat"), TEXT(" z=-60") },
+            { TEXT("raise"), TEXT(" path=[(0, 0), (50, 50)] z=10 bank=30") },
+            { TEXT("wall"), TEXT(" select=[(0, 0), (100, 0), (100, 100)] bank=30") },
         };
         if (const FString* Extra = GroupSamples.Find(Name))
         {
@@ -442,14 +444,14 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
     if (bAcceptsBlock)
     {
         Statement += !bSdfContext ? TEXT(" {\n        box size=(50, 50, 50)\n    }")
-            : Name == TEXT("carve") ? TEXT(" {\n        mound at=(5, 5) height=10 radius=5\n    }")
+            : Name == TEXT("carve") || Name == TEXT("prism") ? TEXT(" {\n        mound at=(5, 5) height=10 radius=5\n    }")
             : TEXT(" {\n        sphere at=(0, 0, 0) radius=10\n    }");
     }
 
     if (bSdfContext)
     {
-        // flat is legal only inside a carve block.
-        if (Name == TEXT("flat"))
+        // flat, raise, cradle and wall are legal only inside a carve block.
+        if (Name == TEXT("flat") || Name == TEXT("raise") || Name == TEXT("cradle") || Name == TEXT("wall"))
         {
             Statement = FString::Printf(TEXT("carve outline=[(0, 0), (100, 0), (100, 100)] floor=-50 radius=20 {\n        %s\n    }"), *Statement);
         }

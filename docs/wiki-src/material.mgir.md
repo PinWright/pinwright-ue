@@ -10,6 +10,8 @@ MGIR is the bulk text path for material graph authoring, backed by `material.com
 
 - `text` - MGIR document text.
 - `mode` - `Append` clears the target graph before applying the document; `Extend` adds to existing graph state. `Extend` **only adds** - see [Extend cannot update an existing expression](#extend-cannot-update-an-existing-expression).
+
+**A failed compile leaves the target untouched.** Each entry block is first compiled against a throwaway transient copy of its target (a fresh transient asset when the path does not exist yet); the real target is created, cleared or extended only after that rehearsal succeeds. A document that fails half-way — an unresolved `%symbol`, an unknown input, an Extend handle that already exists — returns its error with an existing asset still holding its previous graph and not marked dirty, and with no material, package file or registry entry at a new path. Previously the target was created or emptied first, so a failure left an empty asset behind in memory for the next save to write. The guarantee is per block: in a multi-block document, blocks before the failing one are already written.
 - `context` - fallback target asset path for an unnamed entry block.
 - `runLayout` - assigns positions to expressions that do not specify `@(x, y)`: the graph grows leftwards from the material output node (or from each function output), one column per dependency level, sized per node so nothing overlaps; positioned expressions stay put and are avoided.
 - `save` - writes modified assets to disk when true (default). When false, the graph remains an in-memory edit.

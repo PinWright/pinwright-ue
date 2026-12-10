@@ -367,3 +367,30 @@ bool FEditorQuitTerminatesRunningJobsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("terminal job keeps its outcome"), Ticket.Status, FString(TEXT("completed")));
     return true;
 }
+
+// An offscreen Linux editor refused to stop with UNSAVED_CHANGES naming /Engine/Maps/Entry,
+// the startup map the editor dirties by itself, and needed discard:true.
+// Engine content is ignored; untitled /Temp/ maps, project and plugin packages must still block.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FEditorQuitIgnoredDirtyPackageTest,
+    "PinWright.editor.quit.IgnoredDirtyPackages",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FEditorQuitIgnoredDirtyPackageTest::RunTest(const FString& Parameters)
+{
+    TestTrue(TEXT("the engine startup map is ignored"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/Engine/Maps/Entry")));
+    TestTrue(TEXT("other engine content is ignored"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/Engine/EngineMaterials/DefaultMaterial")));
+
+    TestFalse(TEXT("an untitled map blocks (it may hold unsaved user work)"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/Temp/Untitled_1")));
+    TestFalse(TEXT("a project map blocks"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/Game/Maps/Entry")));
+    TestFalse(TEXT("a project asset blocks"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/Game/Materials/M_Base")));
+    TestFalse(TEXT("a plugin asset blocks"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/SomePlugin/Meshes/SM_Rock")));
+    TestFalse(TEXT("a mount that only starts with the letters 'Engine' blocks"),
+        EditorQuitPolicy::IsIgnoredDirtyPackage(TEXT("/EngineTools/Maps/Test")));
+    return true;
+}

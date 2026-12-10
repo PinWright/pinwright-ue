@@ -344,6 +344,17 @@ The stamp is project-relative when the source is under the project directory and
 
 **Exactly two `uv` fields still inherit an engine default this format does not pin** — `mode=patch_builder`'s `GroupLayer` and `mode=layout`'s `UDIMResolutions`, the two the value grammar cannot express — so an engine upgrade can move those two with your source untouched. Every other field of `patch_builder`, `layout` and `xatlas` is now pinned: the params structs behind them carry a copy of each engine default, which stops an engine change from moving your output silently and makes PinWright's copy the thing to re-check on upgrade. That sentence used to name all three modes as unpinned, which was true while they were called with default-constructed option structs and stopped being true when they were widened. **Mesh element order is not guaranteed** — counts and bounds are what is measured, so do not build a diffing workflow on vertex order. And **`savedToDisk` is not a reproducibility signal**: it reports whether the file on disk moved, so a byte-identical rewrite can report `false`. The full list, including the memory-pressure gate that can fail an otherwise fixed source, is in `docs/pwmodel-format.md` under Reproducibility.
 
+## Terrain and pockets as implicit solids
+
+`sdf` builds one solid from distance statements and meshes it (full reference: `docs/pwmodel-format.md`, **Implicit solids**). A skatepark or any built terrain is a `heightfield`, levels as `prism ... replace=true` in priority order, and pockets as `carve`. What decides the result:
+
+- **Shape the floor or top in the statement's block, not with more statements.** `flat` (terraces, `radius_top=` for S-curve steps), `raise` (banks, spines, rollers; `foot=floor` to stand on the floor after the flats), `cradle` and `mound` modify a carve's floor or a prism's top in a fixed order (flats, raises, cradles, then mounds). A straight bank across a zone is a prism at the toe height holding one `raise path=` at the top height.
+- **Split a rim with `wall select=`**: rim segments whose midpoint is in the polygon become a straight bank (optionally filleted), or with `radius=` and no `bank=` a transition of their own radius; the rest keep the carve's profile. Unlike walls meet in a crisp hip.
+- **A rim over several deck levels wants `rim_smooth=` and `rim_blend=`.** The first takes the rim from the deck outside, smoothed along the outline; the second fills the deck up to meet it where it is higher, so a coping laid on the rim has concrete under it.
+- **Give visible rims `edge=` of at least 1.5 voxels.** A sharp rim off the lattice axes meshes as a saw-tooth up to half a voxel deep.
+- **`reduce=` is a ceiling, not a target.** No collapse moves the surface more than a tenth of a voxel, so flat ground thins out and walls keep their density. A 10 m tile at 5 cm takes about 2 s.
+- **Paint after meshing with `set_material filter_outline=[...]`.** It cuts the mesh along the polygon first, so the border is straight on decimated ground.
+
 ## What `pwmodel 0` does not have
 
 **No variables, loops, functions or expressions, deliberately.** Enumerable geometry is re-editable geometry: enlarging the third of eight holes is a one-line edit against eight explicit blocks, while the same change against `for i in range(8)` means restructuring the loop and re-deriving every other hole. If you need loops, generate the `.pwmodel` text from Python and commit the enumerated result — the artifact stays data.
