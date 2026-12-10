@@ -13,6 +13,7 @@
 #include "Handlers/ErrorCodes.h"
 #include "Handlers/Actor/ActorNameParamUtils.h"
 #include "Handlers/Environment/EnvironmentDirtyUtils.h"
+#include "Handlers/Environment/SolarPosition.h"
 #include "Dispatch/PinWrightWorld.h"
 #include "PinWrightGlobals.h"
 #include "PinWrightHelpers.h"
@@ -51,7 +52,7 @@ REGISTER_RPC_HANDLER("environment.control.set_time_of_day", "environment.control
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
@@ -59,7 +60,7 @@ REGISTER_RPC_HANDLER("environment.control.set_time_of_day", "environment.control
     const bool bHasHour = Payload->TryGetNumberField(TEXT("hour"), Hour);
     if (!bHasHour)
     {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("Missing hour parameter"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("Missing hour parameter"));
         return true;
     }
 
@@ -67,7 +68,7 @@ REGISTER_RPC_HANDLER("environment.control.set_time_of_day", "environment.control
     UWorld* World = PinWright::IsGameProcess() ? PinWright::GetTargetWorld() : PinWright::GetEditorWorldOrNull();
     if (!World)
     {
-        Ctx.SendError(TEXT("WORLD_NOT_AVAILABLE"), TEXT("Editor world is unavailable"));
+        Ctx.SendError(ErrorCodes::ERR_WORLD_NOT_AVAILABLE, TEXT("Editor world is unavailable"));
         return true;
     }
 
@@ -85,7 +86,7 @@ REGISTER_RPC_HANDLER("environment.control.set_time_of_day", "environment.control
     }
     if (!SunLight)
     {
-        Ctx.SendError(TEXT("SUN_NOT_FOUND"), TEXT("No directional light found"));
+        Ctx.SendError(ErrorCodes::ERR_SUN_NOT_FOUND, TEXT("No directional light found"));
         return true;
     }
 
@@ -123,6 +124,195 @@ REGISTER_RPC_HANDLER("environment.control.set_time_of_day", "environment.control
     return true;
 }
 
+// ---- environment.control.set_sun_position ----
+// The light a sun verb rotates: actorName's actor (an ADirectionalLight, or any actor carrying a
+// UDirectionalLightComponent, such as a sky Blueprint), else the world's first ADirectionalLight.
+// OutComponent is set only for a non-light actor, whose COMPONENT is rotated (turning the whole
+// actor would move everything else it carries). Sends the error and returns false when none.
+static bool ResolveSunLightTarget(const FHandlerContext& Ctx, UWorld* World, AActor*& OutActor,
+    UDirectionalLightComponent*& OutComponent)
+{
+    OutActor = nullptr;
+    OutComponent = nullptr;
+    const FString Name = ActorNameParamUtils::ResolveActorName(Ctx);
+    if (!Name.IsEmpty())
+    {
+        if (!ActorNameParamUtils::ResolveActorOrSendError(Ctx, World, Name, OutActor))
+        {
+            return false;
+        }
+    }
+    else
+    {
+        for (TActorIterator<ADirectionalLight> It(World); It; ++It)
+        {
+            if (IsValid(*It))
+            {
+                OutActor = *It;
+                break;
+            }
+        }
+    }
+    if (OutActor && !OutActor->IsA<ADirectionalLight>())
+    {
+        OutComponent = OutActor->FindComponentByClass<UDirectionalLightComponent>();
+    }
+    if (!OutActor || (!OutActor->IsA<ADirectionalLight>() && !OutComponent))
+    {
+        Ctx.SendError(ErrorCodes::ERR_SUN_NOT_FOUND, Name.IsEmpty()
+            ? FString(TEXT("No directional light found; pass actorName to aim another actor's DirectionalLightComponent"))
+            : FString::Printf(TEXT("'%s' is not a DirectionalLight and has no DirectionalLightComponent"), *Name));
+        return false;
+    }
+    return true;
+}
+
+REGISTER_RPC_HANDLER("environment.control.set_sun_position", "environment.control", "Aim the sun (a directional light) from compass angles, or from a UTC date-time and a place using NOAA's solar position formulas. Give elevationDeg with azimuthDeg (compass bearing of the sun, degrees clockwise from north) or lightYawDeg (the light's own UE yaw: the direction its light travels, i.e. sun yaw + 180); or dateTimeUtc with latitude and longitude. northYawDeg is the UE world yaw of geographic north (default 0: north is +X, east is +Y). The light gets pitch -elevation and yaw northYawDeg + azimuth + 180, roll 0. Rotates actorName (a DirectionalLight actor, or the DirectionalLightComponent of any other actor) or, without it, the world's first DirectionalLight, in the editor world (in a game process, the game world). The response echoes the azimuth, elevation and light yaw used, and the rotation read back after the set. Sky systems that drive their own sun from variables (e.g. a sky Blueprint) need those variables set instead.",
+    RPC_PARAMS(
+        ActorNameParamUtils::ActorNameParamOpt(TEXT("string"), TEXT("Actor to aim: a DirectionalLight, or any actor with a DirectionalLightComponent (its component is rotated). Default: the world's first DirectionalLight." ACTORNAME_COLLISION_STEER)),
+        RPC_PARAM_OPT("azimuthDeg", "number", "Compass bearing of the sun, degrees clockwise from north (90 = east). With elevationDeg; excludes lightYawDeg and dateTimeUtc."),
+        RPC_PARAM_OPT("lightYawDeg", "number", "The light's UE yaw, the direction its light travels (sun yaw + 180). With elevationDeg; excludes azimuthDeg and dateTimeUtc."),
+        RPC_PARAM_OPT("elevationDeg", "number", "Sun elevation above the horizon, degrees (-90..90). Required with azimuthDeg or lightYawDeg."),
+        RPC_PARAM_OPT("dateTimeUtc", "string", "ISO 8601 date-time, e.g. 2026-06-21T14:30:00Z (an offset such as +02:00 is converted to UTC). With latitude and longitude."),
+        RPC_PARAM_OPT("latitude", "number", "Degrees, north positive (-90..90). With dateTimeUtc."),
+        RPC_PARAM_OPT("longitude", "number", "Degrees, east positive (-180..180). With dateTimeUtc."),
+        RPC_PARAM_OPT("northYawDeg", "number", "UE world yaw of geographic north (default 0: north = +X, east = +Y).")
+    ))
+{
+    const auto& Payload = Ctx.GetRawPayload();
+    if (!Payload.IsValid())
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("Payload missing"));
+        return true;
+    }
+    const bool bHasAzimuth = Payload->HasField(TEXT("azimuthDeg"));
+    const bool bHasLightYaw = Payload->HasField(TEXT("lightYawDeg"));
+    const bool bHasDateTime = Payload->HasField(TEXT("dateTimeUtc"));
+    if ((int32)bHasAzimuth + (int32)bHasLightYaw + (int32)bHasDateTime != 1)
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+            TEXT("Give exactly one of azimuthDeg (with elevationDeg), lightYawDeg (with elevationDeg), or dateTimeUtc (with latitude and longitude)."));
+        return true;
+    }
+    const double NorthYawDeg = Ctx.GetNumber(TEXT("northYawDeg"), 0.0);
+
+    PinWrightSolar::FSunAngles Sun;
+    FDateTime Utc;
+    if (bHasDateTime)
+    {
+        if (!FDateTime::ParseIso8601(*Ctx.GetString(TEXT("dateTimeUtc")), Utc))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+                TEXT("dateTimeUtc '%s' is not an ISO 8601 date-time such as 2026-06-21T14:30:00Z."),
+                *Ctx.GetString(TEXT("dateTimeUtc"))));
+            return true;
+        }
+        if (!Payload->HasField(TEXT("latitude")) || !Payload->HasField(TEXT("longitude")))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("dateTimeUtc needs latitude and longitude."));
+            return true;
+        }
+        const double Latitude = Ctx.GetNumber(TEXT("latitude"));
+        const double Longitude = Ctx.GetNumber(TEXT("longitude"));
+        if (FMath::Abs(Latitude) > 90.0 || FMath::Abs(Longitude) > 180.0)
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+                TEXT("latitude must be in -90..90 and longitude in -180..180 (got %f, %f)."), Latitude, Longitude));
+            return true;
+        }
+        Sun = PinWrightSolar::SolarPosition(Utc, Latitude, Longitude);
+    }
+    else
+    {
+        if (!Payload->HasField(TEXT("elevationDeg")))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+                FString::Printf(TEXT("%s needs elevationDeg."), bHasAzimuth ? TEXT("azimuthDeg") : TEXT("lightYawDeg")));
+            return true;
+        }
+        Sun.ElevationDeg = Ctx.GetNumber(TEXT("elevationDeg"));
+        if (FMath::Abs(Sun.ElevationDeg) > 90.0)
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+                FString::Printf(TEXT("elevationDeg must be in -90..90 (got %f)."), Sun.ElevationDeg));
+            return true;
+        }
+        Sun.AzimuthDeg = bHasAzimuth
+            ? FMath::Fmod(FMath::Fmod(Ctx.GetNumber(TEXT("azimuthDeg")), 360.0) + 360.0, 360.0)
+            : PinWrightSolar::AzimuthFromLightYaw(Ctx.GetNumber(TEXT("lightYawDeg")), NorthYawDeg);
+    }
+
+    // Same world rule as set_time_of_day: the editor world (never PIE), or the live game world.
+    UWorld* World = PinWright::IsGameProcess() ? PinWright::GetTargetWorld() : PinWright::GetEditorWorldOrNull();
+    if (!World)
+    {
+        Ctx.SendError(ErrorCodes::ERR_WORLD_NOT_AVAILABLE, TEXT("Editor world is unavailable"));
+        return true;
+    }
+    AActor* Target = nullptr;
+    UDirectionalLightComponent* Component = nullptr;
+    if (!ResolveSunLightTarget(Ctx, World, Target, Component))
+    {
+        return true;
+    }
+
+    const FRotator LightRotation = PinWrightSolar::LightRotation(Sun, NorthYawDeg);
+    Target->Modify();
+    FRotator Applied;
+    if (Component)
+    {
+        Component->Modify();
+        Component->SetWorldRotation(LightRotation);
+        Component->MarkRenderStateDirty();
+        Applied = Component->GetComponentRotation();
+    }
+    else
+    {
+        Target->SetActorRotation(LightRotation);
+        if (UDirectionalLightComponent* LightComp =
+                Cast<UDirectionalLightComponent>(Cast<ADirectionalLight>(Target)->GetLightComponent()))
+        {
+            LightComp->MarkRenderStateDirty();
+        }
+        Applied = Target->GetActorRotation();
+    }
+
+    TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
+    Result->SetStringField(TEXT("source"), bHasDateTime ? TEXT("solarPosition") : TEXT("angles"));
+    Result->SetNumberField(TEXT("azimuthDeg"), Sun.AzimuthDeg);
+    Result->SetNumberField(TEXT("elevationDeg"), Sun.ElevationDeg);
+    Result->SetNumberField(TEXT("northYawDeg"), NorthYawDeg);
+    Result->SetNumberField(TEXT("lightYawDeg"), LightRotation.Yaw);
+    Result->SetNumberField(TEXT("lightPitchDeg"), LightRotation.Pitch);
+    if (bHasDateTime)
+    {
+        Result->SetStringField(TEXT("dateTimeUtc"), Utc.ToIso8601());
+        Result->SetNumberField(TEXT("latitude"), Ctx.GetNumber(TEXT("latitude")));
+        Result->SetNumberField(TEXT("longitude"), Ctx.GetNumber(TEXT("longitude")));
+    }
+    TSharedPtr<FJsonObject> AppliedJson = MakeShared<FJsonObject>();
+    AppliedJson->SetNumberField(TEXT("pitch"), Applied.Pitch);
+    AppliedJson->SetNumberField(TEXT("yaw"), Applied.Yaw);
+    AppliedJson->SetNumberField(TEXT("roll"), Applied.Roll);
+    Result->SetObjectField(TEXT("appliedRotation"), AppliedJson);
+    Result->SetStringField(TEXT("target"), Component ? TEXT("component") : TEXT("actor"));
+    Result->SetStringField(TEXT("actor"), Target->GetPathName());
+    if (Component)
+    {
+        Result->SetStringField(TEXT("component"), Component->GetName());
+    }
+    if (Sun.ElevationDeg < 0.0)
+    {
+        TArray<TSharedPtr<FJsonValue>> Warnings;
+        Warnings.Add(MakeShared<FJsonValueString>(
+            TEXT("The sun is below the horizon (elevationDeg < 0): the light now shines upward and lights no ground.")));
+        Result->SetArrayField(TEXT("warnings"), Warnings);
+    }
+    AddActorVerification(Result, Target);
+    Ctx.SendSuccess(Result);
+    return true;
+}
+
 // ---- environment.control.set_sun_intensity ----
 REGISTER_RPC_HANDLER("environment.control.set_sun_intensity", "environment.control", "Set directional light (sun) intensity",
     RPC_PARAMS(
@@ -132,14 +322,14 @@ REGISTER_RPC_HANDLER("environment.control.set_sun_intensity", "environment.contr
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
     double Intensity = 0.0;
     if (!Payload->TryGetNumberField(TEXT("intensity"), Intensity))
     {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("Missing intensity parameter"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("Missing intensity parameter"));
         return true;
     }
 
@@ -147,7 +337,7 @@ REGISTER_RPC_HANDLER("environment.control.set_sun_intensity", "environment.contr
     UWorld* World = PinWright::IsGameProcess() ? PinWright::GetTargetWorld() : PinWright::GetEditorWorldOrNull();
     if (!World)
     {
-        Ctx.SendError(TEXT("WORLD_NOT_AVAILABLE"), TEXT("Editor world is unavailable"));
+        Ctx.SendError(ErrorCodes::ERR_WORLD_NOT_AVAILABLE, TEXT("Editor world is unavailable"));
         return true;
     }
 
@@ -165,7 +355,7 @@ REGISTER_RPC_HANDLER("environment.control.set_sun_intensity", "environment.contr
     }
     if (!SunLight)
     {
-        Ctx.SendError(TEXT("SUN_NOT_FOUND"), TEXT("No directional light found"));
+        Ctx.SendError(ErrorCodes::ERR_SUN_NOT_FOUND, TEXT("No directional light found"));
         return true;
     }
 
@@ -220,14 +410,14 @@ REGISTER_RPC_HANDLER("environment.control.set_skylight_intensity", "environment.
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
     double Intensity = 0.0;
     if (!Payload->TryGetNumberField(TEXT("intensity"), Intensity))
     {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("Missing intensity parameter"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("Missing intensity parameter"));
         return true;
     }
 
@@ -235,7 +425,7 @@ REGISTER_RPC_HANDLER("environment.control.set_skylight_intensity", "environment.
     UWorld* World = PinWright::IsGameProcess() ? PinWright::GetTargetWorld() : PinWright::GetEditorWorldOrNull();
     if (!World)
     {
-        Ctx.SendError(TEXT("WORLD_NOT_AVAILABLE"), TEXT("Editor world is unavailable"));
+        Ctx.SendError(ErrorCodes::ERR_WORLD_NOT_AVAILABLE, TEXT("Editor world is unavailable"));
         return true;
     }
 
@@ -253,7 +443,7 @@ REGISTER_RPC_HANDLER("environment.control.set_skylight_intensity", "environment.
     }
     if (!SkyActor)
     {
-        Ctx.SendError(TEXT("SKYLIGHT_NOT_FOUND"), TEXT("No skylight found"));
+        Ctx.SendError(ErrorCodes::ERR_SKYLIGHT_NOT_FOUND, TEXT("No skylight found"));
         return true;
     }
 
@@ -356,14 +546,7 @@ REGISTER_RPC_HANDLER("system.inspect.list_objects", "system.inspect", "Enumerate
     if (UnknownFields.Num() > 0)
     {
         UnknownFields.Sort();
-        // Deliberately a raw literal rather than the registry constant: this file spells
-        // all 40 of its codes by hand and is not on the registry's grandfathered baseline,
-        // so one constant reference would flip it to "adopting" and fail
-        // PinWright.core.error_codes.RegistryAdoptingFilesUseConstantsOnly. (That test
-        // scans source text without stripping comments, so naming the constant here -
-        // even to explain avoiding it - is itself enough to trip it. Board ticket
-        // B-error-code-adoption-test-scans-comments.)
-        Ctx.SendError(TEXT("INVALID_PARAMS"),
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS,
             FString::Printf(
                 TEXT("Unknown fields[] entry(s) for 'system.inspect.list_objects': [%s]. ")
                 TEXT("Valid fields: [%s]. Rejected rather than dropped: a projection made ")
@@ -505,7 +688,7 @@ REGISTER_RPC_HANDLER("system.inspect.find_by_class", "system.inspect", "Find eve
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
@@ -576,7 +759,7 @@ REGISTER_RPC_HANDLER("system.inspect.find_objects_by_class", "system.inspect",
     UClass* TargetClass = ResolveClassByName(ClassNameOrPath);
     if (!TargetClass)
     {
-        Ctx.SendError(TEXT("CLASS_NOT_FOUND"),
+        Ctx.SendError(ErrorCodes::ERR_CLASS_NOT_FOUND,
             FString::Printf(TEXT("Could not resolve a UClass from '%s'. Pass a short native name, a /Script/Module.Class path, or a content class/Blueprint path."),
                 *ClassNameOrPath));
         return true;
@@ -682,7 +865,7 @@ REGISTER_RPC_HANDLER("system.inspect.find_by_tag", "system.inspect", "Find every
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
@@ -884,7 +1067,7 @@ REGISTER_RPC_HANDLER("system.inspect.inspect_class", "system.inspect", "Resolve 
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
@@ -892,7 +1075,7 @@ REGISTER_RPC_HANDLER("system.inspect.inspect_class", "system.inspect", "Resolve 
     Payload->TryGetStringField(TEXT("className"), ClassName);
     if (ClassName.IsEmpty())
     {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("className is required for inspect_class"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("className is required for inspect_class"));
         return true;
     }
 
@@ -960,7 +1143,7 @@ REGISTER_RPC_HANDLER("system.inspect.inspect_class", "system.inspect", "Resolve 
     }
     else
     {
-        Ctx.SendError(TEXT("CLASS_NOT_FOUND"),
+        Ctx.SendError(ErrorCodes::ERR_CLASS_NOT_FOUND,
             FString::Printf(TEXT("Class not found: %s"), *ClassName));
     }
     return true;
@@ -975,14 +1158,14 @@ REGISTER_RPC_HANDLER("system.inspect.inspect_object", "system.inspect", "Inspect
     auto* Payload = Ctx.GetRawPayload().Get();
     if (!Payload)
     {
-        Ctx.SendError(TEXT("INVALID_PAYLOAD"), TEXT("Payload missing"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PAYLOAD, TEXT("Payload missing"));
         return true;
     }
 
     FString ObjectPath;
     if (!Payload->TryGetStringField(TEXT("objectPath"), ObjectPath) || ObjectPath.IsEmpty())
     {
-        Ctx.SendError(TEXT("INVALID_ARGUMENT"), TEXT("objectPath required"));
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("objectPath required"));
         return true;
     }
 
@@ -1011,7 +1194,7 @@ REGISTER_RPC_HANDLER("system.inspect.inspect_object", "system.inspect", "Inspect
 
     if (!TargetObject)
     {
-        Ctx.SendError(TEXT("OBJECT_NOT_FOUND"),
+        Ctx.SendError(ErrorCodes::ERR_OBJECT_NOT_FOUND,
             FString::Printf(TEXT("Object not found: %s"), *ObjectPath));
         return true;
     }

@@ -81,17 +81,53 @@ namespace AssetDeletePolicy
 
         // Printable reason, non-empty whenever bRefused or a load failed.
         FString Message;
+
+        // The engine reported the delete but left the package file, and the package had left
+        // memory by the time it returned: RemoveOrphanedPackageFile removed the file.
+        bool bOrphanFileRemoved = false;
+
+        // The engine reported the delete, the file survived and was kept: why.
+        FString OrphanFileKeptReason;
+
+        // Refused before anything was touched because a target is a loaded world whose level set
+        // holds unsaved changes (UNSAVED_CHANGES); bRefused is set too. DirtyPackages names them.
+        bool bRefusedUnsavedChanges = false;
+        TArray<FString> DirtyPackages;
     };
 
     // Delete one asset. bForce=false never reaches ObjectTools::ForceDeleteObjects.
-    PINWRIGHT_API FResult DeleteAsset(const FString& AssetPath, bool bForce);
+    // Refuses a loaded world whose level set is dirty unless bDiscardUnsaved (see
+    // FindDirtyWorldPackages): force-deleting the current editor world makes the engine swap to
+    // a new map first, which drops that world's unsaved changes without a prompt.
+    PINWRIGHT_API FResult DeleteAsset(const FString& AssetPath, bool bForce,
+                                      bool bDiscardUnsaved = false);
+
+    // Dirty packages a delete of PackageName would discard, when it holds a LOADED world: the
+    // world's package, each loaded streaming level's package, and the external (one-file-per-actor)
+    // packages of their actors. Empty for an unloaded package, a non-world asset or a clean world.
+    PINWRIGHT_API TArray<FString> FindDirtyWorldPackages(const FString& PackageName);
+
+    // Finish a delete the engine reported but left on disk. ForceDeleteObjects'
+    // CleanupAfterSuccessfulDelete drops a package from its file-delete list, with no log line,
+    // when GatherObjectReferencersForDeletion sees any holder at that instant; its own
+    // CollectGarbage a moment later can then free that holder and the package, so the .umap or
+    // .uasset survives with nothing in memory left to name (a loaded scratch world did this on
+    // every retry, because each retry loaded it again). Removes the file only when nothing
+    // in memory can still need it: the package is not loaded (so it is not any editor world and
+    // holds no unsaved data), it was not dirty before the delete, and source control is off.
+    // Rescans the file so the registry row goes with it. Returns true when the file was removed;
+    // OutKeptReason says why a surviving file was kept and is empty when there was no file.
+    PINWRIGHT_API bool RemoveOrphanedPackageFile(const FString& PackageName,
+                                                 bool bPackageWasDirtyBefore,
+                                                 FString& OutKeptReason);
 
     // Delete a content folder and everything under it. The safe path gates the folder's
     // assets as ONE batch, which is what lets assets inside the folder reference each other
     // (FAssetDeleteModel discounts references from other pending deletes); a single asset
     // held from outside the folder therefore refuses the whole folder. Partial folder
     // deletes are available by naming paths instead.
-    PINWRIGHT_API FResult DeleteDirectory(const FString& DirectoryPath, bool bForce);
+    PINWRIGHT_API FResult DeleteDirectory(const FString& DirectoryPath, bool bForce,
+                                          bool bDiscardUnsaved = false);
 
     // Call right before ObjectTools::DeleteObjects. FAssetDeleteModel asks
     // FAssetSourceFilenameCache for the assets sharing each doomed object's source file; that

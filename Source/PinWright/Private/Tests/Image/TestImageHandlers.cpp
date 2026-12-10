@@ -1126,3 +1126,212 @@ bool FPwImageContactSheetLayoutTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("centring margin is ground"), Sheet.Pixels[0], FColor(32, 32, 32, 255));
     return true;
 }
+
+// ============================================================================
+// image.contact_sheet: maxCellEdge scales inputs down, title adds a band above the grid
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwImageContactSheetScaleTitleTest,
+    "PinWright.image.contact_sheet.MaxCellEdgeScalesInputsAndTitleAddsBand",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FPwImageContactSheetScaleTitleTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightImage;
+
+    const FString Scratch = PwImageHandlerMakeScratchDir();
+    ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Scratch, false, true); };
+
+    // 40x20 and 20x40 at maxCellEdge 20 become 20x10 and 10x20, so the cell is 20x20.
+    TArray<TSharedPtr<FJsonValue>> Images;
+    const FIntPoint Sizes[] = {{40, 20}, {20, 40}};
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        FBitmap Bitmap;
+        FString Err;
+        FString ErrCode;
+        MakeBitmap(Sizes[Index].X, Sizes[Index].Y, FColor(200, 100, 50, 255), Bitmap, Err);
+        const FString Path = Scratch / FString::Printf(TEXT("in%d.png"), Index);
+        SaveBitmapPng(Path, Bitmap, ErrCode, Err);
+        Images.Add(MakeShared<FJsonValueString>(Path));
+    }
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetArrayField(TEXT("images"), Images);
+    Payload->SetNumberField(TEXT("maxCellEdge"), 20);
+    Payload->SetStringField(TEXT("title"), TEXT("REVIEW"));
+    Payload->SetBoolField(TEXT("labels"), false);
+    Payload->SetStringField(TEXT("outputPath"), Scratch / TEXT("sheet.png"));
+    FTestResponseCapture Capture;
+    InvokeHandlerWithCapture(TEXT("image.contact_sheet"), Payload, Capture);
+    if (!TestTrue(*FString::Printf(TEXT("succeeded: %s %s"), *Capture.ErrorCode, *Capture.Message), Capture.bSuccess))
+    {
+        return false;
+    }
+
+    TestEqual(TEXT("cell width is the scaled long edge"), static_cast<int32>(Capture.Result->GetNumberField(TEXT("cellWidth"))), 20);
+    TestEqual(TEXT("cell height is the scaled long edge"), static_cast<int32>(Capture.Result->GetNumberField(TEXT("cellHeight"))), 20);
+    const int32 Band = static_cast<int32>(Capture.Result->GetNumberField(TEXT("titleBandHeight")));
+    TestTrue(TEXT("a title adds a band"), Band > 0);
+    TestFalse(TEXT("this sheet did not need fitting"), Capture.Result->GetBoolField(TEXT("fitToCeiling")));
+
+    FBitmap Sheet;
+    FString ErrCode;
+    FString ErrMsg;
+    if (!TestTrue(TEXT("sheet reads back"), LoadBitmap(Scratch / TEXT("sheet.png"), Sheet, ErrCode, ErrMsg)))
+    {
+        return false;
+    }
+    TestEqual(TEXT("sheet height is band + one row"), Sheet.Height, Band + 20);
+    TestEqual(TEXT("sheet width is two cells"), Sheet.Width, 40);
+
+    const TArray<TSharedPtr<FJsonValue>>& Cells = Capture.Result->GetArrayField(TEXT("cells"));
+    if (!TestEqual(TEXT("two cells"), Cells.Num(), 2))
+    {
+        return false;
+    }
+    const TSharedPtr<FJsonObject> First = Cells[0]->AsObject();
+    TestEqual(TEXT("first input scaled to 20 wide"), static_cast<int32>(First->GetNumberField(TEXT("width"))), 20);
+    TestEqual(TEXT("first input scaled to 10 high"), static_cast<int32>(First->GetNumberField(TEXT("height"))), 10);
+    TestEqual(TEXT("source size is reported"), static_cast<int32>(First->GetNumberField(TEXT("sourceWidth"))), 40);
+    TestEqual(TEXT("scale is reported"), First->GetNumberField(TEXT("scale")), 0.5, 1e-6);
+    const int32 Y = static_cast<int32>(First->GetNumberField(TEXT("y")));
+    TestTrue(TEXT("cells sit below the title band"), Y >= Band);
+    const int32 X = static_cast<int32>(First->GetNumberField(TEXT("x")));
+    const FColor Centre = Sheet.Pixels[(Y + 5) * Sheet.Width + X + 10];
+    TestTrue(TEXT("the scaled input landed at its reported rectangle"),
+        FMath::Abs(Centre.R - 200) <= 2 && FMath::Abs(Centre.G - 100) <= 2 && FMath::Abs(Centre.B - 50) <= 2);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwImageContactSheetFitTest,
+    "PinWright.image.contact_sheet.OversizeSheetIsShrunkToTheCeiling",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FPwImageContactSheetFitTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightImage;
+
+    const FString Scratch = PwImageHandlerMakeScratchDir();
+    ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Scratch, false, true); };
+
+    // Two 4200x4200 inputs side by side are 8400x4200 = 35.3 Mpx: under the ceiling. Four in a
+    // 2x2 grid are 8400x8400 = 70.6 Mpx: over it, so the sheet must shrink rather than refuse.
+    TArray<TSharedPtr<FJsonValue>> Images;
+    {
+        FBitmap Bitmap;
+        FString Err;
+        FString ErrCode;
+        MakeBitmap(4200, 4200, FColor(10, 120, 240, 255), Bitmap, Err);
+        const FString Path = Scratch / TEXT("big.png");
+        if (!TestTrue(TEXT("input written"), SaveBitmapPng(Path, Bitmap, ErrCode, Err)))
+        {
+            return false;
+        }
+        for (int32 Index = 0; Index < 4; ++Index)
+        {
+            Images.Add(MakeShared<FJsonValueString>(Path));
+        }
+    }
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetArrayField(TEXT("images"), Images);
+    Payload->SetBoolField(TEXT("labels"), false);
+    Payload->SetStringField(TEXT("outputPath"), Scratch / TEXT("sheet.png"));
+    FTestResponseCapture Capture;
+    InvokeHandlerWithCapture(TEXT("image.contact_sheet"), Payload, Capture);
+    if (!TestTrue(*FString::Printf(TEXT("an oversize sheet succeeds: %s %s"), *Capture.ErrorCode, *Capture.Message),
+            Capture.bSuccess))
+    {
+        return false;
+    }
+    TestTrue(TEXT("the response says the sheet was fitted"), Capture.Result->GetBoolField(TEXT("fitToCeiling")));
+    const int64 Width = static_cast<int64>(Capture.Result->GetNumberField(TEXT("width")));
+    const int64 Height = static_cast<int64>(Capture.Result->GetNumberField(TEXT("height")));
+    TestTrue(TEXT("the fitted sheet is within 8192x8192 pixels"), Width * Height <= 8192ll * 8192ll);
+    TestTrue(TEXT("the fit shrinks no more than needed"), Width * Height >= 8000ll * 8000ll);
+    const TSharedPtr<FJsonObject> Cell = Capture.Result->GetArrayField(TEXT("cells"))[0]->AsObject();
+    TestTrue(TEXT("each cell reports its scale below 1"), Cell->GetNumberField(TEXT("scale")) < 1.0);
+    return true;
+}
+
+// ============================================================================
+// image.compare: resizeBToA resamples a different-size B; overlay writes the blend
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwImageCompareResizeOverlayTest,
+    "PinWright.image.compare.ResizeBToAAndOverlay",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FPwImageCompareResizeOverlayTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightImage;
+
+    const FString Scratch = PwImageHandlerMakeScratchDir();
+    ON_SCOPE_EXIT { IFileManager::Get().DeleteDirectory(*Scratch, false, true); };
+
+    FString ErrCode;
+    FString ErrMsg;
+    FString Err;
+    const FColor ColorA(200, 0, 0, 255);
+    const FColor ColorB(0, 0, 200, 255);
+    FBitmap A;
+    FBitmap B;
+    MakeBitmap(16, 16, ColorA, A, Err);
+    MakeBitmap(32, 32, ColorB, B, Err);
+    const FString PathA = Scratch / TEXT("a.png");
+    const FString PathB = Scratch / TEXT("b.png");
+    SaveBitmapPng(PathA, A, ErrCode, ErrMsg);
+    SaveBitmapPng(PathB, B, ErrCode, ErrMsg);
+
+    auto Compare = [&](double Alpha, const TCHAR* Prefix, FTestResponseCapture& Capture)
+    {
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("imageA"), PathA);
+        Payload->SetStringField(TEXT("imageB"), PathB);
+        Payload->SetBoolField(TEXT("resizeBToA"), true);
+        TSharedPtr<FJsonObject> Overlay = MakeShared<FJsonObject>();
+        Overlay->SetNumberField(TEXT("alpha"), Alpha);
+        Payload->SetObjectField(TEXT("overlay"), Overlay);
+        Payload->SetStringField(TEXT("outputDir"), Scratch / TEXT("cmp"));
+        Payload->SetStringField(TEXT("outputPrefix"), Prefix);
+        InvokeHandlerWithCapture(TEXT("image.compare"), Payload, Capture);
+    };
+
+    FTestResponseCapture Half;
+    Compare(0.5, TEXT("half"), Half);
+    if (!TestTrue(*FString::Printf(TEXT("a resized comparison succeeds: %s %s"), *Half.ErrorCode, *Half.Message),
+            Half.bSuccess))
+    {
+        return false;
+    }
+    TestEqual(TEXT("the comparison runs at A's size"), static_cast<int32>(Half.Result->GetNumberField(TEXT("width"))), 16);
+    const TSharedPtr<FJsonObject>* Resized = nullptr;
+    if (TestTrue(TEXT("resizedB is reported"), Half.Result->TryGetObjectField(TEXT("resizedB"), Resized)))
+    {
+        TestEqual(TEXT("B's original width is reported"), static_cast<int32>((*Resized)->GetNumberField(TEXT("fromWidth"))), 32);
+        TestFalse(TEXT("same aspect is not flagged"), (*Resized)->HasField(TEXT("aspectChanged")));
+    }
+    FBitmap Overlay;
+    if (TestTrue(TEXT("overlay written"), LoadBitmap(Half.Result->GetStringField(TEXT("overlay")), Overlay, ErrCode, ErrMsg)))
+    {
+        TestEqual(TEXT("overlay is A's size"), Overlay.Width, 16);
+        const FColor Mid = Overlay.Pixels[8 * 16 + 8];
+        TestTrue(TEXT("a half blend carries both inputs"), Mid.R > 20 && Mid.R < 200 && Mid.B > 20 && Mid.B < 200);
+        TestEqual(TEXT("overlay is opaque"), Mid.A, static_cast<uint8>(255));
+    }
+
+    FTestResponseCapture Zero;
+    Compare(0.0, TEXT("zero"), Zero);
+    FBitmap OverlayZero;
+    if (TestTrue(TEXT("alpha 0 succeeds"), Zero.bSuccess)
+        && TestTrue(TEXT("alpha 0 overlay loads"),
+            LoadBitmap(Zero.Result->GetStringField(TEXT("overlay")), OverlayZero, ErrCode, ErrMsg)))
+    {
+        TestEqual(TEXT("alpha 0 is imageA"), OverlayZero.Pixels[8 * 16 + 8], ColorA);
+    }
+
+    // Out-of-range alpha is refused before anything is written.
+    FTestResponseCapture Bad;
+    Compare(1.5, TEXT("bad"), Bad);
+    TestFalse(TEXT("alpha above 1 is refused"), Bad.bSuccess);
+    TestFalse(TEXT("nothing was written for the refused call"),
+        IFileManager::Get().FileExists(*(Scratch / TEXT("cmp") / TEXT("bad_side_by_side.png"))));
+    return true;
+}

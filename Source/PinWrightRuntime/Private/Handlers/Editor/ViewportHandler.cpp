@@ -10,14 +10,18 @@
 #include "Handlers/Editor/PieWorldSelector.h"
 #include "Handlers/Editor/ScreenshotLevelFallback.h"
 #include "Handlers/Render/CaptureExposure.h"
+#include "Handlers/Render/CaptureShots.h"
 #include "Utils/CaptureReadinessGate.h"
 #include "Utils/OnScreenMessageSurvey.h"
 #include "Utils/RenderingAvailability.h"
+#include "Utils/JsonUtils.h"
 #include "Utils/ScreenshotUtils.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Misc/Paths.h"
+#include "UnrealClient.h"
 
 namespace PinWrightScreenshotLevelFallback
 {
@@ -35,57 +39,268 @@ namespace PinWrightScreenshotLevelFallback
     }
 }
 
+namespace PinWrightEditorScreenshot
+{
+    // One game/PIE viewport capture: the readiness gate, the readback, and the response object.
+    // Shared by the single shot and every entry of `shots`, so a batch is N of exactly this.
+    // On failure OutResult carries the gate's evidence when there is any.
+    static bool CaptureGameShot(UGameViewportClient* GameViewport, const FString& OutPath,
+        const PinWrightScreenshotUtils::FGameViewportCaptureOptions& CaptureOptions,
+        const PinWrightRenderCapture::FExposurePin& Exposure,
+        const PieWorldSelector::FPieContextInfo& Pie, bool bPieViewport,
+        TSharedPtr<FJsonObject>& OutResult, FString& OutErrorCode)
+    {
+        // Before the readback, but sampled at the LIVE pose: an aimed capture (location/rotation)
+        // moves the view inside CaptureGameViewportToPngFile, after this drain, so materials first
+        // seen from the aimed pose are not gated here and the aimed frame gets no warm-up. The flush
+        // half runs inside that call, at the last point before its three readback branches, and
+        // comes back on the metadata.
+        PinWrightCaptureReadiness::FReadinessResult Readiness = PinWrightCaptureReadiness::DrainBeforeReadback();
+        if (Readiness.ShouldRefuseReadback())
+        {
+            // The job registry keeps the payload on a failed ticket, so the evidence and the reason
+            // stay readable through system.job_status while the error code stays greppable.
+            OutResult = MakeShared<FJsonObject>();
+            PinWrightCaptureReadiness::AddReadinessFields(Readiness, OutResult);
+            OutResult->SetStringField(TEXT("message"), PinWrightCaptureReadiness::MakeRefusalMessage(Readiness));
+            OutErrorCode = ErrorCodes::ERR_CAPTURE_NOT_READY;
+            return false;
+        }
+
+        int32 Width = 0, Height = 0;
+        PinWrightScreenshotUtils::FGameViewportCaptureMetadata Metadata;
+        if (!PinWrightScreenshotUtils::CaptureGameViewportToPngFile(
+                OutPath, Width, Height, OutErrorCode, nullptr, &CaptureOptions, &Metadata))
+        {
+            return false;
+        }
+
+        auto R = MakeShared<FJsonObject>();
+        R->SetNumberField(TEXT("width"),  Width);
+        R->SetNumberField(TEXT("height"), Height);
+        R->SetStringField(TEXT("path"),   OutPath);
+        R->SetStringField(TEXT("captureSource"), TEXT("gameViewport"));
+        // The captured viewport's world, so the response never names a different PIE instance.
+        if (const UWorld* CapturedWorld = GameViewport->GetWorld())
+        {
+            R->SetStringField(TEXT("world"), CapturedWorld->GetPathName());
+        }
+        if (bPieViewport)
+        {
+            R->SetNumberField(TEXT("pieInstance"), Pie.PieInstance);
+            R->SetStringField(TEXT("kind"), PieWorldSelector::ClassifyNetMode(Pie.NetMode));
+        }
+        R->SetBoolField(TEXT("fixedSize"), CaptureOptions.OutputSize != FIntPoint::ZeroValue);
+        R->SetStringField(TEXT("captureMode"), CaptureOptions.bHideUi
+            ? TEXT("sceneOnlyUiHidden")
+            : (Metadata.bUsedOffscreenComposite
+                ? TEXT("fixedSizeScenePlusUmg")
+                : (Metadata.bUsedNativeBackBuffer
+                    ? TEXT("nativeBackBuffer")
+                    : TEXT("sceneOnlyFallback"))));
+        R->SetBoolField(TEXT("uiHidden"), Metadata.bUiHidden);
+        if (Metadata.bUiHidden)
+        {
+            R->SetNumberField(TEXT("hudsHidden"), Metadata.HudsHidden);
+        }
+        R->SetNumberField(TEXT("dpiScale"), Metadata.DpiScale);
+        if (Metadata.bUsedOffscreenComposite)
+        {
+            // Measured per browser in the off-screen pass, so an image missing the web UI says so.
+            TArray<TSharedPtr<FJsonValue>> Omitted;
+            for (const FString& Type : Metadata.OmittedWidgets)
+            {
+                Omitted.Add(MakeShared<FJsonValueString>(Type));
+            }
+            R->SetArrayField(TEXT("omittedWidgets"), Omitted);
+            if (Omitted.Num() > 0)
+            {
+                R->SetStringField(TEXT("warning"), FString::Printf(
+                    TEXT("%d visible web browser view(s) (CEF) contributed no pixels to this "
+                         "fixed-size composite, so web UI on screen is missing from the image. "
+                         "Capture without width/height (captureMode nativeBackBuffer) to include it."),
+                    Omitted.Num()));
+            }
+        }
+        R->SetBoolField(TEXT("viewportRestored"), Metadata.bViewportRestored);
+
+        TSharedPtr<FJsonObject> ExposureInfo = MakeShared<FJsonObject>();
+        ExposureInfo->SetStringField(TEXT("mode"),
+            PinWrightRenderCapture::ExposureModeKey(Exposure.Mode));
+        ExposureInfo->SetBoolField(TEXT("pinRequested"), Exposure.WantsPin());
+        ExposureInfo->SetBoolField(TEXT("pinned"), Metadata.bExposureApplied);
+        ExposureInfo->SetBoolField(TEXT("restored"), Metadata.bExposureRestored);
+        ExposureInfo->SetNumberField(TEXT("viewCount"), Metadata.ExposureViewCount);
+        if (Metadata.ExposureViewCount > 0)
+        {
+            // Read off the drawn view (the family override the renderer received and the view
+            // state's eye-adaptation readback), never echoed from the request. Same field
+            // contract as the level path's viewport.exposure block.
+            ExposureInfo->SetBoolField(TEXT("fixed"), Metadata.bFamilyExposureFixed);
+            float AdaptedGain = 0.0f;
+            const TCHAR* AdaptedSource = TEXT("readback");
+            if (Metadata.bFamilyExposureFixed)
+            {
+                ExposureInfo->SetNumberField(TEXT("ev100"), Metadata.FamilyFixedEv100);
+                AdaptedGain = PinWrightRenderCapture::Ev100ToExposureGain(Metadata.FamilyFixedEv100);
+                AdaptedSource = TEXT("fixedPin");
+            }
+            else
+            {
+                AdaptedGain = Metadata.ReadbackExposureGain;
+            }
+            const bool bAdaptedMeasured = AdaptedGain > 0.0f;
+            ExposureInfo->SetBoolField(TEXT("adaptedMeasured"), bAdaptedMeasured);
+            if (bAdaptedMeasured)
+            {
+                ExposureInfo->SetNumberField(TEXT("adapted"), AdaptedGain);
+                ExposureInfo->SetNumberField(TEXT("ev100Equivalent"),
+                    PinWrightRenderCapture::ExposureGainToEv100(AdaptedGain));
+                ExposureInfo->SetStringField(TEXT("adaptedSource"), AdaptedSource);
+            }
+            else
+            {
+                ExposureInfo->SetStringField(TEXT("adaptedReadbackPending"),
+                    TEXT("The game viewport's view state has no completed eye-adaptation "
+                         "readback yet, so no measured `adapted` / `ev100Equivalent` is "
+                         "available. Let PIE draw a few frames and capture again."));
+            }
+        }
+        if (Exposure.WantsPin())
+        {
+            ExposureInfo->SetNumberField(TEXT("ev100Requested"), Exposure.Ev100);
+        }
+        R->SetObjectField(TEXT("exposure"), ExposureInfo);
+        if (Metadata.bAimRequested)
+        {
+            // Measured on the view the frame was drawn from; a miss already failed the capture
+            // with CAPTURE_CAMERA_NOT_APPLIED.
+            TSharedPtr<FJsonObject> Aim = MakeShared<FJsonObject>();
+            Aim->SetBoolField(TEXT("applied"), Metadata.bAimApplied);
+            Aim->SetObjectField(TEXT("location"),
+                PinWrightRenderCapture::MakeVectorObject(Metadata.ViewLocation));
+            Aim->SetObjectField(TEXT("rotation"),
+                PinWrightRenderCapture::MakeRotatorObject(Metadata.ViewRotation));
+            R->SetObjectField(TEXT("aim"), Aim);
+        }
+        if (Metadata.bLensMeasured)
+        {
+            // Read off the drawn view's projection matrix, never echoed from the request; a lens
+            // that did not land already failed the capture with CAPTURE_CAMERA_NOT_APPLIED.
+            TSharedPtr<FJsonObject> Lens = MakeShared<FJsonObject>();
+            Lens->SetNumberField(TEXT("hfovDeg"), Metadata.MeasuredLens.HFovDeg);
+            Lens->SetNumberField(TEXT("vfovDeg"), Metadata.MeasuredLens.VFovDeg);
+            TSharedPtr<FJsonObject> Pp = MakeShared<FJsonObject>();
+            Pp->SetNumberField(TEXT("cx"), Metadata.MeasuredLens.PrincipalPoint.X);
+            Pp->SetNumberField(TEXT("cy"), Metadata.MeasuredLens.PrincipalPoint.Y);
+            Lens->SetObjectField(TEXT("principalPoint"), Pp);
+            Lens->SetNumberField(TEXT("viewWidth"), Metadata.ViewSize.X);
+            Lens->SetNumberField(TEXT("viewHeight"), Metadata.ViewSize.Y);
+            Lens->SetBoolField(TEXT("requested"), CaptureOptions.Lens.IsSet());
+            if (CaptureOptions.Lens.FovDeg.IsSet())
+            {
+                Lens->SetNumberField(TEXT("fovRequested"), CaptureOptions.Lens.FovDeg.GetValue());
+                Lens->SetStringField(TEXT("fovAxis"), PinWrightCaptureShots::FovAxisName(CaptureOptions.Lens.FovAxis));
+            }
+            R->SetObjectField(TEXT("lens"), Lens);
+        }
+
+        // The game/PIE path publishes no FViewportCaptureOutput, so it carries the two
+        // frame-state blocks on a `viewport` object of its own: what was still compiling when
+        // this readback went out, and what text the engine drew into the pixels.
+        Readiness.bReadbackFlushed = Metadata.bReadbackFlushed;
+        const TSharedPtr<FJsonObject> ViewportBlock = MakeShared<FJsonObject>();
+        PinWrightCaptureReadiness::AddReadinessFields(Readiness, ViewportBlock);
+        PinWrightOnScreenMessages::AddOnScreenMessageFields(
+            PinWrightOnScreenMessages::Survey(), ViewportBlock);
+        R->SetObjectField(TEXT("viewport"), ViewportBlock);
+        OutResult = R;
+        return true;
+    }
+
+    // A `width`/`height` pair on Obj: both or neither, inside the game-viewport bounds.
+    static bool ParseSize(const TSharedPtr<FJsonObject>& Obj, FIntPoint& InOutSize, FString& OutErrMsg)
+    {
+        const bool bHasWidth = Obj.IsValid() && Obj->HasField(TEXT("width"));
+        const bool bHasHeight = Obj.IsValid() && Obj->HasField(TEXT("height"));
+        if (bHasWidth != bHasHeight)
+        {
+            OutErrMsg = TEXT("width and height must be supplied together, or both omitted");
+            return false;
+        }
+        if (!bHasWidth)
+        {
+            return true;
+        }
+        double W = 0.0;
+        double H = 0.0;
+        Obj->TryGetNumberField(TEXT("width"), W);
+        Obj->TryGetNumberField(TEXT("height"), H);
+        const FIntPoint Size(static_cast<int32>(W), static_cast<int32>(H));
+        const int64 RequestedPixels = static_cast<int64>(Size.X) * static_cast<int64>(Size.Y);
+        if (Size.X <= 0 || Size.Y <= 0
+            || Size.X > PinWrightScreenshotUtils::MaxGameViewportCaptureDimension
+            || Size.Y > PinWrightScreenshotUtils::MaxGameViewportCaptureDimension
+            || RequestedPixels > PinWrightScreenshotUtils::MaxGameViewportCapturePixels)
+        {
+            OutErrMsg = FString::Printf(TEXT("width and height must be in (0, %d] and total at most %lld pixels"),
+                PinWrightScreenshotUtils::MaxGameViewportCaptureDimension,
+                static_cast<long long>(PinWrightScreenshotUtils::MaxGameViewportCapturePixels));
+            return false;
+        }
+        InOutSize = Size;
+        return true;
+    }
+
+    struct FShot
+    {
+        FString Name;
+        TOptional<FVector> Location;
+        TOptional<FRotator> Rotation;
+        PinWrightCaptureShots::FLensRequest Lens;
+        FIntPoint Size = FIntPoint::ZeroValue;
+    };
+}
+
 // ---- editor.screenshot ----
-REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot into Saved/Screenshots/. Uses the game/PIE viewport when one exists (in multi-instance PIE, the one `world` selects); otherwise falls back to the active level-editor viewport (editor only; a -game process without a game viewport answers NO_VIEWPORT). Optional paired width/height render an exact-size frame; on the game viewport this includes Slate/UMG at the requested UIScaleCurve value. Runs as a synchronously-completed tracked job: the response is sent after the PNG is written and carries the result plus ticket_id. Filename is sanitised against path traversal.",
+REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot into Saved/Screenshots/. Uses the game/PIE viewport when one exists (in multi-instance PIE, the one `world` selects); otherwise falls back to the active level-editor viewport (editor only; a -game process without a game viewport answers NO_VIEWPORT). Optional paired width/height render an exact-size frame; on the game viewport this includes Slate/UMG at the requested UIScaleCurve value unless ui:false. On the game viewport, fov/fovAxis/principalPoint set the lens for the shot and the response reports the measured hfov/vfov; shots[] captures a list of poses in one call. Runs as a synchronously-completed tracked job: the response is sent after the PNG is written and carries the result plus ticket_id. Filename is sanitised against path traversal.",
     RPC_PARAMS(
-        RPC_PARAM_OPT("filename", "filepath", "Output filename inside Saved/Screenshots/. Auto-generated as 'Screenshot_<timestamp>.png' when empty. The .png extension is appended if missing."),
-        RPC_PARAM_OPT("width", "number", "Exact output width in pixels. Must be supplied together with height; omit both for the live viewport size."),
-        RPC_PARAM_OPT("height", "number", "Exact output height in pixels. Must be supplied together with width; omit both for the live viewport size."),
+        RPC_PARAM_OPT("filename", "filepath", "Output filename inside Saved/Screenshots/. Auto-generated as 'Screenshot_<timestamp>.png' when empty. The .png extension is appended if missing. Not with shots (each shot has its own `name`)."),
+        RPC_PARAM_OPT("width", "number", "Exact output width in pixels. Must be supplied together with height; omit both for the live viewport size. With shots, the default for every shot."),
+        RPC_PARAM_OPT("height", "number", "Exact output height in pixels. Must be supplied together with width; omit both for the live viewport size. With shots, the default for every shot."),
         RPC_PARAM_OPT("exposure", "object|number", PINWRIGHT_EXPOSURE_PARAM_DESC),
-        RPC_PARAM_OPT("location", "object", "Camera location {x, y, z} for this shot only. On the game/PIE viewport it replaces the local player's view point for the capture draw (nothing persistent moves); on the Level Editor fallback it is the capture camera, restored afterwards. Omitted: the current camera's location."),
-        RPC_PARAM_OPT("rotation", "object", "Camera rotation {pitch, yaw, roll} for this shot only, with the same scope as location. Omitted: the current camera's rotation."),
+        RPC_PARAM_OPT("location", "object", "Camera location {x, y, z} for this shot only. On the game/PIE viewport it replaces the local player's view point for the capture draw (nothing persistent moves); on the Level Editor fallback it is the capture camera, restored afterwards. Omitted: the current camera's location. Not with shots."),
+        RPC_PARAM_OPT("rotation", "object", "Camera rotation {pitch, yaw, roll} for this shot only, with the same scope as location. Omitted: the current camera's rotation. Not with shots."),
+        RPC_PARAM_OPT("fov", "number", "Game/PIE viewport only: field of view in degrees, in (0, 180), on the axis fovAxis names, for this shot only. Written into the drawn view's projection matrix, so the camera's aspect-ratio axis constraint and letterboxing do not change it. The response's lens block reports the measured hfovDeg/vfovDeg; a miss beyond 0.01 degrees fails with CAPTURE_CAMERA_NOT_APPLIED. With shots, the default for every shot."),
+        RPC_PARAM_OPT("fovAxis", "string", "Which image axis fov spans: 'horizontal', 'vertical' or 'major' (default; the longer axis, horizontal on a landscape frame)."),
+        RPC_PARAM_OPT("principalPoint", "object", "Game/PIE viewport only: off-centre principal point {cx, cy} in output pixels, origin at the image's top-left corner, x right, y down (the OpenCV cx, cy; centred is width/2, height/2). Applied as an off-axis projection, so no pixels are cropped or resampled; reported back as lens.principalPoint. With shots, the default for every shot."),
+        RPC_PARAM_DEF("ui", "boolean", "false: leave the game UI out of the image (no Slate/UMG composite; every local AHUD's bShowHUD is off for the capture draw and restored after it). captureMode reports sceneOnlyUiHidden. On the Level Editor fallback there is no game UI, so it changes nothing.", "true"),
+        RPC_PARAM_OPT("shots", "array", "Game/PIE viewport only: capture a list of poses in one call, each an object {name?, pose, fov?, fovAxis?, principalPoint?, width?, height?}. The pose is ONE of: location/rotation; eye + target (+ up, default {0,0,1}), UE world cm; matrixWorld (4 rows of 4 numbers, translation in the last column) + convention 'blender' (Blender camera matrix_world: metres, Z-up right-handed world, camera looks down local -Z with +Y up; mapped to UE as (x, -y, z) * 100) or 'ue' (columns: camera forward, right, up in UE world; translation in cm). Top-level fov/fovAxis/principalPoint/width/height/exposure/ui apply to every shot unless the shot overrides them. Every shot is attempted; the response carries shots[] (each the single-shot result plus name and index, or error and message) and failedCount, and the job fails with the first shot's error code when any shot failed."),
+        RPC_PARAM_OPT("outputFolder", "string", "With shots: write them into Saved/Screenshots/<outputFolder>/. One folder name of at most 64 letters, digits, '_' or '-'."),
+        RPC_PARAM_OPT("maxShots", "integer", PINWRIGHT_MAX_SHOTS_PARAM_DESC " Here a live-size shot is costed at the game viewport's current size."),
         RPC_PARAM_OPT("world", "string", "PIE instance whose game viewport to capture, same grammar as editor.console_command: 'server', 'client', 'client:N' (1-based), 'pie:N' (raw PIEInstance). Omitted: the only PIE world, or the level-editor fallback when PIE is not running; TARGET_AMBIGUOUS when several PIE worlds run (listen server + clients). The response echoes pieInstance and kind.")
     ))
 {
+  using namespace PinWrightEditorScreenshot;
+
   if (!PinWrightRendering::RequireRenderer(Ctx))
   {
-    return true;
+      return true;
   }
 
   const FString RequestedFilename = Ctx.GetString(TEXT("filename"));
   const TSharedPtr<FJsonObject> Payload = Ctx.GetRawPayload();
-  const bool bHasWidth = Payload.IsValid() && Payload->HasField(TEXT("width"));
-  const bool bHasHeight = Payload.IsValid() && Payload->HasField(TEXT("height"));
-  if (bHasWidth != bHasHeight)
+  FString ParseErrorCode;
+  FString ParseErrorMessage;
+
+  FIntPoint RequestedSize = FIntPoint::ZeroValue;
+  if (!ParseSize(Payload, RequestedSize, ParseErrorMessage))
   {
-      Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
-          TEXT("width and height must be supplied together, or both omitted"));
+      Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, ParseErrorMessage);
       return true;
   }
 
-  FIntPoint RequestedSize = FIntPoint::ZeroValue;
-  if (bHasWidth)
-  {
-      RequestedSize.X = Ctx.GetInt(TEXT("width"));
-      RequestedSize.Y = Ctx.GetInt(TEXT("height"));
-      const int64 RequestedPixels = static_cast<int64>(RequestedSize.X)
-          * static_cast<int64>(RequestedSize.Y);
-      if (RequestedSize.X <= 0 || RequestedSize.Y <= 0
-          || RequestedSize.X > PinWrightScreenshotUtils::MaxGameViewportCaptureDimension
-          || RequestedSize.Y > PinWrightScreenshotUtils::MaxGameViewportCaptureDimension
-          || RequestedPixels > PinWrightScreenshotUtils::MaxGameViewportCapturePixels)
-      {
-          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
-              FString::Printf(TEXT("width and height must be in (0, %d] and total at most %lld pixels"),
-                  PinWrightScreenshotUtils::MaxGameViewportCaptureDimension,
-                  static_cast<long long>(PinWrightScreenshotUtils::MaxGameViewportCapturePixels)));
-          return true;
-      }
-  }
-
   PinWrightRenderCapture::FExposurePin Exposure;
-  FString ParseErrorCode;
-  FString ParseErrorMessage;
   if (!PinWrightRenderCapture::ParseExposurePin(
           Payload, Exposure, ParseErrorCode, ParseErrorMessage))
   {
@@ -116,6 +331,93 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
   {
       Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("location and rotation must be finite"));
       return true;
+  }
+
+  PinWrightCaptureShots::FLensRequest Lens;
+  if (!PinWrightCaptureShots::ParseLens(Payload, Lens, ParseErrorCode, ParseErrorMessage))
+  {
+      Ctx.SendError(ParseErrorCode, ParseErrorMessage);
+      return true;
+  }
+  const bool bHideUi = !Ctx.GetBool(TEXT("ui"), true);
+
+  // ---- shots[]: parsed whole before anything is captured, so a bad entry captures nothing ----
+  const bool bShots = Payload.IsValid() && Payload->HasField(TEXT("shots"));
+  TArray<FShot> Shots;
+  const FString OutputFolder = Ctx.GetString(TEXT("outputFolder"));
+  if (!bShots && Payload.IsValid() && (Payload->HasField(TEXT("outputFolder")) || Payload->HasField(TEXT("maxShots"))))
+  {
+      Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("outputFolder and maxShots apply only with shots."));
+      return true;
+  }
+  if (bShots)
+  {
+      const TArray<TSharedPtr<FJsonValue>>* ShotValues = Ctx.GetArray(TEXT("shots"));
+      if (!ShotValues || ShotValues->Num() == 0)
+      {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("shots must be a non-empty array of shot objects"));
+          return true;
+      }
+      if (AimLocation.IsSet() || AimRotation.IsSet() || !RequestedFilename.IsEmpty())
+      {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+              TEXT("location, rotation and filename are per shot when shots is given: put them in each shot (pose, name)."));
+          return true;
+      }
+      int32 MaxShots = 0;
+      if (!PinWrightCameraFrame::ParseMaxShots(Payload, MaxShots, ParseErrorCode, ParseErrorMessage))
+      {
+          Ctx.SendError(ParseErrorCode, ParseErrorMessage);
+          return true;
+      }
+      if (ShotValues->Num() > MaxShots)
+      {
+          Ctx.SendError(ErrorCodes::ERR_TOO_MANY_SHOTS, FString::Printf(
+              TEXT("%d shots exceed maxShots %d. Raise maxShots (up to %d) or split the list."),
+              ShotValues->Num(), MaxShots, PinWrightCameraFrame::GMaxShotsCeiling));
+          return true;
+      }
+      if (!PinWrightCaptureShots::IsValidOutputFolder(OutputFolder))
+      {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+              TEXT("outputFolder '%s' must be one folder name of at most 64 letters, digits, '_' or '-'."),
+              *OutputFolder));
+          return true;
+      }
+      static const TArray<FString> ShotKeys = {
+          TEXT("name"), TEXT("location"), TEXT("rotation"), TEXT("eye"), TEXT("target"), TEXT("up"),
+          TEXT("matrixWorld"), TEXT("convention"), TEXT("fov"), TEXT("fovAxis"), TEXT("principalPoint"),
+          TEXT("width"), TEXT("height")};
+      for (int32 Index = 0; Index < ShotValues->Num(); ++Index)
+      {
+          const TSharedPtr<FJsonObject>* ShotObj = nullptr;
+          TArray<FString> Unknown;
+          FString ShotError;
+          FShot& Shot = Shots.AddDefaulted_GetRef();
+          Shot.Lens = Lens;
+          Shot.Size = RequestedSize;
+          if (!(*ShotValues)[Index].IsValid() || !(*ShotValues)[Index]->TryGetObject(ShotObj) || !ShotObj)
+          {
+              ShotError = TEXT("is not an object");
+          }
+          else if (!RejectUnknownKeys(*ShotObj, ShotKeys, Unknown, ERejectUnknownKeysMode::AllSorted))
+          {
+              ShotError = FString::Printf(TEXT("has unknown key(s) [%s]; valid: [%s]"),
+                  *FString::Join(Unknown, TEXT(", ")), *FString::Join(ShotKeys, TEXT(", ")));
+          }
+          else if (PinWrightCaptureShots::ParsePose(*ShotObj, Shot.Location, Shot.Rotation, ParseErrorCode, ShotError)
+              && PinWrightCaptureShots::ParseLens(*ShotObj, Shot.Lens, ParseErrorCode, ShotError)
+              && ParseSize(*ShotObj, Shot.Size, ShotError))
+          {
+              (*ShotObj)->TryGetStringField(TEXT("name"), Shot.Name);
+          }
+          if (!ShotError.IsEmpty())
+          {
+              Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+                  FString::Printf(TEXT("shots[%d] %s"), Index, *ShotError));
+              return true;
+          }
+      }
   }
 
   // The `world` selector, resolved like the ui.* runtime verbs (PieWorldSelector::ResolveGameWorld).
@@ -149,36 +451,56 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
       }
   }
 
+  // The lens and the shot list drive the game viewport's view; the Level Editor fallback has its
+  // own camera verb for them.
+  UGameViewportClient* const EntryGameViewport = PieGameViewport
+      ? PieGameViewport
+      : (GEngine ? GEngine->GameViewport.Get() : nullptr);
+  if (!EntryGameViewport && (Lens.IsSet() || bShots))
+  {
+      Ctx.SendError(ErrorCodes::ERR_NO_VIEWPORT,
+          TEXT("fov, fovAxis, principalPoint and shots apply to a game/PIE viewport, and none is running. "
+               "Start PIE (editor.play) or a -game process, or capture the editor world with "
+               "render.capture_open_level (fov, shots)."));
+      return true;
+  }
+  if (bShots)
+  {
+      // The time bound camera.orbit_shots applies, on the largest shot of the list.
+      FIntPoint Largest = FIntPoint::ZeroValue;
+      const FIntPoint LiveSize = EntryGameViewport->Viewport ? EntryGameViewport->Viewport->GetSizeXY() : FIntPoint(1920, 1080);
+      for (const FShot& Shot : Shots)
+      {
+          const FIntPoint Size = Shot.Size != FIntPoint::ZeroValue ? Shot.Size : LiveSize;
+          Largest = FIntPoint(FMath::Max(Largest.X, Size.X), FMath::Max(Largest.Y, Size.Y));
+      }
+      FString CostError;
+      if (!PinWrightCameraFrame::CheckShotSetCost(Shots.Num(), Largest.X, Largest.Y, false, CostError))
+      {
+          Ctx.SendError(ErrorCodes::ERR_TOO_MANY_SHOTS, CostError);
+          return true;
+      }
+  }
+
   FString Filename;
-  const FString OutPath = PinWrightScreenshotUtils::MakeScreenshotOutputPath(
-      RequestedFilename, TEXT("Screenshot"), FString(), Filename);
+  const FString OutPath = bShots
+      ? FString()
+      : PinWrightScreenshotUtils::MakeScreenshotOutputPath(RequestedFilename, TEXT("Screenshot"), FString(), Filename);
 
   FJobBindArgs Args;
   Args.Method = TEXT("editor.screenshot");
   Args.StartedPayload = MakeShared<FJsonObject>();
-  Args.StartedPayload->SetStringField(TEXT("requested_path"), OutPath);
+  Args.StartedPayload->SetStringField(TEXT("requested_path"), bShots
+      ? FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()) / TEXT("Screenshots") / OutputFolder
+      : OutPath);
   // The capture below runs inline and writes the PNG before OnComplete. Reply after it, so a
   // success response means the file is already on disk (B-editor-screenshot-returns-before-png-exists).
   Args.bCompletesInBind = true;
 
   Args.BindNativeDelegate =
-      [OutPath, RequestedFilename, RequestedSize, Exposure, AimLocation, AimRotation, Pie, PieGameViewport](FJobOnComplete OnComplete)
+      [OutPath, RequestedFilename, RequestedSize, Exposure, AimLocation, AimRotation, Lens, bHideUi,
+       Shots, bShots, OutputFolder, Pie, PieGameViewport](FJobOnComplete OnComplete)
   {
-      // The readback preamble's shared state. Both branches fill it immediately before their own
-      // readback -- never at handler entry, where the pose that queues the compiles has not been
-      // applied yet.
-      const TSharedRef<PinWrightCaptureReadiness::FReadinessResult> Readiness =
-          MakeShared<PinWrightCaptureReadiness::FReadinessResult>();
-      const auto RefuseNotReady = [&OnComplete, Readiness](const FString& Message)
-      {
-          // The job registry keeps the payload on a failed ticket, so the evidence and the reason
-          // stay readable through system.job_status while the error code stays greppable.
-          TSharedPtr<FJsonObject> Details = MakeShared<FJsonObject>();
-          PinWrightCaptureReadiness::AddReadinessFields(*Readiness, Details);
-          Details->SetStringField(TEXT("message"), Message);
-          OnComplete(false, Details, ErrorCodes::ERR_CAPTURE_NOT_READY);
-      };
-
       // Bound inside this synchronously-completed job (bCompletesInBind), so the viewport resolved
       // at handler entry is still the live one.
       UGameViewportClient* const GameViewport = PieGameViewport
@@ -204,8 +526,6 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
       // the shared game-viewport->PNG path (the same mechanism ui.screenshot uses
       // on this exact viewport) and complete the job in-line — no async wait, no
       // watchdog.
-      int32 Width = 0, Height = 0;
-      FString ErrorCode;
       PinWrightScreenshotUtils::FGameViewportCaptureOptions CaptureOptions;
       CaptureOptions.OutputSize = RequestedSize;
       CaptureOptions.bPinExposure = Exposure.WantsPin();
@@ -214,141 +534,62 @@ REGISTER_RPC_HANDLER("editor.screenshot", "editor", "Capture a PNG screenshot in
           Exposure.Mode == PinWrightRenderCapture::EExposureRequestMode::Auto;
       CaptureOptions.AimLocation = AimLocation;
       CaptureOptions.AimRotation = AimRotation;
+      CaptureOptions.Lens = Lens;
+      CaptureOptions.bHideUi = bHideUi;
       CaptureOptions.GameViewport = GameViewport;
+      const bool bPieViewport = Pie.World && PieGameViewport;
 
-      // Before the readback, but sampled at the LIVE pose: an aimed capture (location/rotation)
-      // moves the view inside CaptureGameViewportToPngFile, after this drain, so materials first
-      // seen from the aimed pose are not gated here and the aimed frame gets no warm-up. The flush
-      // half runs inside that call, at the last point before its three readback branches, and
-      // comes back on the metadata.
-      *Readiness = PinWrightCaptureReadiness::DrainBeforeReadback();
-      if (Readiness->ShouldRefuseReadback())
+      if (!bShots)
       {
-          RefuseNotReady(PinWrightCaptureReadiness::MakeRefusalMessage(*Readiness));
+          TSharedPtr<FJsonObject> Result;
+          FString ErrorCode;
+          const bool bOk = PinWrightEditorScreenshot::CaptureGameShot(
+              GameViewport, OutPath, CaptureOptions, Exposure, Pie, bPieViewport, Result, ErrorCode);
+          OnComplete(bOk, Result, ErrorCode);
           return;
       }
 
-      PinWrightScreenshotUtils::FGameViewportCaptureMetadata Metadata;
-      if (PinWrightScreenshotUtils::CaptureGameViewportToPngFile(
-              OutPath, Width, Height, ErrorCode, nullptr, &CaptureOptions, &Metadata))
+      // Every shot is attempted, so one bad pose does not cost the rest of a review set.
+      TArray<TSharedPtr<FJsonValue>> ShotResults;
+      FString FirstError;
+      int32 Failed = 0;
+      for (int32 Index = 0; Index < Shots.Num(); ++Index)
       {
-          auto R = MakeShared<FJsonObject>();
-          R->SetNumberField(TEXT("width"),  Width);
-          R->SetNumberField(TEXT("height"), Height);
-          R->SetStringField(TEXT("path"),   OutPath);
-          R->SetStringField(TEXT("captureSource"), TEXT("gameViewport"));
-          // The captured viewport's world, so the response never names a different PIE instance.
-          if (const UWorld* CapturedWorld = GameViewport->GetWorld())
+          const PinWrightEditorScreenshot::FShot& Shot = Shots[Index];
+          PinWrightScreenshotUtils::FGameViewportCaptureOptions ShotOptions = CaptureOptions;
+          ShotOptions.OutputSize = Shot.Size;
+          ShotOptions.AimLocation = Shot.Location;
+          ShotOptions.AimRotation = Shot.Rotation;
+          ShotOptions.Lens = Shot.Lens;
+          FString ShotFilename;
+          const FString ShotPath = PinWrightScreenshotUtils::MakeScreenshotOutputPath(Shot.Name,
+              FString::Printf(TEXT("Shot_%03d"), Index), OutputFolder, ShotFilename);
+          TSharedPtr<FJsonObject> Result;
+          FString ErrorCode;
+          if (!PinWrightEditorScreenshot::CaptureGameShot(
+                  GameViewport, ShotPath, ShotOptions, Exposure, Pie, bPieViewport, Result, ErrorCode))
           {
-              R->SetStringField(TEXT("world"), CapturedWorld->GetPathName());
-          }
-          if (Pie.World && PieGameViewport)
-          {
-              R->SetNumberField(TEXT("pieInstance"), Pie.PieInstance);
-              R->SetStringField(TEXT("kind"), PieWorldSelector::ClassifyNetMode(Pie.NetMode));
-          }
-          R->SetBoolField(TEXT("fixedSize"), RequestedSize != FIntPoint::ZeroValue);
-          R->SetStringField(TEXT("captureMode"), Metadata.bUsedOffscreenComposite
-              ? TEXT("fixedSizeScenePlusUmg")
-              : (Metadata.bUsedNativeBackBuffer
-                  ? TEXT("nativeBackBuffer")
-                  : TEXT("sceneOnlyFallback")));
-          R->SetNumberField(TEXT("dpiScale"), Metadata.DpiScale);
-          if (Metadata.bUsedOffscreenComposite)
-          {
-              // Measured per browser in the off-screen pass, so an image missing the web UI says so.
-              TArray<TSharedPtr<FJsonValue>> Omitted;
-              for (const FString& Type : Metadata.OmittedWidgets)
+              ++Failed;
+              FirstError = FirstError.IsEmpty() ? ErrorCode : FirstError;
+              if (!Result.IsValid())
               {
-                  Omitted.Add(MakeShared<FJsonValueString>(Type));
+                  Result = MakeShared<FJsonObject>();
               }
-              R->SetArrayField(TEXT("omittedWidgets"), Omitted);
-              if (Omitted.Num() > 0)
-              {
-                  R->SetStringField(TEXT("warning"), FString::Printf(
-                      TEXT("%d visible web browser view(s) (CEF) contributed no pixels to this "
-                           "fixed-size composite, so web UI on screen is missing from the image. "
-                           "Capture without width/height (captureMode nativeBackBuffer) to include it."),
-                      Omitted.Num()));
-              }
+              Result->SetStringField(TEXT("error"), ErrorCode);
+              Result->SetStringField(TEXT("requestedPath"), ShotPath);
           }
-          R->SetBoolField(TEXT("viewportRestored"), Metadata.bViewportRestored);
-
-          TSharedPtr<FJsonObject> ExposureInfo = MakeShared<FJsonObject>();
-          ExposureInfo->SetStringField(TEXT("mode"),
-              PinWrightRenderCapture::ExposureModeKey(Exposure.Mode));
-          ExposureInfo->SetBoolField(TEXT("pinRequested"), Exposure.WantsPin());
-          ExposureInfo->SetBoolField(TEXT("pinned"), Metadata.bExposureApplied);
-          ExposureInfo->SetBoolField(TEXT("restored"), Metadata.bExposureRestored);
-          ExposureInfo->SetNumberField(TEXT("viewCount"), Metadata.ExposureViewCount);
-          if (Metadata.ExposureViewCount > 0)
-          {
-              // Read off the drawn view (the family override the renderer received and the view
-              // state's eye-adaptation readback), never echoed from the request. Same field
-              // contract as the level path's viewport.exposure block.
-              ExposureInfo->SetBoolField(TEXT("fixed"), Metadata.bFamilyExposureFixed);
-              float AdaptedGain = 0.0f;
-              const TCHAR* AdaptedSource = TEXT("readback");
-              if (Metadata.bFamilyExposureFixed)
-              {
-                  ExposureInfo->SetNumberField(TEXT("ev100"), Metadata.FamilyFixedEv100);
-                  AdaptedGain = PinWrightRenderCapture::Ev100ToExposureGain(Metadata.FamilyFixedEv100);
-                  AdaptedSource = TEXT("fixedPin");
-              }
-              else
-              {
-                  AdaptedGain = Metadata.ReadbackExposureGain;
-              }
-              const bool bAdaptedMeasured = AdaptedGain > 0.0f;
-              ExposureInfo->SetBoolField(TEXT("adaptedMeasured"), bAdaptedMeasured);
-              if (bAdaptedMeasured)
-              {
-                  ExposureInfo->SetNumberField(TEXT("adapted"), AdaptedGain);
-                  ExposureInfo->SetNumberField(TEXT("ev100Equivalent"),
-                      PinWrightRenderCapture::ExposureGainToEv100(AdaptedGain));
-                  ExposureInfo->SetStringField(TEXT("adaptedSource"), AdaptedSource);
-              }
-              else
-              {
-                  ExposureInfo->SetStringField(TEXT("adaptedReadbackPending"),
-                      TEXT("The game viewport's view state has no completed eye-adaptation "
-                           "readback yet, so no measured `adapted` / `ev100Equivalent` is "
-                           "available. Let PIE draw a few frames and capture again."));
-              }
-          }
-          if (Exposure.WantsPin())
-          {
-              ExposureInfo->SetNumberField(TEXT("ev100Requested"), Exposure.Ev100);
-          }
-          R->SetObjectField(TEXT("exposure"), ExposureInfo);
-          if (Metadata.bAimRequested)
-          {
-              // Measured on the view the frame was drawn from; a miss already failed the capture
-              // with CAPTURE_CAMERA_NOT_APPLIED.
-              TSharedPtr<FJsonObject> Aim = MakeShared<FJsonObject>();
-              Aim->SetBoolField(TEXT("applied"), Metadata.bAimApplied);
-              Aim->SetObjectField(TEXT("location"),
-                  PinWrightRenderCapture::MakeVectorObject(Metadata.ViewLocation));
-              Aim->SetObjectField(TEXT("rotation"),
-                  PinWrightRenderCapture::MakeRotatorObject(Metadata.ViewRotation));
-              R->SetObjectField(TEXT("aim"), Aim);
-          }
-
-          // The game/PIE path publishes no FViewportCaptureOutput, so it carries the two
-          // frame-state blocks on a `viewport` object of its own: what was still compiling when
-          // this readback went out, and what text the engine drew into the pixels.
-          Readiness->bReadbackFlushed = Metadata.bReadbackFlushed;
-          const TSharedPtr<FJsonObject> ViewportBlock = MakeShared<FJsonObject>();
-          PinWrightCaptureReadiness::AddReadinessFields(*Readiness, ViewportBlock);
-          PinWrightOnScreenMessages::AddOnScreenMessageFields(
-              PinWrightOnScreenMessages::Survey(), ViewportBlock);
-          R->SetObjectField(TEXT("viewport"), ViewportBlock);
-          OnComplete(true, R, FString());
+          Result->SetNumberField(TEXT("index"), Index);
+          Result->SetStringField(TEXT("name"), Shot.Name.IsEmpty() ? FPaths::GetBaseFilename(ShotFilename) : Shot.Name);
+          ShotResults.Add(MakeShared<FJsonValueObject>(Result));
       }
-      else
-      {
-          OnComplete(false, nullptr, ErrorCode);
-      }
+      TSharedPtr<FJsonObject> Combined = MakeShared<FJsonObject>();
+      Combined->SetArrayField(TEXT("shots"), ShotResults);
+      Combined->SetNumberField(TEXT("shotCount"), Shots.Num());
+      Combined->SetNumberField(TEXT("failedCount"), Failed);
+      Combined->SetStringField(TEXT("captureSource"), TEXT("gameViewport"));
+      Combined->SetStringField(TEXT("outputFolder"),
+          FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()) / TEXT("Screenshots") / OutputFolder);
+      OnComplete(Failed == 0, Combined, FirstError);
   };
   Ctx.StartJob(Args);
   return true;

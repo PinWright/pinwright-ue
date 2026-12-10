@@ -31,7 +31,9 @@
 #include "Components/PrimitiveComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SceneComponent.h"
+#include "Engine/BlueprintGeneratedClass.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
 
 // ---- actor.set_visibility ----
@@ -364,10 +366,11 @@ REGISTER_RPC_HANDLER("actor.remove_tag", "actor", "Remove an FName tag from the 
 }
 
 // ---- actor.set_blueprint_variables ----
-REGISTER_RPC_HANDLER("actor.set_blueprint_variables", "actor", "Set one or more Blueprint UPROPERTY values on a placed actor instance (level instance, not the BP class default). Reports per-variable Applied / Warnings; use blueprint.set_default to mutate the class default instead.",
+REGISTER_RPC_HANDLER("actor.set_blueprint_variables", "actor", "Set one or more Blueprint UPROPERTY values on a placed actor instance (level instance, not the BP class default). Reports per-variable Applied / Warnings; use blueprint.set_default to mutate the class default instead. On an editor-world actor the construction script reruns once after the writes (rerunConstruction, default true there), so a Blueprint whose look is built in its construction script (a sky, a procedural prop) refreshes; constructionRerun reports whether it ran. Construction-built components are destroyed and rebuilt by that rerun.",
     RPC_PARAMS(
         RPC_PARAM_REQ("actorName", "string", "Display label or name of the actor instance in the level."),
-        RPC_PARAM_REQ("variables", "object", "Object whose keys are property names (FName-matched on the actor's class) and values are JSON-encoded property values.")
+        RPC_PARAM_REQ("variables", "object", "Object whose keys are property names (FName-matched on the actor's class) and values are JSON-encoded property values."),
+        RPC_PARAM_OPT("rerunConstruction", "boolean", "Rerun the actor's construction script once after the writes. Default true for an editor-world actor, false in PIE and game worlds, where true is refused (a running game's actor is not reconstructed).")
     ))
 {
   auto* Subsystem = Ctx.GetSubsystem();
@@ -393,6 +396,18 @@ REGISTER_RPC_HANDLER("actor.set_blueprint_variables", "actor", "Set one or more 
     return true;
   }
 
+  // Construction reruns are an editor-world operation: in PIE or a game process the engine never
+  // reconstructs a live actor, and doing it would rebuild components under running gameplay.
+  const UWorld *ActorWorld = Found->GetWorld();
+  const bool bEditorWorld = ActorWorld && ActorWorld->WorldType == EWorldType::Editor;
+  const bool bRerunConstruction = Ctx.GetBool(TEXT("rerunConstruction"), bEditorWorld);
+  if (bRerunConstruction && !bEditorWorld) {
+    Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+                  FString::Printf(TEXT("rerunConstruction applies to editor-world actors only; '%s' is in a PIE or game world. Omit it or pass false."),
+                                  *TargetName));
+    return true;
+  }
+
   UClass *ActorClass = Found->GetClass();
   Found->Modify();
   TArray<FString> Applied;
@@ -413,10 +428,23 @@ REGISTER_RPC_HANDLER("actor.set_blueprint_variables", "actor", "Set one or more 
                                    *ApplyError));
   }
 
+  // One rerun after every write, not one per property. AActor::RerunConstructionScripts is a
+  // no-op for a class with no Blueprint in its hierarchy, so constructionRerun is true only for a
+  // Blueprint-generated class.
+  bool bConstructionRerun = false;
+#if WITH_EDITOR
+  if (bRerunConstruction && Applied.Num() > 0 &&
+      Cast<UBlueprintGeneratedClass>(ActorClass) != nullptr) {
+    Found->RerunConstructionScripts();
+    bConstructionRerun = true;
+  }
+#endif
+
   Found->MarkComponentsRenderStateDirty();
   Found->MarkPackageDirty();
 
   TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+  Data->SetBoolField(TEXT("constructionRerun"), bConstructionRerun);
   if (Applied.Num() > 0) {
     TArray<TSharedPtr<FJsonValue>> AppliedArray;
     for (const FString &Name : Applied)

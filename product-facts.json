@@ -11,7 +11,7 @@
     "uePreviewVersions":  [
                               "5.9"
                           ],
-    "operations":  1312,
+    "operations":  1317,
     "operationsRounded":  "1,300+",
     "namespaceCount":  68,
     "namespacesRounded":  "60+",
@@ -39,7 +39,7 @@
                        {
                            "slug":  "asset",
                            "tier":  "core",
-                           "methods":  40
+                           "methods":  41
                        },
                        {
                            "slug":  "audio",
@@ -104,7 +104,7 @@
                        {
                            "slug":  "environment",
                            "tier":  "core",
-                           "methods":  10
+                           "methods":  11
                        },
                        {
                            "slug":  "eqs",
@@ -144,7 +144,7 @@
                        {
                            "slug":  "image",
                            "tier":  "core",
-                           "methods":  3
+                           "methods":  4
                        },
                        {
                            "slug":  "input",
@@ -194,7 +194,7 @@
                        {
                            "slug":  "model",
                            "tier":  "core",
-                           "methods":  3
+                           "methods":  5
                        },
                        {
                            "slug":  "mrq",
@@ -357,8 +357,8 @@
                            "methods":  4
                        }
                    ],
-    "tests":  5972,
-    "testsRounded":  "5,900+",
+    "tests":  6058,
+    "testsRounded":  "6,000+",
     "clientsOneClick":  [
                             "Claude Code",
                             "Codex CLI",

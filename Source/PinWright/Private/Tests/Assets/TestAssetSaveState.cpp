@@ -22,11 +22,13 @@
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "CoreGlobals.h"
 #include "Dom/JsonObject.h"
+#include "Engine/World.h"
 #include "FileHelpers.h"
 #include "HAL/FileManager.h"
 #include "Materials/Material.h"
 #include "Misc/Guid.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "State/PluginState.h"
 #include "UObject/Package.h"
@@ -508,5 +510,78 @@ bool FAssetSaveStateCreatedCleanAssetIsDirtyTest::RunTest(const FString& /*Param
     FEditorFileUtils::GetDirtyContentPackages(DirtyPackages);
     TestTrue(TEXT("the package is in the dirty list save_all and list_dirty_packages read"),
         DirtyPackages.Contains(Package));
+    return true;
+}
+
+// ============================================================================
+// A never-saved level is a .umap
+// ============================================================================
+
+// The reported shape: asset.save over an in-memory duplicate of a map that had never been saved
+// (/Game/Skatepark/Review/L_ParkReview). The engine wrote the .umap, but the presence probe
+// stat'ed <name>.uasset, so it read sizeAfter=-1 and reported failed / "NOT durable". The probe
+// must stat the file the engine writes for a package holding a UWorld, and the reported size must
+// be that file's.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetSaveStateNeverSavedLevelIsWrittenTest,
+    "PinWright.assets.AssetSaveState.NeverSavedLevelReportsItsUmap",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAssetSaveStateNeverSavedLevelIsWrittenTest::RunTest(const FString& /*Parameters*/)
+{
+    const FString PackagePath = FString::Printf(
+        TEXT("/Game/PinWrightTests/AssetSaveState/Level_%s/L_SaveState"),
+        *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+
+    FString MapFilename;
+    FString AssetFilename;
+    if (!TestTrue(TEXT("the test package path resolves to .umap and .uasset filenames"),
+            FPackageName::TryConvertLongPackageNameToFilename(
+                PackagePath, MapFilename, FPackageName::GetMapPackageExtension())
+            && FPackageName::TryConvertLongPackageNameToFilename(
+                PackagePath, AssetFilename, FPackageName::GetAssetPackageExtension())))
+    {
+        return false;
+    }
+    MapFilename = FPaths::ConvertRelativePathToFull(MapFilename);
+
+    // An inactive world in a never-saved, dirty package: what a level duplicate is before its
+    // first save. Public + standalone as a saved map's world is, and registered, because
+    // SaveLoadedAsset refuses an asset the registry has never heard of.
+    UPackage* Package = CreatePackage(*PackagePath);
+    UWorld* World = Package
+        ? UWorld::CreateWorld(EWorldType::Inactive, /*bInformEngineOfWorld=*/false,
+              FName(*FPackageName::GetLongPackageAssetName(PackagePath)), Package)
+        : nullptr;
+    if (!TestNotNull(TEXT("probe level created"), World))
+    {
+        return false;
+    }
+    ON_SCOPE_EXIT
+    {
+        FAssetRegistryModule::AssetDeleted(World);
+        World->DestroyWorld(/*bInformEngineOfWorld=*/false);
+        Package->SetDirtyFlag(false);
+        IFileManager::Get().DeleteDirectory(*FPaths::GetPath(MapFilename), /*RequireExists=*/false,
+            /*Tree=*/true);
+    };
+    World->SetFlags(RF_Public | RF_Standalone);
+    World->MarkPackageDirty();
+    FAssetRegistryModule::AssetCreated(World);
+
+    IFileManager& Files = IFileManager::Get();
+    TestTrue(TEXT("no .umap on disk before the save"), Files.FileSize(*MapFilename) < 0);
+
+    EAssetSaveState State = EAssetSaveState::NotRequested;
+    int64 OutSize = 0;
+    const bool bDurable = SaveAssetToDiskReportingPresence(
+        World, /*bForce=*/false, nullptr, &OutSize, &State);
+
+    TestEqual(TEXT("saving a never-saved level reports written"),
+        FString(AssetSaveStateToWire(State)), FString(TEXT("written")));
+    TestTrue(TEXT("written is durable"), bDurable);
+    TestTrue(TEXT("the level was written as a .umap"), Files.FileSize(*MapFilename) > 0);
+    TestTrue(TEXT("no .uasset was written for the level"), Files.FileSize(*AssetFilename) < 0);
+    TestTrue(TEXT("sizeAfter is positive"), OutSize > 0);
+    TestTrue(TEXT("the reported size is the .umap's size"), OutSize == Files.FileSize(*MapFilename));
     return true;
 }

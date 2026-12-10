@@ -1224,7 +1224,10 @@ REGISTER_RPC_HANDLER("level.delete", "level", "Delete a level package from the c
     }
     else if (DeleteResult.bRefused)
     {
-        Ctx.SendError(ErrorCodes::ERR_ASSET_IN_USE, DeleteResult.Message);
+        // A loaded level with unsaved changes; asset.delete {discard:true} is the override.
+        Ctx.SendError(DeleteResult.bRefusedUnsavedChanges ? ErrorCodes::ERR_UNSAVED_CHANGES
+                                                          : ErrorCodes::ERR_ASSET_IN_USE,
+                      DeleteResult.Message);
     }
     else
     {

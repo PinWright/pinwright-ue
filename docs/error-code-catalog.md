@@ -33,26 +33,26 @@ strings rather than `SendError` literals and so are outside the scan on both cou
 **A callsite is one regex match**, and the constant pattern cannot tell an emit from a
 mention: 13 comparisons (`ErrorCode == ErrorCodes::ERR_*`, recounted 2026-10-02) and the 4
 schema-listing field names in `Handlers/Audio/AudioSynthSchemaHandler.cpp` (2026-08-29 count) are
-counted as callsites here. About 17 of 5659 — the figures are an upper bound on emits, not an
+counted as callsites here. About 17 of 5731 — the figures are an upper bound on emits, not an
 exact one. The scan is also blind in the other direction: a raw code literal passed to a helper
 other than `SendError` is not counted (`EXPRESSION_NOT_FOUND`, passed as an argument to
 `ResolveExpressionOrSendError` in `MaterialAuthoringHandler.cpp`, has no row for that reason).
 
 Counts come from the scan itself, not from the rows below.
 
-- **Unique codes:** 872 — one row each in `## Codes by frequency`.
-- **Total callsites:** 5659 — sum of that table's `Callsites` column.
-- **Handler files:** 339 of the 654 `.cpp`/`.h` files under the 6 roots emit at
+- **Unique codes:** 876 — one row each in `## Codes by frequency`.
+- **Total callsites:** 5731 — sum of that table's `Callsites` column.
+- **Handler files:** 343 of the 657 `.cpp`/`.h` files under the 6 roots emit at
   least one code. Do not sum the `Files` column instead: it is per-code and overlapping
-  (one handler file emits many codes), so it double-counts to 2390.
+  (one handler file emits many codes), so it double-counts to 2400.
 
-Adding the codes only the two tables below carry gives 882 distinct codes file-wide. Quote
+Adding the codes only the two tables below carry gives 884 distinct codes file-wide. Quote
 which of the two figures you mean.
 
 The frequency table and these totals are the scan's output verbatim; no row is appended by hand.
 Codes that need prose go in the two tables above it.
 
-Scanned 2026-11-17 against the working tree on `71699b4d` (uncommitted batch). Source is edited concurrently;
+Scanned 2026-12-10 against the working tree on `9d14fc4` (uncommitted batch). Source is edited concurrently;
 re-run the snippet rather than trusting these totals to the day.
 
 > **Scope widened 2026-08-19; the earlier staleness warning is resolved.** The previous snippet
@@ -116,10 +116,10 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 
 | Code | Callsites | Files |
 |---|---:|---:|
-| `INVALID_ARGUMENT` | 1099 | 189 |
-| `INVALID_PARAMS` | 261 | 71 |
+| `INVALID_ARGUMENT` | 1140 | 190 |
+| `INVALID_PARAMS` | 284 | 73 |
 | `NOT_FOUND` | 196 | 39 |
-| `ASSET_NOT_FOUND` | 184 | 83 |
+| `ASSET_NOT_FOUND` | 186 | 84 |
 | `MISSING_PARAM` | 93 | 12 |
 | `NO_WORLD` | 89 | 21 |
 | `CREATE_FAILED` | 81 | 31 |
@@ -130,7 +130,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `MISSING_PARAMETER` | 51 | 12 |
 | `OPERATION_FAILED` | 51 | 8 |
 | `SPAWN_FAILED` | 50 | 16 |
-| `CREATION_FAILED` | 49 | 18 |
+| `CREATION_FAILED` | 48 | 18 |
 | `INPUT_FAILED` | 45 | 6 |
 | `ACTOR_NOT_FOUND` | 44 | 35 |
 | `PACKAGE_ERROR` | 40 | 13 |
@@ -159,7 +159,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `INVALID_TYPE` | 21 | 4 |
 | `PIE_ACTIVE` | 21 | 13 |
 | `SKELETON_NOT_FOUND` | 21 | 7 |
-| `UNSUPPORTED_ENGINE_VERSION` | 21 | 11 |
 | `ANIMGRAPH_MODULE_UNAVAILABLE` | 20 | 2 |
 | `MISSING_PATH` | 20 | 6 |
 | `INTERNAL_ERROR` | 19 | 10 |
@@ -168,8 +167,8 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `CAPTURE_FAILED` | 18 | 10 |
 | `EXPORT_FAILED` | 18 | 6 |
 | `INVALID_PARAMETER` | 18 | 5 |
-| `INVALID_VALUE` | 18 | 7 |
 | `INVALID_ASSET_PATH` | 17 | 11 |
+| `INVALID_VALUE` | 17 | 7 |
 | `VERIFICATION_FAILED` | 17 | 11 |
 | `ANIMATION_INVALID` | 16 | 5 |
 | `ANIMATION_NOT_FOUND` | 16 | 8 |
@@ -180,35 +179,38 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `PREVIEW_NOT_FOUND` | 14 | 4 |
 | `PREVIEW_VIEWPORT_NOT_FOUND` | 14 | 6 |
 | `INVALID_PROPERTY` | 13 | 6 |
+| `TOO_MANY_SHOTS` | 13 | 5 |
 | `EDITOR_ACTOR_SUBSYSTEM_MISSING` | 12 | 7 |
 | `GRAPH_UNAVAILABLE` | 12 | 4 |
-| `MISSING_NAME` | 12 | 3 |
 | `MISSING_PARAMETERS` | 12 | 2 |
 | `SCENE_CAPTURE_FAILED` | 12 | 7 |
 | `UNSUPPORTED_TYPE` | 12 | 6 |
 | `MEMORY_PRESSURE` | 11 | 5 |
+| `MISSING_NAME` | 11 | 3 |
 | `NO_SPLINE` | 11 | 2 |
+| `NO_VIEWPORT` | 11 | 3 |
 | `PIN_NOT_FOUND` | 11 | 8 |
 | `BINDING_CREATION_FAILED` | 10 | 2 |
 | `BINDING_FAILED` | 10 | 4 |
 | `BOUNDS_EMPTY` | 10 | 6 |
 | `ENCODE_FAILED` | 10 | 7 |
+| `FILE_NOT_FOUND` | 10 | 8 |
 | `INVALID_CLASS` | 10 | 6 |
 | `INVALID_LANDSCAPE` | 10 | 1 |
 | `INVALID_STATE` | 10 | 5 |
 | `NOT_AVAILABLE` | 10 | 3 |
 | `NO_ACTIVE_LEVEL_VIEWPORT` | 10 | 4 |
-| `NO_VIEWPORT` | 10 | 3 |
 | `PIN_CREATION_FAILED` | 10 | 3 |
-| `TOO_MANY_SHOTS` | 10 | 5 |
 | `UNSUPPORTED_OPERATION` | 10 | 4 |
 | `WIDGET_NOT_FOUND` | 10 | 6 |
 | `WORLD_NOT_FOUND` | 10 | 7 |
+| `DECODE_FAILED` | 9 | 5 |
 | `DUPLICATE_FAILED` | 9 | 6 |
-| `FILE_NOT_FOUND` | 9 | 7 |
 | `OBJECT_NOT_FOUND` | 9 | 6 |
 | `SEQUENCE_INVALID` | 9 | 7 |
 | `SUBSYSTEM_NOT_FOUND` | 9 | 5 |
+| `UNSUPPORTED_ENGINE_VERSION` | 9 | 6 |
+| `ASSET_LOAD_FAILED` | 8 | 6 |
 | `ATTACH_FAILED` | 8 | 5 |
 | `BATCH_PREFLIGHT_FAILED` | 8 | 2 |
 | `BLUEPRINT_BUSY` | 8 | 6 |
@@ -227,7 +229,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `TRACK_CREATION_FAILED` | 8 | 4 |
 | `UNSUPPORTED_ASSET_CLASS` | 8 | 5 |
 | `WRITE_FAILED` | 8 | 7 |
-| `ASSET_LOAD_FAILED` | 7 | 6 |
 | `CAPTURE_NOT_READY` | 7 | 4 |
 | `CONVERSION_FAILED` | 7 | 4 |
 | `CREATION_ERROR` | 7 | 6 |
@@ -243,7 +244,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `WEB_BROWSER_NOT_FOUND` | 7 | 2 |
 | `ASSET_ALREADY_EXISTS` | 6 | 6 |
 | `CONNECTION_FAILED` | 6 | 3 |
-| `DECODE_FAILED` | 6 | 3 |
 | `DESTINATION_EXISTS` | 6 | 3 |
 | `EXECUTION_ERROR` | 6 | 3 |
 | `INVALID_MODE` | 6 | 6 |
@@ -300,6 +300,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `STATE_MACHINE_CREATE_FAILED` | 5 | 2 |
 | `SUBSYSTEM_MISSING` | 5 | 4 |
 | `VARIABLE_NOT_FOUND` | 5 | 3 |
+| `WORLD_NOT_AVAILABLE` | 5 | 2 |
 | `ACTOR_HAS_NO_BOUNDS` | 4 | 3 |
 | `ADD_FAILED` | 4 | 4 |
 | `ADD_NODE_FAILED` | 4 | 4 |
@@ -352,8 +353,8 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `TARGET_AMBIGUOUS` | 4 | 4 |
 | `TIMEOUT` | 4 | 3 |
 | `UNKNOWN_OPERATION` | 4 | 4 |
+| `UNSAVED_CHANGES` | 4 | 3 |
 | `WAVE_NOT_FOUND` | 4 | 1 |
-| `WORLD_NOT_AVAILABLE` | 4 | 2 |
 | `ACTION_FAILED` | 3 | 2 |
 | `AMBIGUOUS_NODE` | 3 | 3 |
 | `ASSET_IN_USE` | 3 | 2 |
@@ -390,6 +391,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `INVALID_PIN` | 3 | 2 |
 | `INVALID_REFERENCED_ASSET` | 3 | 1 |
 | `INVALID_ROW_VALUES` | 3 | 1 |
+| `LANDSCAPE_IMPORT_FILE_INVALID` | 3 | 1 |
 | `LANDSCAPE_NO_HEIGHT_DATA` | 3 | 1 |
 | `MATERIAL_FALLBACK` | 3 | 2 |
 | `MESH_AUDIT_READ_FAILED` | 3 | 1 |
@@ -416,6 +418,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `SOURCE_OUTPUT_PATH_NOT_DERIVABLE` | 3 | 3 |
 | `SOURCE_STATE_NOT_FOUND` | 3 | 2 |
 | `STATIC_SWITCH_NOT_FOUND` | 3 | 1 |
+| `SUN_NOT_FOUND` | 3 | 1 |
 | `SURFACE_NOT_SUPPORTED` | 3 | 2 |
 | `TARGET_STATE_NOT_FOUND` | 3 | 2 |
 | `TRACE_NOT_FOUND` | 3 | 2 |
@@ -499,6 +502,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `INVALID_TRANSFORM_PAYLOAD` | 2 | 1 |
 | `INVALID_XML` | 2 | 1 |
 | `JOB_CANCEL_UNSUPPORTED` | 2 | 2 |
+| `LANDSCAPE_IMPORT_SIZE_MISMATCH` | 2 | 1 |
 | `LANDSCAPE_SHAPE_AXIS_LOCKED` | 2 | 1 |
 | `LANDSCAPE_SHAPE_FLAT_REGION` | 2 | 1 |
 | `LANDSCAPE_SHAPE_NO_BOUNDARY` | 2 | 1 |
@@ -520,6 +524,8 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `MISSING_FRAME` | 2 | 1 |
 | `MISSING_ROW_STRUCT` | 2 | 1 |
 | `MISSING_SECTION_NAME` | 2 | 1 |
+| `MODEL_COMPILE_FAILED` | 2 | 2 |
+| `MODEL_FILE_NOT_FOUND` | 2 | 2 |
 | `MODEL_INVALID_SOURCE` | 2 | 1 |
 | `MORPH_NOT_FOUND` | 2 | 1 |
 | `MORPH_NOT_PERSISTED` | 2 | 1 |
@@ -537,8 +543,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `OPERATION_NOT_SUPPORTED` | 2 | 2 |
 | `OS_INPUT_BUSY` | 2 | 2 |
 | `OUTPUT_NOT_FOUND` | 2 | 1 |
-| `OVERRIDE_CLEAR_FAILED` | 2 | 1 |
-| `PACKAGE_CREATE_FAILED` | 2 | 1 |
 | `PACKAGE_FAILED` | 2 | 2 |
 | `PARENT_CYCLE` | 2 | 2 |
 | `PARENT_REQUIRED` | 2 | 2 |
@@ -569,7 +573,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `STRUCT_FIELD_ADD_FAILED` | 2 | 1 |
 | `SUBMIT_FAILED` | 2 | 1 |
 | `SUBMIX_NOT_AVAILABLE` | 2 | 1 |
-| `SUN_NOT_FOUND` | 2 | 1 |
 | `SURFACE_NOT_FOUND` | 2 | 1 |
 | `SYSTEM_NOT_COMPILED` | 2 | 2 |
 | `SYSTEM_NOT_FOUND` | 2 | 2 |
@@ -705,6 +708,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `GRID_TOO_DENSE` | 1 | 1 |
 | `GROUND_ABOVE_PROBE_START` | 1 | 1 |
 | `GROUND_SEAT_READBACK_MISMATCH` | 1 | 1 |
+| `HEIGHT_DATA_SIZE_MISMATCH` | 1 | 1 |
 | `IMAGE_GRID_MISMATCH` | 1 | 1 |
 | `IMAGE_SIZE_MISMATCH` | 1 | 1 |
 | `INCOMPATIBLE_CURVE_ASSET` | 1 | 1 |
@@ -761,6 +765,7 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `ISSUE_AMBIGUOUS` | 1 | 1 |
 | `ISSUE_NOT_FOUND` | 1 | 1 |
 | `JOB_NOT_RUNNING` | 1 | 1 |
+| `LANDSCAPE_IMPORT_UNFITTABLE` | 1 | 1 |
 | `LANDSCAPE_INVALID_TOOL_MODE` | 1 | 1 |
 | `LANDSCAPE_MATERIAL_NO_LAYERS` | 1 | 1 |
 | `LANDSCAPE_NO_MATERIAL` | 1 | 1 |
@@ -821,8 +826,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `MISSING_STATES` | 1 | 1 |
 | `MISSING_STATE_MACHINE_NAME` | 1 | 1 |
 | `MISSING_STATE_NAME` | 1 | 1 |
-| `MODEL_COMPILE_FAILED` | 1 | 1 |
-| `MODEL_FILE_NOT_FOUND` | 1 | 1 |
 | `MODEL_PARSE_FAILED` | 1 | 1 |
 | `MORPH_TARGET_NOT_FOUND` | 1 | 1 |
 | `MRQ_JOB_ALLOCATION_FAILED` | 1 | 1 |
@@ -870,6 +873,8 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `NULL_COMPONENT` | 1 | 1 |
 | `OPERATION_SKIPPED` | 1 | 1 |
 | `OUTPUT_FAILED` | 1 | 1 |
+| `OVERRIDE_CLEAR_FAILED` | 1 | 1 |
+| `PACKAGE_CREATE_FAILED` | 1 | 1 |
 | `PANEL_NOT_REALIZED` | 1 | 1 |
 | `PARAMETER_SET_FAILED` | 1 | 1 |
 | `PARENT_CLASS_NOT_FOUND` | 1 | 1 |
@@ -958,7 +963,6 @@ these also carry a row in the frequency table. Kept for the semantics a count ca
 | `TREE_PROGRAMMATIC` | 1 | 1 |
 | `UNDO_NOT_REVERSIBLE` | 1 | 1 |
 | `UNKNOWN_STREAMING_METHOD` | 1 | 1 |
-| `UNSAVED_CHANGES` | 1 | 1 |
 | `UNSUPPORTED` | 1 | 1 |
 | `UNSUPPORTED_BLUEPRINT` | 1 | 1 |
 | `UNSUPPORTED_KEY_TYPE` | 1 | 1 |

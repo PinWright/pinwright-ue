@@ -35,6 +35,7 @@
 #include "Materials/MaterialFunction.h"
 #include "Materials/MaterialFunctionInterface.h"
 #include "UObject/Class.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/TextProperty.h"
 #include "UObject/UnrealType.h"
 
@@ -202,9 +203,86 @@ void AppendConnectedInputs(UMaterialExpression* Expression, FMGIREmitState& Stat
             InputName = FString::Printf(TEXT("Input%d"), Index);
         }
 
-        OutFields.Add(FString::Printf(TEXT("%s: %s"), *InputName, *FormatInputRef(*Input, State)));
+        // Dynamic pin names are data ("Layer grass", a Custom input's name) and may carry
+        // characters the argument grammar splits on. Those are written as a string literal,
+        // which the parser unwraps; ordinary names, spaces included, stay bare.
+        const bool bNeedsQuote = InputName.TrimStartAndEnd() != InputName
+            || InputName.FindLastCharByPredicate([](TCHAR Ch)
+                {
+                    return FCString::Strchr(TEXT(":,\"()[]{}%`#="), Ch) != nullptr;
+                }) != INDEX_NONE;
+        OutFields.Add(FString::Printf(TEXT("%s: %s"),
+            bNeedsQuote ? *MGIRHelpers::EncodeStringLiteral(InputName) : *InputName,
+            *FormatInputRef(*Input, State)));
         return false;
     });
+}
+
+bool IsExpressionInputStruct(const UStruct* Struct)
+{
+    for (const UStruct* Current = Struct; Current; Current = Current->GetSuperStruct())
+    {
+        if (Current->GetFName() == FName(TEXT("ExpressionInput")))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Struct arrays whose elements carry their own pins: LandscapeLayerBlend's Layers, one
+// FLayerBlendInput per layer with LayerInput / HeightInput. AppendConnectedInputs already
+// writes that wiring as named pins ("Layer grass: %n01"), so the element text must not restate
+// it - the generic bracket-list export wrote each FExpressionInput as
+// Expression=<path into the SOURCE material>, which recompiled into a cross-package reference.
+// Each element is exported from a copy with its pin members reset, diffed against a
+// default-constructed element (which is what the compiler imports into).
+void AppendPinCarryingStructArrays(UMaterialExpression* Expression, TSet<FName>& ExplicitProperties, TArray<FString>& OutFields)
+{
+    for (TFieldIterator<FArrayProperty> It(Expression->GetClass(), EFieldIteratorFlags::IncludeSuper); It; ++It)
+    {
+        FArrayProperty* ArrayProperty = *It;
+        FStructProperty* Inner = CastField<FStructProperty>(ArrayProperty->Inner);
+        if (!Inner || !Inner->Struct || ExplicitProperties.Contains(ArrayProperty->GetFName())
+            || !ArrayProperty->HasAnyPropertyFlags(CPF_Edit | CPF_BlueprintVisible))
+        {
+            continue;
+        }
+        TArray<FStructProperty*> PinMembers;
+        for (TFieldIterator<FStructProperty> Member(Inner->Struct); Member; ++Member)
+        {
+            if (IsExpressionInputStruct(Member->Struct))
+            {
+                PinMembers.Add(*Member);
+            }
+        }
+        if (PinMembers.Num() == 0)
+        {
+            continue;
+        }
+
+        ExplicitProperties.Add(ArrayProperty->GetFName());
+        FScriptArrayHelper Helper(ArrayProperty, ArrayProperty->ContainerPtrToValuePtr<void>(Expression));
+        if (Helper.Num() == 0)
+        {
+            continue;
+        }
+        const FStructOnScope Defaults(Inner->Struct);
+        TArray<FString> Elements;
+        for (int32 Index = 0; Index < Helper.Num(); ++Index)
+        {
+            FStructOnScope Copy(Inner->Struct);
+            Inner->Struct->CopyScriptStruct(Copy.GetStructMemory(), Helper.GetRawPtr(Index));
+            for (FStructProperty* PinMember : PinMembers)
+            {
+                PinMember->CopyCompleteValue_InContainer(Copy.GetStructMemory(), Defaults.GetStructMemory());
+            }
+            FString Exported;
+            Inner->ExportTextItem_Direct(Exported, Copy.GetStructMemory(), Defaults.GetStructMemory(), Expression, PPF_None);
+            Elements.Add(Exported);
+        }
+        OutFields.Add(FString::Printf(TEXT("%s: [%s]"), *ArrayProperty->GetName(), *FString::Join(Elements, TEXT(","))));
+    }
 }
 
 void AppendReflectedExpressionProperties(
@@ -328,6 +406,7 @@ void AppendExpressionProperties(UMaterialExpression* Expression, TArray<FString>
         ExplicitProperties.Add(FName(TEXT("ConstCoordinate")));
     }
 
+    AppendPinCarryingStructArrays(Expression, ExplicitProperties, OutFields);
     AppendReflectedExpressionProperties(Expression, ExplicitProperties, OutFields);
 }
 

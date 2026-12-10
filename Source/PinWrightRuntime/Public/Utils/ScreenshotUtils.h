@@ -3,6 +3,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Handlers/Render/CaptureShots.h"
 
 struct FPostProcessSettings;
 class SWidget;
@@ -27,6 +28,13 @@ namespace PinWrightScreenshotUtils
         // SetupViewPoint). Unset halves keep the player camera's value. Nothing persistent moves.
         TOptional<FVector> AimLocation;
         TOptional<FRotator> AimRotation;
+        // Draw-scoped lens: fov on a chosen axis and/or an off-centre principal point, written into
+        // the view's projection matrix (ISceneViewExtension::SetupViewProjectionMatrix) and read
+        // back off the drawn view. Unset fields keep the player camera's projection.
+        PinWrightCaptureShots::FLensRequest Lens;
+        // Leave the game UI out of the image: no Slate/UMG composite, and every local AHUD's
+        // bShowHUD is off for the capture draws and restored before return.
+        bool bHideUi = false;
         // The game viewport to capture. Null means GEngine->GameViewport, which in multi-instance
         // PIE is whichever instance ticked or was clicked last; a verb with a `world` selector
         // passes the selected PIE world's own viewport.
@@ -57,6 +65,14 @@ namespace PinWrightScreenshotUtils
         bool bAimApplied = false;
         FVector ViewLocation = FVector::ZeroVector;
         FRotator ViewRotation = FRotator::ZeroRotator;
+        // Lens: read off the drawn view's projection matrix whenever a view was observed.
+        bool bLensMeasured = false;
+        bool bLensApplied = false;
+        PinWrightCaptureShots::FMeasuredLens MeasuredLens;
+        FIntPoint ViewSize = FIntPoint::ZeroValue;
+        // ui:false: the composite was skipped and this many AHUDs were hidden for the draw.
+        bool bUiHidden = false;
+        int32 HudsHidden = 0;
         // FlushBeforeReadback ran on this capture. See its declaration for what that does and
         // does not establish.
         bool bReadbackFlushed = false;

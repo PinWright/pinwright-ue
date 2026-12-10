@@ -232,6 +232,110 @@ class EditorStartPrivateDisplayTest(unittest.TestCase):
         self.assertEqual(result["structuredContent"]["error"], "INVALID_DISPLAY")
 
 
+@unittest.skipUnless(LINUX, "a private display is Linux-only")
+class EditorRunTestsPrivateDisplayTest(unittest.TestCase):
+    """editor_run_tests display: input tests on a private X server while a foreign client holds
+    the desktop's pointer grab (gap audit 2026-12, gap 20)."""
+
+    def _run(self, temp, args, run=None, started=1, log_lines=GPU_LOG):
+        project = os.path.join(temp, "Host.uproject")
+        with open(project, "w", encoding="utf-8") as fh:
+            fh.write('{"EngineAssociation": "5.8"}')
+        proxy = Proxy(None, 0.1, 0.1, 0.1, None, None, start_timeout=0.0, uproject=project)
+        proxy.test_start_timeout = 0.0
+        self.xserver = _Proc()
+        run = run or _Proc()
+        launch = {"filter": "PinWright.os_input", "reason": REASON, "mode": "visible"}
+        launch.update(args)
+        progress = {"exists": True, "started": started, "succeeded": 0, "failed": 0,
+                    "lastTest": "PinWright.os_input.first" if started else None}
+        exe = os.path.join(temp, "UnrealEditor")
+        with mock.patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-0"}), \
+                mock.patch("mcp_proxy._launch_lock_path",
+                           return_value=os.path.join(temp, "editor-launch.lock")), \
+                mock.patch.object(proxy, "_probe_state", return_value=("not_running", "refused")), \
+                mock.patch.object(proxy, "_resolve_url", return_value=None), \
+                mock.patch("mcp_proxy.resolve_editor", return_value=(temp, exe)), \
+                mock.patch("mcp_proxy.os.path.isfile", return_value=True), \
+                mock.patch("mcp_proxy._visible_launch_env",
+                           side_effect=AssertionError("xvfb needs no desktop display")), \
+                mock.patch("mcp_proxy.start_private_display",
+                           return_value=(self.xserver, ":57", None)) as display, \
+                mock.patch("mcp_proxy.pinwright_supervisor.read_lines", return_value=log_lines), \
+                mock.patch("mcp_proxy.pinwright_supervisor.scan_test_progress",
+                           return_value=progress), \
+                mock.patch("mcp_proxy.pinwright_supervisor.spawn_supervised",
+                           return_value=run) as supervised:
+            result = proxy._editor_run_tests(launch)
+        return result, display, supervised
+
+    def test_the_suite_runs_on_the_private_display_and_reports_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result, display, supervised = self._run(temp, {"display": "xvfb"})
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(display.call_args.args[0], "xvfb")
+        env = supervised.call_args.kwargs["env"]
+        self.assertEqual(env["DISPLAY"], ":57")
+        self.assertNotIn("WAYLAND_DISPLAY", env)
+        structured = result["structuredContent"]
+        self.assertEqual(structured["display"], ":57")
+        self.assertEqual(structured["displayServer"], "xvfb")
+        self.assertEqual(structured["rhiDevice"], "NVIDIA GeForce RTX 3060 Ti")
+        self.assertFalse(self.xserver.terminated, "the server ends with the editor, not here")
+
+    def test_a_software_rhi_is_reported_but_the_run_is_left_running(self):
+        with tempfile.TemporaryDirectory() as temp:
+            run = _Proc()
+            result = self._run(temp, {"display": "xvfb"}, run=run, log_lines=CPU_LOG)[0]
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["rhiDeviceType"],
+                         "VK_PHYSICAL_DEVICE_TYPE_CPU")
+        self.assertTrue(any("software" in w for w in result["structuredContent"]["warnings"]))
+        self.assertFalse(run.terminated)
+
+    def test_an_editor_that_exits_before_its_first_test_takes_the_server_down(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result = self._run(temp, {"display": "xvfb"}, run=_Proc(code=1), started=0)[0]
+        self.assertEqual(result["structuredContent"]["error"], "EDITOR_EXITED_BEFORE_TESTS")
+        self.assertTrue(self.xserver.terminated)
+
+    def test_a_private_display_needs_mode_visible(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result, display, supervised = self._run(
+                temp, {"display": "xvfb", "mode": "offscreen"})
+        self.assertEqual(result["structuredContent"]["error"], "INVALID_DISPLAY")
+        display.assert_not_called()
+        supervised.assert_not_called()
+
+    def test_an_unknown_display_is_refused(self):
+        with tempfile.TemporaryDirectory() as temp:
+            result, display, supervised = self._run(temp, {"display": "vnc"})
+        self.assertEqual(result["structuredContent"]["error"], "INVALID_DISPLAY")
+        supervised.assert_not_called()
+
+    def test_the_schema_advertises_display(self):
+        prop = mcp_proxy.EDITOR_RUN_TESTS_TOOL["inputSchema"]["properties"]["display"]
+        self.assertEqual(prop["enum"], ["desktop", "xvfb", "xephyr"])
+
+
+class EditorInstanceStartDisplayTest(unittest.TestCase):
+    def test_display_is_forwarded_to_editor_start(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = os.path.join(temp, "Host.uproject")
+            with open(project, "w", encoding="utf-8") as fh:
+                fh.write('{"EngineAssociation": "5.8"}')
+            proxy = Proxy(None, 0.1, 0.1, 0.1, None, None, uproject=project)
+            ok = {"content": [], "structuredContent": {}, "isError": False}
+            with mock.patch.object(Proxy, "_editor_start", autospec=True,
+                                   return_value=ok) as start:
+                proxy._editor_instance_start({"name": "input", "mode": "visible",
+                                              "reason": REASON, "game": True,
+                                              "display": "xvfb"})
+        self.assertEqual(start.call_args.args[1]["display"], "xvfb")
+        self.assertIn("display",
+                      mcp_proxy.EDITOR_INSTANCE_START_TOOL["inputSchema"]["properties"])
+
+
 # The machine-wide memory / editor-count refusal reads this host's live memory and editors; launch
 # tests must not depend on either (it has its own tests in test_launch_capacity.py).
 _CAPACITY_PATCH = mock.patch("mcp_proxy.Proxy._launch_capacity_guard", return_value=None)

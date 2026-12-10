@@ -480,6 +480,18 @@ EDITOR_RUN_TESTS_TOOL = {
                     "Linux. Every mode is modal-suppressed (-unattended -RunningUnattendedScript)."
                 ),
             },
+            "display": {
+                "type": "string",
+                "enum": ["desktop", "xvfb", "xephyr"],
+                "description": (
+                    "Linux, mode visible only; default desktop. xvfb / xephyr run the test editor "
+                    "on a private X server (same as editor_start's display), so input tests own "
+                    "their pointer and focus even while another client holds the desktop's "
+                    "pointer grab. The server exits when the editor disconnects. The result "
+                    "names display, displayServer and the RHI device; a CPU Vulkan device there "
+                    "is a warning, not a refusal (the run is left going)."
+                ),
+            },
             "slot_wait": {
                 "type": "number",
                 "description": (
@@ -654,6 +666,9 @@ EDITOR_INSTANCE_START_TOOL = {
                                          "LAUNCH_MEMORY_LOW or EDITOR_LIMIT_REACHED."},
             "extra_args": {"type": "array", "items": {"type": "string"},
                            "description": "Extra switches, appended verbatim."},
+            "display": {"type": "string", "enum": ["desktop", "xvfb", "xephyr"],
+                        "description": "Linux, mode visible only; same as editor_start's "
+                                       "display (a private X server for this instance)."},
         },
         "required": ["name", "mode", "reason"],
         "additionalProperties": False,
@@ -1225,6 +1240,25 @@ def _check_private_display(result, proc, xserver, display, kind, log_path):
         {"error": "PRIVATE_DISPLAY_SOFTWARE_RHI", "display": display, "displayServer": kind,
          "rhiDevice": name, "rhiDeviceType": device_type, "pid": proc.pid,
          "logPath": log_path}, is_error=True)
+
+
+def _note_test_display(result, run, xserver, log_path):
+    """editor_run_tests' result on a private display: stops the X server when the test editor is
+    already gone (-terminate fires only on a disconnect, and a dead editor may never have
+    connected), and names the RHI device. Unlike editor_start a CPU Vulkan device is only a
+    warning: the run is detached and input tests stay valid when software-rendered."""
+    if run.poll() is not None:
+        stop_private_display(xserver)
+    structured = result.get("structuredContent")
+    if not isinstance(structured, dict):
+        return
+    name, device_type = vulkan_device(pinwright_supervisor.read_lines(log_path))
+    structured.update({"rhiDevice": name, "rhiDeviceType": device_type})
+    if is_software_vulkan(name, device_type):
+        structured.setdefault("warnings", []).append(
+            "the test editor renders on the software Vulkan device '%s' on private display %s; "
+            "pixel and timing tests measure the CPU rasterizer, not the GPU" % (
+                name, structured.get("display")))
 
 
 def _reap_on_exit(proc):
@@ -3668,6 +3702,18 @@ class Proxy:
         return None, mode, reason
 
     @staticmethod
+    def _display_error(display_kind, mode):
+        """None, or the refusal for a display a launch of this mode cannot use."""
+        if display_kind == "desktop" or (display_kind in PRIVATE_DISPLAYS and mode == "visible"
+                                         and sys.platform.startswith("linux")):
+            return None
+        return Proxy._start_result(
+            "INVALID_DISPLAY: display must be 'desktop', 'xvfb' or 'xephyr', got %r; a private "
+            "display needs mode visible on Linux (offscreen and headless have no window, and "
+            "Windows has one input desktop per session)." % (display_kind,),
+            {"error": "INVALID_DISPLAY", "param": "display"}, is_error=True)
+
+    @staticmethod
     def _allow_build_error(args, mode):
         """None, or the refusal for a bad allow_build. Only a visible launch can build at startup:
         the engine skips its startup module check under -unattended, which every windowless
@@ -3753,13 +3799,9 @@ class Proxy:
         allow_build = args.get("allow_build", False)
 
         display_kind = args.get("display", "desktop")
-        if display_kind != "desktop" and (display_kind not in PRIVATE_DISPLAYS or mode != "visible"
-                                          or not sys.platform.startswith("linux")):
-            return self._start_result(
-                "INVALID_DISPLAY: display must be 'desktop', 'xvfb' or 'xephyr', got %r; a private "
-                "display needs mode visible on Linux (offscreen and headless have no window, and "
-                "Windows has one input desktop per session)." % display_kind,
-                {"error": "INVALID_DISPLAY", "param": "display"}, is_error=True)
+        display_error = self._display_error(display_kind, mode)
+        if display_error is not None:
+            return display_error
 
         uproject = resolve_uproject(
             self.uproject, self.port_file, __file__, os.path.exists
@@ -4017,7 +4059,7 @@ class Proxy:
     def _validate_test_filter(args):
         """None when acceptable, else (errorCode, message). Runs after _launch_intent, so args is
         an object carrying mode and reason."""
-        unknown = sorted(set(args) - {"filter", "reason", "mode", "slot_wait"})
+        unknown = sorted(set(args) - {"filter", "reason", "mode", "slot_wait", "display"})
         if unknown:
             return "INVALID_ARGUMENTS", "unknown argument field(s): %s" % ", ".join(unknown)
         if "filter" not in args:
@@ -4100,6 +4142,10 @@ class Proxy:
             return self._start_result("%s: %s." % (code, detail), {"error": code},
                                       is_error=True)
         test_filter = args["filter"].strip()
+        display_kind = args.get("display", "desktop")
+        display_error = self._display_error(display_kind, mode)
+        if display_error is not None:
+            return display_error
 
         wait_until = self._slot_wait_deadline(args)
         slot_error = self._wait_for_free_slot(args)
@@ -4153,7 +4199,8 @@ class Proxy:
 
         env = None
         if visible:
-            display_env = _visible_launch_env()
+            # Xvfb needs no host display, as in editor_start.
+            display_env = {} if display_kind == "xvfb" else _visible_launch_env()
             if display_env is None:
                 return self._start_result(
                     "EDITOR_NO_DISPLAY: a visible test editor needs an X display, but this proxy "
@@ -4192,21 +4239,35 @@ class Proxy:
         if lock_error is not None:
             lock_error["structuredContent"].update(base)
             return lock_error
+        xserver = None
         try:
+            if display_kind != "desktop":
+                xserver, private_display, display_error = start_private_display(display_kind, env)
+                if display_error is not None:
+                    return self._start_result(display_error, dict(
+                        base, error=display_error.split(":", 1)[0], display=display_kind),
+                        is_error=True)
+                env = private_display_env(env or os.environ, private_display)
+                base.update({"display": private_display, "displayServer": display_kind})
             try:
                 run = pinwright_supervisor.spawn_supervised(
                     argv, kind="suite", reason=reason, launched_by="editor_run_tests",
                     mode=base["mode"], log_path=paths["logPath"], env=env)
             except pinwright_supervisor.SupervisorVersionMismatch as exc:
+                stop_private_display(xserver)
                 return self._start_result(
                     str(exc), dict(base, error=pinwright_supervisor.VERSION_MISMATCH),
                     is_error=True)
             except Exception as exc:
+                stop_private_display(xserver)
                 return self._start_result(
                     "EDITOR_START_FAILED: the capped supervisor could not start %s (%s)"
                     % (exe, exc), dict(base, error="CREATEPROC_FAILED"), is_error=True)
             base.update({"pid": run.pid, "capped": bool(getattr(run, "capped", False))})
-            return _stamp_detach(self._wait_for_tests_started(run, base, launch_lock), run)
+            result = self._wait_for_tests_started(run, base, launch_lock)
+            if xserver is not None:
+                _note_test_display(result, run, xserver, paths["logPath"])
+            return _stamp_detach(result, run)
         finally:
             launch_lock.release()
 
@@ -4685,8 +4746,8 @@ class Proxy:
 
         endpoint = self._instance_endpoint(uproject, find=find, on_spawn=on_spawn,
                                            url=_instance_url(port) if port else None)
-        start_args = {key: args[key] for key in ("mode", "reason", "map", "timeout", "slot_wait")
-                      if key in args}
+        start_args = {key: args[key] for key in ("mode", "reason", "map", "timeout", "slot_wait",
+                                                 "display") if key in args}
         start_args["extra_args"] = extra
         result = endpoint._editor_start(start_args, launched_by=launched_by)
         structured = result.get("structuredContent")

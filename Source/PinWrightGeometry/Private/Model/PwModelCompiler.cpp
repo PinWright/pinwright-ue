@@ -3283,6 +3283,8 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
         Params.ScaleStart = GetNumber(P, TEXT("scale_start"), Params.ScaleStart);
         Params.ScaleEnd = GetNumber(P, TEXT("scale_end"), Params.ScaleEnd);
         Params.bCap = GetBool(P, TEXT("cap"), Params.bCap);
+        Params.bUVWorld = GetBool(P, TEXT("uv_world"), Params.bUVWorld);
+        Params.bClosed = GetBool(P, TEXT("closed"), Params.bClosed);
 
         OutResult = ReadSweepProfile(P, Params.Profile);
         if (!OutResult.bSuccess)

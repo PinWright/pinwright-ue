@@ -33,6 +33,13 @@
 #include "Engine/World.h"
 #include "Engine/StaticMeshActor.h"
 #include "Scalability.h"
+#include "Misc/ConfigCacheIni.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonSerializer.h"
+#include "Misc/ScopeExit.h"
+#include "Handlers/Debug/BenchmarkStats.h"
 
 // ============================================================================
 // insights.start_session
@@ -363,9 +370,130 @@ bool FPerfSetScalabilityReadbackTest::RunTest(const FString& Parameters)
             Capture.Result->TryGetBoolField(TEXT("requestedLevelApplied"), bApplied));
     }
 
-    // Restore the pre-test scalability state.
+    // Restore the pre-test scalability state (in memory only: the verb no longer persists).
     Scalability::SetQualityLevels(Saved);
-    Scalability::SaveState(GEditorIni);
+    return true;
+}
+
+// Gap audit 2026-12, gap 10: set_scalability used to SaveState on every call, so a Low perf run
+// left the shared editor on Low after its next restart. persist defaults to false now: the levels
+// apply to this session and nothing reaches the ini the engine loads at startup.
+namespace TestScalabilityPersistHelpers
+{
+    const TCHAR* const PersistSection = TEXT("ScalabilityGroups");
+    const TCHAR* const PersistKeys[] = {
+        TEXT("sg.ResolutionQuality"), TEXT("sg.ViewDistanceQuality"), TEXT("sg.AntiAliasingQuality"),
+        TEXT("sg.ShadowQuality"), TEXT("sg.GlobalIlluminationQuality"), TEXT("sg.ReflectionQuality"),
+        TEXT("sg.PostProcessQuality"), TEXT("sg.TextureQuality"), TEXT("sg.EffectsQuality"),
+        TEXT("sg.FoliageQuality"), TEXT("sg.ShadingQuality"), TEXT("sg.LandscapeQuality") };
+
+    // The in-memory ini entries SaveState writes, so a test can put them back before any flush
+    // reaches disk. Unset keys are recorded as absent.
+    TMap<FString, TOptional<FString>> SnapshotPersistedLevels()
+    {
+        TMap<FString, TOptional<FString>> Snapshot;
+        for (const TCHAR* Key : PersistKeys)
+        {
+            FString Value;
+            Snapshot.Add(Key, GConfig->GetString(PersistSection, Key, Value, GEditorSettingsIni)
+                ? TOptional<FString>(Value) : TOptional<FString>());
+        }
+        return Snapshot;
+    }
+
+    void RestorePersistedLevels(const TMap<FString, TOptional<FString>>& Snapshot)
+    {
+        for (const auto& Pair : Snapshot)
+        {
+            if (Pair.Value.IsSet())
+            {
+                GConfig->SetString(PersistSection, *Pair.Key, *Pair.Value.GetValue(), GEditorSettingsIni);
+            }
+            else
+            {
+                GConfig->RemoveKey(PersistSection, *Pair.Key, GEditorSettingsIni);
+            }
+        }
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfSetScalabilityDoesNotPersistByDefaultTest,
+    "PinWright.performance.set_scalability.DoesNotPersistByDefault",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPerfSetScalabilityDoesNotPersistByDefaultTest::RunTest(const FString& Parameters)
+{
+    using namespace TestScalabilityPersistHelpers;
+    const Scalability::FQualityLevels Saved = Scalability::GetQualityLevels();
+    const TMap<FString, TOptional<FString>> Before = SnapshotPersistedLevels();
+    ON_SCOPE_EXIT
+    {
+        Scalability::SetQualityLevels(Saved);
+        RestorePersistedLevels(Before);
+    };
+
+    // A level the session is not at, so a SaveState would change the recorded value.
+    const int32 Level = Saved.ShadowQuality == 0 ? 1 : 0;
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetNumberField(TEXT("level"), Level);
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("performance.set_scalability is registered"),
+        InvokeHandlerWithCapture(TEXT("performance.set_scalability"), Payload, Capture));
+    if (!TestTrue(TEXT("handler reported success"), Capture.bSuccess && Capture.Result.IsValid()))
+    {
+        return false;
+    }
+    bool bPersisted = true;
+    TestTrue(TEXT("response carries persisted"),
+        Capture.Result->TryGetBoolField(TEXT("persisted"), bPersisted));
+    TestFalse(TEXT("persisted is false by default"), bPersisted);
+    TestFalse(TEXT("no persistedTo without persist"), Capture.Result->HasField(TEXT("persistedTo")));
+    double PreviousLevel = -2.0;
+    TestTrue(TEXT("response carries previousLevel"),
+        Capture.Result->TryGetNumberField(TEXT("previousLevel"), PreviousLevel));
+    TestEqual(TEXT("previousLevel is the session's level before the call"),
+        (int32)PreviousLevel, Saved.GetSingleQualityLevel());
+    TestEqual(TEXT("the level applied to the session"), Scalability::GetQualityLevels().ShadowQuality, Level);
+    TestTrue(TEXT("the startup ini is untouched"), SnapshotPersistedLevels().OrderIndependentCompareEqual(Before));
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfSetScalabilityPersistTrueSavesTest,
+    "PinWright.performance.set_scalability.PersistTrueSavesToTheStartupIni",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPerfSetScalabilityPersistTrueSavesTest::RunTest(const FString& Parameters)
+{
+    using namespace TestScalabilityPersistHelpers;
+    const Scalability::FQualityLevels Saved = Scalability::GetQualityLevels();
+    const TMap<FString, TOptional<FString>> Before = SnapshotPersistedLevels();
+    ON_SCOPE_EXIT
+    {
+        Scalability::SetQualityLevels(Saved);
+        RestorePersistedLevels(Before);
+    };
+
+    const int32 Level = Saved.ShadowQuality == 0 ? 1 : 0;
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetNumberField(TEXT("level"), Level);
+    Payload->SetBoolField(TEXT("persist"), true);
+    FTestResponseCapture Capture;
+    TestTrue(TEXT("performance.set_scalability is registered"),
+        InvokeHandlerWithCapture(TEXT("performance.set_scalability"), Payload, Capture));
+    if (!TestTrue(TEXT("handler reported success"), Capture.bSuccess && Capture.Result.IsValid()))
+    {
+        return false;
+    }
+    bool bPersisted = false;
+    Capture.Result->TryGetBoolField(TEXT("persisted"), bPersisted);
+    TestTrue(TEXT("persisted is true"), bPersisted);
+    FString PersistedTo;
+    Capture.Result->TryGetStringField(TEXT("persistedTo"), PersistedTo);
+    // The ini the editor loads scalability from at startup (LaunchEngineLoop.cpp), not GEditorIni.
+    TestEqual(TEXT("persistedTo is the editor settings ini"), PersistedTo, GEditorSettingsIni);
+    int32 Recorded = -1;
+    TestTrue(TEXT("the startup ini records the level"),
+        GConfig->GetInt(PersistSection, TEXT("sg.ShadowQuality"), Recorded, GEditorSettingsIni) && Recorded == Level);
     return true;
 }
 
@@ -894,6 +1022,207 @@ bool FPerfRunBenchmarkRejectsEmptyWindowTest::RunTest(const FString& Parameters)
     TestFalse(TEXT("a zero-length window is refused, not started"), Capture.bSuccess);
     TestEqual(TEXT("refusal is INVALID_ARGUMENT"),
         Capture.ErrorCode, FString(TEXT("INVALID_ARGUMENT")));
+    return true;
+}
+
+// Gap audit 2026-12, gap 3: a perf budget is checked on tail frames, so every metric block carries
+// p99, and a budget passes only on measured values.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfRunBenchmarkSummaryAndBudgetTest,
+    "PinWright.performance.run_benchmark.SummaryP99AndBudgetVerdict",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPerfRunBenchmarkSummaryAndBudgetTest::RunTest(const FString& Parameters)
+{
+    using namespace PinWrightBenchmark;
+    TArray<double> Samples;
+    for (int32 Value = 100; Value >= 1; --Value)
+    {
+        Samples.Add((double)Value);
+    }
+    const TSharedPtr<FJsonObject> Summary = Summarize(Samples);
+    TestEqual(TEXT("p50 is a nearest-rank sample"), Summary->GetNumberField(TEXT("p50")), 50.0);
+    TestEqual(TEXT("p95"), Summary->GetNumberField(TEXT("p95")), 95.0);
+    TestEqual(TEXT("p99"), Summary->GetNumberField(TEXT("p99")), 99.0);
+    TestEqual(TEXT("max"), Summary->GetNumberField(TEXT("max")), 100.0);
+    TestFalse(TEXT("an empty series has no summary"), Summarize({}).IsValid());
+
+    TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
+    Result->SetObjectField(TEXT("frameTimeMs"), Summary);
+    TArray<bool> AllSelected;
+    AllSelected.Init(true, EMetric::Count);
+
+    auto ParseBudget = [](const TCHAR* Json)
+    {
+        TSharedPtr<FJsonObject> Out;
+        FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Out);
+        return Out;
+    };
+    const TSharedPtr<FJsonObject> Passing = ParseBudget(TEXT("{\"frameTimeMs\": {\"p99\": 99, \"mean\": 60}}"));
+    TestTrue(TEXT("a well-formed budget validates"), ValidateBudget(*Passing, AllSelected).IsEmpty());
+    TestEqual(TEXT("limits met exactly pass"), EvaluateBudget(*Passing, *Result).Num(), 0);
+
+    const TSharedPtr<FJsonObject> Failing = ParseBudget(TEXT("{\"frameTimeMs\": {\"p95\": 33.3}, \"gpuTimeMs\": {\"p95\": 30}}"));
+    const TArray<TSharedPtr<FJsonValue>> Failures = EvaluateBudget(*Failing, *Result);
+    if (TestEqual(TEXT("one failure over the limit, one unmeasured"), Failures.Num(), 2))
+    {
+        const TSharedPtr<FJsonObject> Over = Failures[0]->AsObject();
+        TestEqual(TEXT("over-limit failure names the block"), Over->GetStringField(TEXT("metric")), FString(TEXT("frameTimeMs")));
+        TestEqual(TEXT("over-limit failure names the stat"), Over->GetStringField(TEXT("stat")), FString(TEXT("p95")));
+        TestEqual(TEXT("over-limit failure carries the measured value"), Over->GetNumberField(TEXT("measured")), 95.0);
+        const TSharedPtr<FJsonObject> Missing = Failures[1]->AsObject();
+        TestEqual(TEXT("an unmeasured block fails, it never passes"), Missing->GetStringField(TEXT("reason")), FString(TEXT("unmeasured")));
+    }
+
+    TArray<bool> FrameOnly;
+    FrameOnly.Init(false, EMetric::Count);
+    FrameOnly[EMetric::Frame] = true;
+    TestFalse(TEXT("a budget on an unselected metric is refused"), ValidateBudget(*Failing, FrameOnly).IsEmpty());
+    TestFalse(TEXT("an unknown block is refused"),
+        ValidateBudget(*ParseBudget(TEXT("{\"fps\": {\"p95\": 30}}")), AllSelected).IsEmpty());
+    TestFalse(TEXT("an unknown stat is refused"),
+        ValidateBudget(*ParseBudget(TEXT("{\"frameTimeMs\": {\"p42\": 30}}")), AllSelected).IsEmpty());
+    TestFalse(TEXT("a non-number limit is refused"),
+        ValidateBudget(*ParseBudget(TEXT("{\"frameTimeMs\": {\"p95\": \"fast\"}}")), AllSelected).IsEmpty());
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfRunBenchmarkRefusesBadSelectionTest,
+    "PinWright.performance.run_benchmark.RefusesBadMetricsBudgetAndWarmup",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPerfRunBenchmarkRefusesBadSelectionTest::RunTest(const FString& Parameters)
+{
+    if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
+    auto ExpectRefused = [this](const TCHAR* What, const TSharedPtr<FJsonObject>& Payload)
+    {
+        FTestResponseCapture Capture;
+        InvokeHandlerWithCapture(TEXT("performance.run_benchmark"), Payload, Capture);
+        TestFalse(*FString::Printf(TEXT("%s is refused before a job starts"), What), Capture.bSuccess);
+        TestEqual(*FString::Printf(TEXT("%s: INVALID_ARGUMENT"), What),
+            Capture.ErrorCode, FString(TEXT("INVALID_ARGUMENT")));
+    };
+
+    TSharedPtr<FJsonObject> UnknownMetric = MakeShared<FJsonObject>();
+    UnknownMetric->SetArrayField(TEXT("metrics"), { MakeShared<FJsonValueString>(TEXT("fps")) });
+    ExpectRefused(TEXT("an unknown metric"), UnknownMetric);
+
+    TSharedPtr<FJsonObject> Limits = MakeShared<FJsonObject>();
+    Limits->SetNumberField(TEXT("p95"), 30.0);
+    TSharedPtr<FJsonObject> GpuBudget = MakeShared<FJsonObject>();
+    GpuBudget->SetObjectField(TEXT("gpuTimeMs"), Limits);
+    TSharedPtr<FJsonObject> Unselected = MakeShared<FJsonObject>();
+    Unselected->SetArrayField(TEXT("metrics"), { MakeShared<FJsonValueString>(TEXT("frame")) });
+    Unselected->SetObjectField(TEXT("budget"), GpuBudget);
+    ExpectRefused(TEXT("a budget on an unselected metric"), Unselected);
+
+    TSharedPtr<FJsonObject> NegativeWarmup = MakeShared<FJsonObject>();
+    NegativeWarmup->SetNumberField(TEXT("warmupSeconds"), -1.0);
+    ExpectRefused(TEXT("a negative warmup"), NegativeWarmup);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPerfRunBenchmarkMetricsBudgetCsvTest,
+    "PinWright.performance.run_benchmark.ReportsMetricsBudgetAndCsv",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPerfRunBenchmarkMetricsBudgetCsvTest::RunTest(const FString& Parameters)
+{
+    if (PinWrightTestSkip::SkipIfRenderingUnavailable(*this)) { return true; }
+    const FString CsvPath = FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()
+        / TEXT("PinWright/test-bench") / (FGuid::NewGuid().ToString() + TEXT(".csv")));
+    ON_SCOPE_EXIT { IFileManager::Get().Delete(*CsvPath); };
+
+    TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+    Payload->SetNumberField(TEXT("duration"), 0.05);
+    Payload->SetNumberField(TEXT("warmupSeconds"), 0.03);
+    Payload->SetArrayField(TEXT("metrics"), {
+        MakeShared<FJsonValueString>(TEXT("frame")), MakeShared<FJsonValueString>(TEXT("render")),
+        MakeShared<FJsonValueString>(TEXT("memory")) });
+    Payload->SetStringField(TEXT("csvPath"), CsvPath);
+    // min 0 cannot be met by a measured frame (every sampled delta is positive): one failure.
+    TSharedPtr<FJsonObject> FrameLimits = MakeShared<FJsonObject>();
+    FrameLimits->SetNumberField(TEXT("min"), 0.0);
+    TSharedPtr<FJsonObject> MemoryLimits = MakeShared<FJsonObject>();
+    MemoryLimits->SetNumberField(TEXT("p99"), 1.0e12);
+    TSharedPtr<FJsonObject> Budget = MakeShared<FJsonObject>();
+    Budget->SetObjectField(TEXT("frameTimeMs"), FrameLimits);
+    Budget->SetObjectField(TEXT("memoryMB"), MemoryLimits);
+    Payload->SetObjectField(TEXT("budget"), Budget);
+
+    FTestResponseCapture Capture;
+    FString TicketId;
+    FJobTicket Ticket;
+    if (!TestTrue(TEXT("the call returns a job ticket"),
+            InvokeHandlerWithCapture(TEXT("performance.run_benchmark"), Payload, Capture)
+            && Capture.bSuccess && Capture.Result.IsValid()
+            && Capture.Result->TryGetStringField(TEXT("ticket_id"), TicketId))
+        || !TestTrue(TEXT("the benchmark job reaches a terminal state"),
+            PinWrightPumpBenchmarkJobToTerminal(TicketId, Ticket, 20.0)))
+    {
+        return false;
+    }
+    if (!TestEqual(TEXT("the job completed"), Ticket.Status, FString(TEXT("completed")))
+        || !Ticket.Result.IsValid())
+    {
+        return false;
+    }
+    const TSharedPtr<FJsonObject>& R = Ticket.Result;
+
+    double WarmupFrames = 0.0;
+    TestTrue(TEXT("warmup frames are reported"), R->TryGetNumberField(TEXT("warmupFrames"), WarmupFrames));
+    TestTrue(TEXT("the warmup skipped frames before sampling"), WarmupFrames > 0.0);
+    const TSharedPtr<FJsonObject>* FrameTimeMs = nullptr;
+    double P99 = 0.0;
+    TestTrue(TEXT("frameTimeMs carries p99"), R->TryGetObjectField(TEXT("frameTimeMs"), FrameTimeMs)
+        && (*FrameTimeMs)->TryGetNumberField(TEXT("p99"), P99) && P99 > 0.0);
+    TestTrue(TEXT("the selected memory metric is published"), R->HasField(TEXT("memoryMB")));
+    TestFalse(TEXT("an unselected metric is not published"), R->HasField(TEXT("gpuTimeMs")));
+    const TArray<TSharedPtr<FJsonValue>>* Unavailable = nullptr;
+    TestTrue(TEXT("unavailableMetrics is always present"), R->TryGetArrayField(TEXT("unavailableMetrics"), Unavailable));
+
+    // Render-thread time is either a real measurement or listed as unavailable with a reason.
+    // The floor catches the engine's per-window-present value leaking through: with two Slate
+    // windows it read ~0.004 ms against a 26 ms game thread (b13). No real render-thread frame
+    // that draws and presents a window costs under 50 microseconds.
+    const TSharedPtr<FJsonObject>* RenderMs = nullptr;
+    if (R->TryGetObjectField(TEXT("renderThreadMs"), RenderMs))
+    {
+        double RenderP50 = 0.0;
+        TestTrue(TEXT("a published renderThreadMs p50 is above the 0.05 ms floor"),
+            (*RenderMs)->TryGetNumberField(TEXT("p50"), RenderP50) && RenderP50 >= 0.05);
+    }
+    else if (Unavailable)
+    {
+        const TSharedPtr<FJsonValue>* RenderEntry = Unavailable->FindByPredicate(
+            [](const TSharedPtr<FJsonValue>& Value)
+            { return Value->AsObject()->GetStringField(TEXT("metric")) == TEXT("render"); });
+        TestTrue(TEXT("an unpublished render metric is listed with a reason"),
+            RenderEntry && !(*RenderEntry)->AsObject()->GetStringField(TEXT("reason")).IsEmpty());
+    }
+
+    bool bPassed = true;
+    TestTrue(TEXT("budgetPassed is reported"), R->TryGetBoolField(TEXT("budgetPassed"), bPassed));
+    TestFalse(TEXT("a limit no measured frame meets fails the budget"), bPassed);
+    const TArray<TSharedPtr<FJsonValue>>* Failures = nullptr;
+    if (TestTrue(TEXT("budgetFailures is reported"), R->TryGetArrayField(TEXT("budgetFailures"), Failures))
+        && TestEqual(TEXT("only the frame-time limit failed"), Failures->Num(), 1))
+    {
+        TestEqual(TEXT("the failure names frameTimeMs.min"),
+            (*Failures)[0]->AsObject()->GetStringField(TEXT("metric")) + TEXT(".")
+                + (*Failures)[0]->AsObject()->GetStringField(TEXT("stat")),
+            FString(TEXT("frameTimeMs.min")));
+    }
+
+    bool bCsvWritten = false;
+    double FrameCount = 0.0;
+    R->TryGetNumberField(TEXT("frameCount"), FrameCount);
+    TestTrue(TEXT("csvWritten is true"), R->TryGetBoolField(TEXT("csvWritten"), bCsvWritten) && bCsvWritten);
+    TArray<FString> Lines;
+    FFileHelper::LoadFileToStringArray(Lines, *CsvPath);
+    if (TestEqual(TEXT("one CSV row per sampled frame plus the header"), Lines.Num(), (int32)FrameCount + 1))
+    {
+        TestEqual(TEXT("CSV columns are the selected blocks"), Lines[0], FString(TEXT("frame,frameTimeMs,renderThreadMs,memoryMB")));
+    }
     return true;
 }
 

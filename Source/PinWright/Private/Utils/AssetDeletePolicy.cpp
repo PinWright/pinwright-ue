@@ -3,12 +3,21 @@
 #include "Utils/AssetDeletePolicy.h"
 
 #include "Utils/AssetUtils.h"
+#include "PinWrightSubsystem.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "AutoReimport/AssetSourceFilenameCache.h"
 #include "EditorAssetLibrary.h"
 #include "Compat/EngineVersionCompat.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreaming.h"
+#include "Engine/World.h"
+#include "GameFramework/Actor.h"
+#include "HAL/FileManager.h"
+#include "ISourceControlModule.h"
+#include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "ObjectTools.h"
 #include "UObject/Package.h"
 #include "UObject/UObjectGlobals.h"
@@ -143,9 +152,142 @@ void AssetDeletePolicy::DrainSourceFilenameCache()
 #endif
 }
 
-AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPath, bool bForce)
+TArray<FString> AssetDeletePolicy::FindDirtyWorldPackages(const FString& PackageName)
+{
+    TArray<FString> Dirty;
+    UPackage* Package = FindPackage(nullptr, *AssetDeletePolicy_PackageNameOf(PackageName));
+    const UWorld* World = Package ? UWorld::FindWorldInPackage(Package) : nullptr;
+    if (!World)
+    {
+        return Dirty;
+    }
+
+    TArray<const ULevel*> Levels;
+    Levels.Add(World->PersistentLevel);
+    for (const ULevelStreaming* Streaming : World->GetStreamingLevels())
+    {
+        if (Streaming && Streaming->GetLoadedLevel())
+        {
+            Levels.AddUnique(Streaming->GetLoadedLevel());
+        }
+    }
+
+    const auto AddIfDirty = [&Dirty](const UPackage* Candidate)
+        {
+            if (Candidate && Candidate->IsDirty())
+            {
+                Dirty.AddUnique(Candidate->GetName());
+            }
+        };
+    for (const ULevel* Level : Levels)
+    {
+        if (!Level)
+        {
+            continue;
+        }
+        AddIfDirty(Level->GetOutermost());
+        for (const AActor* Actor : Level->Actors)
+        {
+            if (Actor)
+            {
+                AddIfDirty(Actor->GetExternalPackage());
+            }
+        }
+    }
+    Dirty.Sort();
+    return Dirty;
+}
+
+// The UNSAVED_CHANGES refusal, shared by both entry points. True when Result was filled.
+static bool AssetDeletePolicy_RefuseDirtyWorlds(const FString& Subject,
+                                               const TArray<FString>& PackageNames,
+                                               AssetDeletePolicy::FResult& Result)
+{
+    for (const FString& Name : PackageNames)
+    {
+        for (const FString& Dirty : AssetDeletePolicy::FindDirtyWorldPackages(Name))
+        {
+            Result.DirtyPackages.AddUnique(Dirty);
+        }
+    }
+    if (Result.DirtyPackages.IsEmpty())
+    {
+        return false;
+    }
+    Result.bRefused = true;
+    Result.bRefusedUnsavedChanges = true;
+    Result.Message = FString::Printf(
+        TEXT("'%s' is a loaded level with unsaved changes in %s, so it was not deleted and nothing ")
+        TEXT("was changed. Deleting it would drop those changes (force-deleting the current editor ")
+        TEXT("world swaps to a new map first, without a prompt). Save them (level.save), or delete ")
+        TEXT("with asset.delete discard:true to drop them."),
+        *Subject, *FString::Join(Result.DirtyPackages, TEXT(", ")));
+    return true;
+}
+
+bool AssetDeletePolicy::RemoveOrphanedPackageFile(const FString& PackageName,
+                                                  bool bPackageWasDirtyBefore,
+                                                  FString& OutKeptReason)
+{
+    OutKeptReason.Reset();
+
+    FString Filename;
+    if (!FPackageName::DoesPackageExist(PackageName, &Filename))
+    {
+        return false;
+    }
+    Filename = FPaths::ConvertRelativePathToFull(Filename);
+
+    // Checked in this order so the reason names the first rule that keeps the file.
+    if (bPackageWasDirtyBefore)
+    {
+        OutKeptReason = TEXT("the package held unsaved changes before the delete, so its file was kept");
+        return false;
+    }
+    const UPackage* Package = FindPackage(nullptr, *PackageName);
+    if (Package && IsValid(Package))
+    {
+        OutKeptReason = TEXT("the package is still loaded; inMemoryReferencers names what holds it");
+        return false;
+    }
+    if (ISourceControlModule::Get().IsEnabled())
+    {
+        OutKeptReason = TEXT("source control is enabled; delete the file through it");
+        return false;
+    }
+    if (!IFileManager::Get().Delete(*Filename, /*RequireExists=*/false, /*EvenReadOnly=*/false,
+                                    /*Quiet=*/true))
+    {
+        OutKeptReason = TEXT("the file could not be removed (read-only or locked)");
+        return false;
+    }
+
+    IAssetRegistry& Registry =
+        FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
+    Registry.ScanModifiedAssetFiles({Filename});
+
+    UE_LOG(LogPinWrightSubsystem, Log,
+           TEXT("AssetDeletePolicy: the engine reported '%s' deleted but left '%s' with the package "
+                "no longer loaded; removed the file."),
+           *PackageName, *Filename);
+    return true;
+}
+
+AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPath, bool bForce,
+                                                         bool bDiscardUnsaved)
 {
     FResult Result;
+
+    // Measured before anything below can load the package: a package not in memory has no
+    // unsaved changes, and one that was dirty must keep its file unless the caller discards them.
+    const FString PackageName = AssetDeletePolicy_PackageNameOf(AssetPath);
+    const UPackage* PackageBefore = FindPackage(nullptr, *PackageName);
+    const bool bDirtyBefore = PackageBefore && PackageBefore->IsDirty() && !bDiscardUnsaved;
+
+    if (!bDiscardUnsaved && AssetDeletePolicy_RefuseDirtyWorlds(AssetPath, {PackageName}, Result))
+    {
+        return Result;
+    }
 
     if (bForce)
     {
@@ -168,6 +310,11 @@ AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPa
             }
         }
         Result.DirtiedPackages.Sort();
+        if (Result.bDeleted)
+        {
+            Result.bOrphanFileRemoved =
+                RemoveOrphanedPackageFile(PackageName, bDirtyBefore, Result.OrphanFileKeptReason);
+        }
         return Result;
     }
 
@@ -182,7 +329,6 @@ AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPa
     // Held weakly across the call: ObjectTools::DeleteObjects runs a CollectGarbage of its
     // own, and on the success path Asset is destroyed by it.
     const TWeakObjectPtr<UObject> WeakAsset(Asset);
-    const FString PackageName = AssetDeletePolicy_PackageNameOf(AssetPath);
 
     TArray<UObject*> ObjectsToDelete;
     ObjectsToDelete.Add(Asset);
@@ -196,6 +342,8 @@ AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPa
     if (NumDeleted > 0)
     {
         Result.bDeleted = true;
+        Result.bOrphanFileRemoved =
+            RemoveOrphanedPackageFile(PackageName, bDirtyBefore, Result.OrphanFileKeptReason);
         return Result;
     }
 
@@ -212,9 +360,23 @@ AssetDeletePolicy::FResult AssetDeletePolicy::DeleteAsset(const FString& AssetPa
 }
 
 AssetDeletePolicy::FResult AssetDeletePolicy::DeleteDirectory(const FString& DirectoryPath,
-                                                             bool bForce)
+                                                             bool bForce, bool bDiscardUnsaved)
 {
     FResult Result;
+
+    if (!bDiscardUnsaved)
+    {
+        TArray<FString> Contained;
+        GetAssetPathsUnderDirectory(DirectoryPath, /*bRecursive=*/true, Contained);
+        for (FString& Path : Contained)
+        {
+            Path = AssetDeletePolicy_PackageNameOf(Path);
+        }
+        if (AssetDeletePolicy_RefuseDirtyWorlds(DirectoryPath, Contained, Result))
+        {
+            return Result;
+        }
+    }
 
     if (bForce)
     {

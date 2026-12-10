@@ -10,6 +10,9 @@
 #include "Engine/Scene.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/UserInterfaceSettings.h"
+#include "Engine/World.h"
+#include "GameFramework/HUD.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
 #include "ImageUtils.h"
 #include "Misc/FileHelper.h"
@@ -91,13 +94,15 @@ namespace
     public:
         FGameViewportExposureViewExtension(const FAutoRegister& AutoRegister,
             FViewport* InViewport, bool bInPin, float InEv100,
-            const TOptional<FVector>& InAimLocation, const TOptional<FRotator>& InAimRotation)
+            const TOptional<FVector>& InAimLocation, const TOptional<FRotator>& InAimRotation,
+            const PinWrightCaptureShots::FLensRequest& InLens)
             : FSceneViewExtensionBase(AutoRegister)
             , Viewport(InViewport)
             , bPin(bInPin)
             , Ev100(InEv100)
             , AimLocation(InAimLocation)
             , AimRotation(InAimRotation)
+            , Lens(InLens)
         {
         }
 
@@ -134,6 +139,32 @@ namespace
             {
                 InViewInfo.Rotation = AimRotation.GetValue();
             }
+            if (Lens.IsSet())
+            {
+                // The lens owns the whole frame: no letterbox from a camera's constrained aspect.
+                InViewInfo.bConstrainAspectRatio = false;
+                const FIntPoint Size = Viewport ? Viewport->GetSizeXY() : FIntPoint::ZeroValue;
+                if (Lens.FovDeg.IsSet() && Size.X > 0 && Size.Y > 0)
+                {
+                    // Horizontal FOV for LOD and culling; the matrix itself is written below.
+                    double TanX = 1.0;
+                    double TanY = 1.0;
+                    PinWrightCaptureShots::ResolveTangents(Lens, Size.X, Size.Y, TanX, TanY);
+                    InViewInfo.FOV = static_cast<float>(FMath::RadiansToDegrees(2.0 * FMath::Atan(TanX)));
+                }
+            }
+        }
+
+        // ULocalPlayer::GetProjectionData runs this after the engine built the projection from the
+        // view info, so the lens is exact whatever the camera's aspect-ratio axis constraint.
+        virtual void SetupViewProjectionMatrix(FSceneViewProjectionData& InOutProjectionData) override
+        {
+            if (Lens.IsSet())
+            {
+                const FIntRect Rect = InOutProjectionData.GetViewRect();
+                PinWrightCaptureShots::ApplyLensToProjection(
+                    InOutProjectionData.ProjectionMatrix, Lens, Rect.Width(), Rect.Height());
+            }
         }
 
         virtual void SetupView(FSceneViewFamily& InViewFamily, FSceneView& InView) override
@@ -164,6 +195,10 @@ namespace
             ReadbackGain = InView.GetLastEyeAdaptationExposure();
             ViewLocation = InView.ViewLocation;
             ViewRotation = InView.ViewRotation;
+            const FMatrix& Projection = InView.ViewMatrices.GetProjectionMatrix();
+            ViewSize = InView.UnscaledViewRect.Size();
+            bPerspective = Projection.M[3][3] == 0.0;
+            MeasuredLens = PinWrightCaptureShots::MeasureLens(Projection, ViewSize.X, ViewSize.Y);
             bObserved = true;
             ++ViewCount;
         }
@@ -190,6 +225,14 @@ namespace
         float GetReadbackGain() const { return ReadbackGain; }
         const FVector& GetViewLocation() const { return ViewLocation; }
         const FRotator& GetViewRotation() const { return ViewRotation; }
+        bool IsLensMeasured() const { return WasObserved() && bPerspective; }
+        const PinWrightCaptureShots::FMeasuredLens& GetMeasuredLens() const { return MeasuredLens; }
+        FIntPoint GetViewSize() const { return ViewSize; }
+        bool WasLensApplied() const
+        {
+            return !Lens.IsSet()
+                || (IsLensMeasured() && PinWrightCaptureShots::LensMatches(Lens, MeasuredLens, ViewSize.X, ViewSize.Y));
+        }
 
         // The view was built from the requested pose: 0.1 cm and 0.01 degree tolerances.
         bool WasAimApplied() const
@@ -219,6 +262,7 @@ namespace
         float Ev100 = 0.0f;
         TOptional<FVector> AimLocation;
         TOptional<FRotator> AimRotation;
+        PinWrightCaptureShots::FLensRequest Lens;
         bool bObserved = false;
         bool bAllApplied = true;
         bool bFamilyApplied = false;
@@ -229,6 +273,47 @@ namespace
         float ReadbackGain = 0.0f;
         FVector ViewLocation = FVector::ZeroVector;
         FRotator ViewRotation = FRotator::ZeroRotator;
+        bool bPerspective = false;
+        PinWrightCaptureShots::FMeasuredLens MeasuredLens;
+        FIntPoint ViewSize = FIntPoint::ZeroValue;
+    };
+
+    // ui:false. Turns off bShowHUD on every local player's AHUD in World and restores exactly the
+    // ones it turned off.
+    class FScopedHudHide
+    {
+    public:
+        FScopedHudHide(UWorld* World, bool bHide)
+        {
+            if (!bHide || !World)
+            {
+                return;
+            }
+            for (FConstPlayerControllerIterator It = World->GetPlayerControllerIterator(); It; ++It)
+            {
+                APlayerController* PC = It->Get();
+                AHUD* Hud = PC && PC->IsLocalController() ? PC->GetHUD() : nullptr;
+                if (Hud && Hud->bShowHUD)
+                {
+                    Hud->bShowHUD = false;
+                    Hidden.Add(Hud);
+                }
+            }
+        }
+        ~FScopedHudHide()
+        {
+            for (const TWeakObjectPtr<AHUD>& Hud : Hidden)
+            {
+                if (Hud.IsValid())
+                {
+                    Hud->bShowHUD = true;
+                }
+            }
+        }
+        int32 Num() const { return Hidden.Num(); }
+
+    private:
+        TArray<TWeakObjectPtr<AHUD>> Hidden;
     };
 
     class FScopedGameViewportSize
@@ -628,12 +713,15 @@ namespace
 
         TSharedPtr<FGameViewportExposureViewExtension, ESPMode::ThreadSafe> ExposureScope;
         const bool bAimRequested = CaptureOptions.AimLocation.IsSet() || CaptureOptions.AimRotation.IsSet();
-        if (CaptureOptions.bPinExposure || CaptureOptions.bObserveExposure || bAimRequested)
+        const bool bLensRequested = CaptureOptions.Lens.IsSet();
+        if (CaptureOptions.bPinExposure || CaptureOptions.bObserveExposure || bAimRequested || bLensRequested)
         {
             ExposureScope = FSceneViewExtensions::NewExtension<FGameViewportExposureViewExtension>(
                 Viewport, CaptureOptions.bPinExposure, CaptureOptions.ExposureEv100,
-                CaptureOptions.AimLocation, CaptureOptions.AimRotation);
+                CaptureOptions.AimLocation, CaptureOptions.AimRotation, CaptureOptions.Lens);
         }
+        // Declared before SizeScope, so the HUDs come back only after the viewport restore.
+        FScopedHudHide HudHide(GameViewportClient->GetWorld(), CaptureOptions.bHideUi);
 
         FScopedGameViewportSize SizeScope(SceneViewport, CaptureOptions.OutputSize);
         // Declared after SizeScope so it runs first: on every exit path the extension is released
@@ -656,20 +744,24 @@ namespace
         TArray<FColor> Bitmap;
         bool bUsedNativeBackBuffer = false;
         TArray<FString> OmittedWidgets;
-        if (bFixedSizeRequested)
+        if (bFixedSizeRequested || CaptureOptions.bHideUi)
         {
             // SetFixedViewportSize has already drawn once. Draw again after the resize notification
-            // so the scene view and every resize-aware HUD have observed the requested extent.
+            // so the scene view and every resize-aware HUD have observed the requested extent. With
+            // ui:false this is also the draw the hidden HUDs and the lens apply to.
             Viewport->Draw();
-            if (!Viewport->ReadPixels(Bitmap)
-                || Bitmap.Num() < CaptureOptions.OutputSize.X * CaptureOptions.OutputSize.Y)
+            const FIntPoint ReadSize = bFixedSizeRequested ? CaptureOptions.OutputSize : Viewport->GetSizeXY();
+            if (!Viewport->ReadPixels(Bitmap) || ReadSize.X <= 0 || ReadSize.Y <= 0
+                || Bitmap.Num() < ReadSize.X * ReadSize.Y)
             {
                 OutErrorCode = TEXT("CAPTURE_FAILED");
                 return false;
             }
-            OutWidth = CaptureOptions.OutputSize.X;
-            OutHeight = CaptureOptions.OutputSize.Y;
-
+            OutWidth = ReadSize.X;
+            OutHeight = ReadSize.Y;
+        }
+        if (bFixedSizeRequested && !CaptureOptions.bHideUi)
+        {
             if (!FSlateApplication::IsInitialized())
             {
                 OutErrorCode = ErrorCodes::ERR_FIXED_SIZE_CAPTURE_UNAVAILABLE;
@@ -707,7 +799,7 @@ namespace
                 return false;
             }
         }
-        else
+        else if (!bFixedSizeRequested && !CaptureOptions.bHideUi)
         {
             if (ExposureScope.IsValid())
             {
@@ -763,9 +855,13 @@ namespace
             : 0;
         const bool bViewObserved = ExposureScope.IsValid() && ExposureScope->WasObserved();
         const bool bAimApplied = bAimRequested && ExposureScope.IsValid() && ExposureScope->WasAimApplied();
+        const bool bLensApplied = bLensRequested && ExposureScope.IsValid() && ExposureScope->WasLensApplied();
         FGameViewportCaptureMetadata Metadata;
         if (bViewObserved)
         {
+            Metadata.bLensMeasured = ExposureScope->IsLensMeasured();
+            Metadata.MeasuredLens = ExposureScope->GetMeasuredLens();
+            Metadata.ViewSize = ExposureScope->GetViewSize();
             Metadata.bFamilyExposureFixed = ExposureScope->IsFamilyFixed();
             Metadata.FamilyFixedEv100 = ExposureScope->GetFamilyFixedEv100();
             Metadata.ReadbackExposureGain = ExposureScope->GetReadbackGain();
@@ -786,7 +882,7 @@ namespace
             OutErrorCode = ErrorCodes::ERR_EXPOSURE_PIN_FAILED;
             return false;
         }
-        if (bAimRequested && !bAimApplied)
+        if ((bAimRequested && !bAimApplied) || (bLensRequested && !bLensApplied))
         {
             // No frame from the live camera passed off as the aimed one.
             OutErrorCode = ErrorCodes::ERR_CAPTURE_CAMERA_NOT_APPLIED;
@@ -795,10 +891,13 @@ namespace
 
         Metadata.bAimRequested = bAimRequested;
         Metadata.bAimApplied = bAimApplied;
+        Metadata.bLensApplied = bLensApplied;
+        Metadata.bUiHidden = CaptureOptions.bHideUi;
+        Metadata.HudsHidden = HudHide.Num();
         Metadata.OriginalViewportSize = SizeScope.GetOriginalSize();
         Metadata.bViewportWasFixed = SizeScope.WasOriginallyFixed();
         Metadata.bViewportRestored = bViewportRestored;
-        Metadata.bUsedOffscreenComposite = bFixedSizeRequested;
+        Metadata.bUsedOffscreenComposite = bFixedSizeRequested && !CaptureOptions.bHideUi;
         Metadata.bUsedNativeBackBuffer = bUsedNativeBackBuffer;
         Metadata.DpiScale = GetDefault<UUserInterfaceSettings>()->GetDPIScaleBasedOnSize(
             FIntPoint(OutWidth, OutHeight));

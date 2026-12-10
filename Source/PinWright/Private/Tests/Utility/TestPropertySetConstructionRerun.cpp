@@ -196,6 +196,94 @@ bool FPropertySetActorTargetRerunsConstructionScriptTest::RunTest(const FString&
     return true;
 }
 
+// Gap audit 2026-12, gap 13: actor.set_blueprint_variables wrote instance variables without
+// rerunning construction, so a Blueprint that builds its look there (a sky actor) did not refresh.
+// It now reruns once by default on an editor-world actor, and rerunConstruction:false keeps the
+// old behaviour. The SCS probe component is the observable: a rerun destroys and rebuilds it.
+namespace TestSetBlueprintVariablesRerunHelpers
+{
+    bool SetLifeSpan(FAutomationTestBase& Test, AActor* Actor, TOptional<bool> Rerun,
+        bool& bOutConstructionRerun)
+    {
+        TSharedPtr<FJsonObject> Variables = MakeShared<FJsonObject>();
+        Variables->SetNumberField(TEXT("InitialLifeSpan"), 7.0);
+        TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+        Payload->SetStringField(TEXT("actorName"), Actor->GetPathName());
+        Payload->SetObjectField(TEXT("variables"), Variables);
+        if (Rerun.IsSet())
+        {
+            Payload->SetBoolField(TEXT("rerunConstruction"), Rerun.GetValue());
+        }
+        FTestResponseCapture Capture;
+        Test.TestTrue(TEXT("actor.set_blueprint_variables is registered"),
+            InvokeHandlerWithCapture(TEXT("actor.set_blueprint_variables"), Payload, Capture));
+        Test.TestTrue(*FString::Printf(TEXT("set_blueprint_variables succeeded (%s %s)"),
+            *Capture.ErrorCode, *Capture.Message), Capture.bSuccess);
+        bOutConstructionRerun = false;
+        return Capture.bSuccess && Capture.Result.IsValid()
+            && Test.TestTrue(TEXT("response carries constructionRerun"),
+                Capture.Result->TryGetBoolField(TEXT("constructionRerun"), bOutConstructionRerun));
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSetBlueprintVariablesRerunsConstructionTest,
+    "PinWright.actor.set_blueprint_variables.RerunsConstructionByDefaultInTheEditor",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FSetBlueprintVariablesRerunsConstructionTest::RunTest(const FString& Parameters)
+{
+    using namespace TestPropertySetConstructionRerunHelpers;
+    using namespace TestSetBlueprintVariablesRerunHelpers;
+
+    UWorld* World = GEditor ? GEditor->GetEditorWorldContext().World() : nullptr;
+    if (!World)
+    {
+        PinWrightTestSkip::SkipAssertions(*this, TEXT("no-editor-world"),
+            TEXT("No editor world available; skipping set_blueprint_variables construction-rerun test."));
+        return true;
+    }
+    const FString BPPath = FString::Printf(
+        TEXT("/Game/PinWrightTests/__PW_GatewayTests/BP_SetVarsRerun_%s"),
+        *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+    ON_SCOPE_EXIT { DiscardBlueprint(BPPath); };
+    FScopedEditorWorldActorGuard WorldGuard;
+
+    UBlueprint* Blueprint = CreateScsBlueprint(BPPath);
+    if (!TestTrue(TEXT("fixture Blueprint with one SCS component"), Blueprint && Blueprint->GeneratedClass))
+    {
+        return false;
+    }
+    AActor* Actor = World->SpawnActor<AActor>(Blueprint->GeneratedClass, FTransform::Identity);
+    USceneComponent* Before = Actor ? FindProbe(Actor) : nullptr;
+    if (!TestNotNull(TEXT("fixture actor with its SCS probe"), Before))
+    {
+        return false;
+    }
+    const TWeakObjectPtr<USceneComponent> BeforeWeak(Before);
+
+    // rerunConstruction:false writes the variable and leaves construction alone.
+    bool bConstructionRerun = true;
+    if (!SetLifeSpan(*this, Actor, TOptional<bool>(false), bConstructionRerun))
+    {
+        return false;
+    }
+    TestEqual(TEXT("the write landed"), Actor->InitialLifeSpan, 7.0f);
+    TestFalse(TEXT("constructionRerun is false when not requested"), bConstructionRerun);
+    TestTrue(TEXT("no rerun: the construction-built component survives"),
+        BeforeWeak.IsValid() && FindProbe(Actor) == Before);
+
+    // The default on an editor-world actor reruns construction once.
+    if (!SetLifeSpan(*this, Actor, TOptional<bool>(), bConstructionRerun))
+    {
+        return false;
+    }
+    TestTrue(TEXT("constructionRerun is true by default in the editor"), bConstructionRerun);
+    TestFalse(TEXT("the rerun destroyed the pre-write construction-built component"), BeforeWeak.IsValid());
+    TestNotNull(TEXT("construction rebuilt the probe component"), FindProbe(Actor));
+    TestEqual(TEXT("the instance value survives its own construction rerun"), Actor->InitialLifeSpan, 7.0f);
+    return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPropertySetConstructionRerunDocTest,
     "PinWright.infra.wiki_handler.MethodPage.PropertySetConstructionRerun",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)

@@ -5,8 +5,9 @@
 // The capture verbs write one PNG per view (render.capture_asset_preview views:'sides',
 // camera.orbit_shots), which is the right unit for measuring and the wrong one for looking: a
 // reviewer reads four or six files to judge one model. This joins them into one picture. Cells are
-// the largest input's size, inputs are centred unscaled, and each cell's pixel rectangle is
-// reported so a mark found on the sheet maps back to its source file.
+// the largest (scaled) input's size, inputs are centred, and each cell's pixel rectangle is
+// reported so a mark found on the sheet maps back to its source file. Inputs are scaled down only
+// when asked (maxCellEdge) or when the sheet would pass the pixel ceiling, and the scale is reported.
 
 #include "Handlers/HandlerContext.h"
 #include "Handlers/HandlerRegistration.h"
@@ -35,6 +36,10 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
             "Cells per row. Defaults to ceil(sqrt(N)): 4 images make a 2x2 sheet, 6 make 3x2."),
         RPC_PARAM_DEF("labels", "boolean",
             "Draw each cell's label (its `label`, else the file's base name) in the cell's top-left corner.", "true"),
+        RPC_PARAM_OPT("maxCellEdge", "integer",
+            "Downscale each input (aspect kept, never upscaled) so its long edge is at most this many pixels, right after it is decoded. Omitted: inputs keep their size. Either way, a sheet that would pass the 8192x8192-pixel ceiling is shrunk uniformly to fit instead of refused; cells[].scale reports the factor applied to each input."),
+        RPC_PARAM_OPT("title", "string",
+            "Text drawn in a band above the grid (the band adds height; cells[].y already includes it). Omitted: no band."),
         RPC_PARAM_OPT("outputPath", "filepath",
             "Where to write the sheet PNG; an existing file is replaced. Defaults to <ProjectSaved>/PinWright/image/sheets/<first input's base name>_sheet.png.")
     ))
@@ -49,9 +54,33 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
         return true;
     }
 
+    const TOptional<int32> MaxCellEdge = Ctx.GetIntOr(TEXT("maxCellEdge"));
+    if (!MaxCellEdge.IsSet() && Ctx.GetRawPayload().IsValid() && Ctx.GetRawPayload()->HasField(TEXT("maxCellEdge")))
+    {
+        return true; // GetIntOr already refused a non-integer.
+    }
+    if (MaxCellEdge.IsSet() && MaxCellEdge.GetValue() < 16)
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, TEXT("'maxCellEdge' must be a whole number of at least 16."));
+        return true;
+    }
+    // Scale one input by Factor (< 1), keeping at least one pixel per axis.
+    const auto ScaleBitmap = [](FBitmap& Bitmap, double Factor, FString& OutErr)
+    {
+        FBitmap Scaled;
+        if (!ResizeBitmap(Bitmap, FMath::Max(1, FMath::FloorToInt32(Bitmap.Width * Factor)),
+                FMath::Max(1, FMath::FloorToInt32(Bitmap.Height * Factor)), Scaled, OutErr))
+        {
+            return false;
+        }
+        Bitmap = MoveTemp(Scaled);
+        return true;
+    };
+
     TArray<FBitmap> Bitmaps;
     TArray<FString> Paths;
     TArray<FString> Labels;
+    TArray<FIntPoint> SourceSizes;
     int32 CellWidth = 0;
     int32 CellHeight = 0;
     for (const TSharedPtr<FJsonValue>& Input : *Inputs)
@@ -84,6 +113,19 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
             Ctx.SendError(ErrCode, ErrMsg);
             return true;
         }
+        SourceSizes.Add(FIntPoint(Bitmap.Width, Bitmap.Height));
+        // Scaled as soon as it is decoded, so a long list of large captures never holds every
+        // full-size decode at once.
+        const int32 LongEdge = FMath::Max(Bitmap.Width, Bitmap.Height);
+        if (MaxCellEdge.IsSet() && LongEdge > MaxCellEdge.GetValue())
+        {
+            FString ScaleErr;
+            if (!ScaleBitmap(Bitmap, static_cast<double>(MaxCellEdge.GetValue()) / LongEdge, ScaleErr))
+            {
+                Ctx.SendError(ErrorCodes::ERR_DECODE_FAILED, ScaleErr);
+                return true;
+            }
+        }
         Paths.Add(Path);
         Labels.Add(Label.IsEmpty() ? FPaths::GetBaseFilename(Path) : Label);
         CellWidth = FMath::Max(CellWidth, Bitmap.Width);
@@ -94,21 +136,61 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
     const int32 Columns = FMath::Clamp(
         Ctx.GetInt(TEXT("columns"), FMath::CeilToInt(FMath::Sqrt(static_cast<double>(Count)))), 1, Count);
     const int32 Rows = FMath::DivideAndRoundUp(Count, Columns);
-    const int64 SheetPixels = static_cast<int64>(CellWidth) * Columns * static_cast<int64>(CellHeight) * Rows;
-    if (SheetPixels > PwContactSheetMaxPixels)
+
+    const FString Title = Ctx.GetString(TEXT("title"));
+    PinWrightBitmapPaint::FLabelStyle TitleStyle;
+    const int32 TitleBand = Title.IsEmpty()
+        ? 0
+        : PinWrightBitmapPaint::MeasureLabelTextHeight(TitleStyle.Scale) + 2 * TitleStyle.PlatePaddingPx + 8;
+
+    // Over the ceiling: shrink every input by one factor so the sheet fits, instead of refusing.
+    // The band does not scale, so the factor is retried down until the sheet fits.
+    double FitScale = 1.0;
+    const auto SheetPixelsAt = [&](double Scale)
     {
-        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, FString::Printf(
-            TEXT("A %dx%d sheet of %dx%d cells is %lld pixels, over the %lld-pixel ceiling. Capture smaller views or split the sheet."),
-            Columns, Rows, CellWidth, CellHeight, SheetPixels, PwContactSheetMaxPixels));
-        return true;
+        return static_cast<int64>(FMath::Max(1, FMath::FloorToInt32(CellWidth * Scale))) * Columns
+            * (static_cast<int64>(FMath::Max(1, FMath::FloorToInt32(CellHeight * Scale))) * Rows + TitleBand);
+    };
+    if (SheetPixelsAt(1.0) > PwContactSheetMaxPixels)
+    {
+        FitScale = FMath::Sqrt(static_cast<double>(PwContactSheetMaxPixels) / SheetPixelsAt(1.0));
+        while (FitScale > 0.0 && SheetPixelsAt(FitScale) > PwContactSheetMaxPixels)
+        {
+            FitScale *= 0.99;
+        }
+        if (FitScale * FMath::Min(CellWidth, CellHeight) < 1.0)
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, FString::Printf(
+                TEXT("A %dx%d sheet cannot fit the %lld-pixel ceiling even at one pixel per cell. Split the sheet."),
+                Columns, Rows, PwContactSheetMaxPixels));
+            return true;
+        }
+        CellWidth = 0;
+        CellHeight = 0;
+        for (FBitmap& Bitmap : Bitmaps)
+        {
+            FString ScaleErr;
+            if (!ScaleBitmap(Bitmap, FitScale, ScaleErr))
+            {
+                Ctx.SendError(ErrorCodes::ERR_DECODE_FAILED, ScaleErr);
+                return true;
+            }
+            CellWidth = FMath::Max(CellWidth, Bitmap.Width);
+            CellHeight = FMath::Max(CellHeight, Bitmap.Height);
+        }
     }
 
     FBitmap Sheet;
     FString Err;
-    if (!MakeBitmap(CellWidth * Columns, CellHeight * Rows, FColor(32, 32, 32, 255), Sheet, Err))
+    if (!MakeBitmap(CellWidth * Columns, CellHeight * Rows + TitleBand, FColor(32, 32, 32, 255), Sheet, Err))
     {
         Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, Err);
         return true;
+    }
+
+    if (TitleBand > 0)
+    {
+        PinWrightBitmapPaint::DrawLabel(Sheet.Surface(), Title, 4, 4, TitleStyle);
     }
 
     const bool bLabels = Ctx.GetBool(TEXT("labels"), true);
@@ -117,7 +199,7 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
     {
         const FBitmap& Bitmap = Bitmaps[Index];
         const int32 CellX = (Index % Columns) * CellWidth;
-        const int32 CellY = (Index / Columns) * CellHeight;
+        const int32 CellY = TitleBand + (Index / Columns) * CellHeight;
         const int32 X = CellX + (CellWidth - Bitmap.Width) / 2;
         const int32 Y = CellY + (CellHeight - Bitmap.Height) / 2;
         if (!BlitInto(Sheet, Bitmap, X, Y, Err))
@@ -139,6 +221,9 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
         Cell->SetNumberField(TEXT("y"), Y);
         Cell->SetNumberField(TEXT("width"), Bitmap.Width);
         Cell->SetNumberField(TEXT("height"), Bitmap.Height);
+        Cell->SetNumberField(TEXT("sourceWidth"), SourceSizes[Index].X);
+        Cell->SetNumberField(TEXT("sourceHeight"), SourceSizes[Index].Y);
+        Cell->SetNumberField(TEXT("scale"), static_cast<double>(Bitmap.Width) / SourceSizes[Index].X);
         Cells.Add(MakeShared<FJsonValueObject>(Cell));
     }
 
@@ -163,6 +248,8 @@ REGISTER_RPC_HANDLER("image.contact_sheet", "image",
     Result->SetNumberField(TEXT("rows"), Rows);
     Result->SetNumberField(TEXT("cellWidth"), CellWidth);
     Result->SetNumberField(TEXT("cellHeight"), CellHeight);
+    Result->SetNumberField(TEXT("titleBandHeight"), TitleBand);
+    Result->SetBoolField(TEXT("fitToCeiling"), FitScale < 1.0);
     Result->SetArrayField(TEXT("cells"), Cells);
     Ctx.SendSuccess(Result);
     return true;

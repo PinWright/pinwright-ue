@@ -22,26 +22,49 @@ The consequence for a caller: **a `performance.*` write is not sticky.** Anythin
 
 ### performance.run_benchmark
 
-**It measures frame time, and it is the only `performance.*` verb that returns a measured quantity.** It samples every frame for `duration` seconds (default 5) and completes with the measurement:
+**It measures frame cost, and it is the only `performance.*` verb that returns a measured quantity.** It runs in the editor, in PIE (the editor process measures its own frames, PIE included) and in a `-game` process started with `-PinWright` (reach it with `call`'s `instance`). After `warmupSeconds` of frame time (default 0) it samples every frame for `duration` seconds (default 5) and completes with one block per selected metric:
 
 ```json
 {
-  "requestedDurationSeconds": 5,
-  "measuredDurationSeconds": 5.014,
-  "frameCount": 312,
-  "frameTimeMs": { "min": 14.9, "p50": 16.1, "p95": 22.4, "max": 41.2, "mean": 16.07 },
-  "avgFps": 62.2,
+  "requestedDurationSeconds": 10,
+  "measuredDurationSeconds": 10.02,
+  "warmupSeconds": 3.01, "warmupFrames": 92,
+  "frameCount": 301,
+  "frameTimeMs":    { "min": 29.1, "p50": 33.2, "p95": 36.0, "p99": 41.8, "max": 52.3, "mean": 33.3 },
+  "gpuTimeMs":      { "min": 21.0, "p50": 24.4, "p95": 27.9, "p99": 30.2, "max": 33.0, "mean": 24.6 },
+  "gameThreadMs":   { "...": "same six fields" },
+  "renderThreadMs": { "...": "" },
+  "drawCalls":      { "...": "" },
+  "primitives":     { "...": "" },
+  "memoryMB":       { "...": "" },
+  "avgFps": 30.0,
+  "metrics": ["frame", "gpu", "game", "render", "rhi", "drawcalls", "primitives", "memory"],
+  "unavailableMetrics": [ { "metric": "rhi", "block": "rhiThreadMs", "reason": "no separate RHI thread runs here, ..." } ],
+  "budget": { "frameTimeMs": { "p95": 33.3 }, "gpuTimeMs": { "p95": 30 } },
+  "budgetPassed": false,
+  "budgetFailures": [ { "metric": "frameTimeMs", "stat": "p95", "limit": 33.3, "measured": 36.0 } ],
+  "csvPath": "/abs/Saved/Perf/low.csv", "csvWritten": true, "csvRows": 301,
   "statFileCaptured": false,
-  "backgroundThrottle": { "throttledFrames": 0, "backgroundFrames": 312, "guardHeldFrames": 312, "throttleCPUWhenNotForegroundFrames": 0 },
+  "backgroundThrottle": { "throttledFrames": 0, "backgroundFrames": 0, "guardHeldFrames": 301, "throttleCPUWhenNotForegroundFrames": 0 },
   "warnings": ["No .uestats file: ..."]
 }
 ```
 
+**Metrics and their sources.** `metrics` selects any of `frame` (always sampled), `gpu`, `game`, `render`, `rhi`, `drawcalls`, `primitives`, `memory`; the default is all of them. They are the values `stat unit` reads, sampled once per frame: `frameTimeMs` is the frame delta; `gpuTimeMs` is `RHIGetGPUFrameCycles` (GPU 0); `gameThreadMs`, `renderThreadMs` and `rhiThreadMs` are `GGameThreadTime`, `GRenderThreadTime` and `GRHIThreadTime` (busy time, idle excluded); `drawCalls` and `primitives` are `GNumDrawCallsRHI` and `GNumPrimitivesDrawnRHI` (GPU 0); `memoryMB` is the process's used physical memory. Thread, GPU and draw values are published when a frame is drawn, so in each frame's sample they trail the frame time by one to two frames. A frame time near `gpuTimeMs` with lower thread times is GPU-bound; near `gameThreadMs` or `renderThreadMs`, CPU-bound on that thread.
+
+**A metric that cannot be measured is never published as zeros.** A selected metric that read 0 on every sampled frame has no block; `unavailableMetrics` lists it with the reason. The usual ones: `rhi` where no separate RHI thread runs (the RHI work is then inside `renderThreadMs`), `gpu` where the RHI or driver records no GPU timestamps (or `r.GPUStatsEnabled` is 0), `game`/`render` when no viewport drew in the window. `render` and `rhi` are also withheld whenever more than one Slate window was visible during the run (the editor's Content Browser, a floating tab, a notification toast): the engine sets both once per window present, as the gap since the previous present, so the value left at frame end covers only the last window and reads a few microseconds. `stat unit` shows the same wrong number there. Close the extra windows or measure in a `-game` process. Which ones Vulkan on Linux publishes is measured per host, not assumed: read `unavailableMetrics` on the first run.
+
+**Percentiles are nearest-rank, no interpolation** — every `min`/`p50`/`p95`/`p99`/`max` is a sample that was actually observed. Read the tail rather than `mean`: a stalling frame can only add time, so the mean hides exactly the spikes worth benchmarking for.
+
+**`budget` is checked by the verb.** Give upper limits per result block and statistic, `{"frameTimeMs": {"p95": 33.3}, "gpuTimeMs": {"p99": 40}, "drawCalls": {"max": 2000}}`; a limit passes when the measured value is at or below it. The result carries `budgetPassed` and `budgetFailures` (`measured` over `limit`, or `reason: "unmeasured"` for a block in `unavailableMetrics`: a budget never passes on missing data). A budget block whose metric `metrics` does not select, an unknown block or statistic, or a non-number limit is refused up front with `INVALID_ARGUMENT`, as is an unknown metric name or a negative `warmupSeconds`.
+
+**`csvPath` writes one row per sampled frame** (`frame` index plus one column per selected block, warmup frames excluded), project-relative or absolute. The result reports the absolute `csvPath`, `csvWritten` and `csvRows`; a write that fails is `csvWritten: false` with a warning, and the summary still stands.
+
+**For a target-hardware check** set the quality first (`performance.set_scalability` with its default `persist: false`, so the shared editor is not left at that level after a restart), then measure with a warmup so streaming and shader compiles settle: `{"duration": 30, "warmupSeconds": 5, "budget": {"frameTimeMs": {"p95": 33.3}}, "csvPath": "Saved/Perf/run.csv"}` for a 30 fps target. Restore the level with `previousLevel` from the `set_scalability` response.
+
 **Async.** The call returns a ticket; poll `system.job_status` with it, or send `_meta.progressToken` plus `Accept: text/event-stream` to block and stream. The measurement is on the ticket's result, not on the immediate response.
 
-**Requested and measured are separate numbers.** Whole frames are sampled, so the window closes on the first frame that carries `measuredDurationSeconds` past `requestedDurationSeconds` and overruns it by up to one frame. `frameCount`, `avgFps` and `frameTimeMs` all describe the **measured** window. A `warnings` entry appears when the two differ by more than 10%.
-
-**Percentiles are nearest-rank, no interpolation** — every number in `frameTimeMs` is the duration of a frame that was actually observed. Read `p50`/`p95` rather than `mean`: a stalling frame can only add time, so the mean hides exactly the spikes worth benchmarking for.
+**Requested and measured are separate numbers.** Whole frames are sampled, so the window closes on the first frame that carries `measuredDurationSeconds` past `requestedDurationSeconds` and overruns it by up to one frame. `frameCount`, `avgFps` and every metric block describe the **measured** window. A `warnings` entry appears when the two differ by more than 10%.
 
 **It never succeeds without numbers.** If no frame time could be observed the job **fails** with `FRAME_TIME_NOT_MEASURED`. It used to complete a successful job whose whole payload was `{captured:false}`; that shape is gone, and the regression test `PinWright.performance.run_benchmark.ReportsMeasurementOrFails` keeps it gone. A non-positive `duration` is refused up front with `INVALID_ARGUMENT`.
 
@@ -52,6 +75,12 @@ The consequence for a caller: **a `performance.*` write is not sticky.** Anythin
 **There is no `type` parameter.** It was declared, defaulted to `"all"`, read by nothing and validated by nothing — it advertised benchmark modes this verb has never had. Sending it now returns `UNKNOWN_PARAMS`.
 
 **Its two siblings are not fixable the same way.** `performance.start_profiling` / `performance.stop_profiling` exist only to drive that legacy capture, so on UE 5.8 they correctly refuse with `NOT_SUPPORTED` rather than reporting a capture that cannot happen.
+
+### performance.set_scalability
+
+**Session only by default.** `persist` defaults to `false`: the `sg.*` levels apply to the running editor or game (the console-variable sinks run before the call returns, so cached render settings follow at once) and nothing is written to an ini. A low-quality perf run therefore cannot leave a shared editor at that level after its next restart. `persist: true` also saves the levels where the engine loads them at startup: the editor's `EditorSettings` ini (editor and PIE), or `GameUserSettings` in a game process; the response names it as `persistedTo`. `persisted` says which happened.
+
+**Restore with `previousLevel`.** The response carries the single quality level the session had before the call (`-1` when the groups were mixed), so a measurement run ends with `set_scalability {level: previousLevel}`.
 
 ### performance.apply_baseline_settings
 

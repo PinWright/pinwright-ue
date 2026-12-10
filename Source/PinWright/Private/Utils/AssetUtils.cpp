@@ -17,6 +17,7 @@
 #include "HAL/PlatformTime.h"
 #include "Compat/EngineVersionCompat.h"
 #include "Misc/PackageName.h"
+#include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
 #include "UObject/UnrealType.h"
 
@@ -30,6 +31,7 @@
 #include "UObject/UObjectIterator.h"
 #include "RenderingThread.h"
 #include "Engine/Blueprint.h"
+#include "Engine/World.h"
 
 #if __has_include("EditorAssetLibrary.h")
 #include "EditorAssetLibrary.h"
@@ -451,9 +453,17 @@ bool SaveAssetToDiskReportingPresence(UObject* Asset, bool bForce,
     // TryConvert, not LongPackageNameToFilename: the latter is UE_LOG(Fatal) when the
     // package has no registered mount root, so a transient/unmounted asset used to be
     // an editor kill rather than a false report.
+    //
+    // The extension follows the engine's own choice (FileHelpers InternalSavePackage: a package
+    // holding a UWorld is written as .umap). Probing .uasset for a level made every save of a
+    // never-saved map (an in-memory level duplicate) read sizeAfter=-1 and report failed while
+    // the .umap had been written. Absolute so the logged path is the stat'ed file.
+    const bool bIsMapPackage = Package->ContainsMap() || UWorld::FindWorldInPackage(Package);
     FString PackageFilename;
     const bool bHasFilename = FPackageName::TryConvertLongPackageNameToFilename(
-        PackageName, PackageFilename, FPackageName::GetAssetPackageExtension());
+        PackageName, PackageFilename,
+        bIsMapPackage ? FPackageName::GetMapPackageExtension() : FPackageName::GetAssetPackageExtension());
+    PackageFilename = FPaths::ConvertRelativePathToFull(PackageFilename);
     if (!bHasFilename)
     {
         // No registered mount root: there is no filename to write and no flush that could ever

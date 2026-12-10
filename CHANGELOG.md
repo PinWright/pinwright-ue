@@ -76,6 +76,89 @@
   with `UNSAVED_CHANGES` over packages the editor dirties by itself: engine content (`/Engine/...`,
   such as the `/Engine/Maps/Entry` startup map an offscreen Linux editor dirtied). Their dirty flags are cleared on exit, so `save: true` never writes engine content,
   and they are listed as `ignoredDirtyPackages`. Project and plugin packages and untitled `/Temp/` maps still refuse.
+- Added: `performance.run_benchmark` reports more than frame time. `metrics` selects GPU, game-,
+  render- and RHI-thread time, draw calls, primitives and process memory (default all), each a
+  `{min, p50, p95, p99, max, mean}` block; `p99` is added to `frameTimeMs` too. A metric that read 0
+  on every frame (no GPU timestamps, no separate RHI thread) is listed in `unavailableMetrics` with
+  the reason instead of being published as zeros. So are render- and RHI-thread time while more than
+  one Slate window is visible: the engine sets them per window present, so they read a few
+  microseconds there. New `warmupSeconds`, `csvPath` (one row per
+  frame) and `budget` (`{"frameTimeMs": {"p95": 33.3}}`), which returns `budgetPassed` and
+  `budgetFailures`; an unmeasured metric fails its budget. Works in the editor, PIE and `-game`.
+- Changed: `performance.set_scalability` no longer writes the levels to an ini by default, so a
+  low-quality perf run no longer leaves a shared editor at that level after a restart. `persist:
+  true` saves them where the engine loads them at startup (the editor's `EditorSettings` ini, or
+  `GameUserSettings` in a game; it used to write `Editor.ini`, which the editor never reads them
+  from). The response adds `persisted`, `persistedTo` and `previousLevel` for restoring.
+- Added: `environment.control.set_sun_position` aims a directional light from a compass azimuth
+  and elevation, from the light's own yaw, or from a UTC date-time with latitude and longitude
+  (NOAA solar position). `northYawDeg` sets which world yaw is north (default +X). `actorName`
+  targets a `DirectionalLight` or the `DirectionalLightComponent` of any actor.
+- Added: `actor.set_blueprint_variables` reruns the construction script once after the writes on
+  an editor-world actor (`rerunConstruction`, default true there; refused in PIE and game worlds),
+  so a Blueprint that builds its look in its construction script, such as a sky actor, refreshes.
+  The response reports `constructionRerun`.
+- Added: `editor_run_tests` and `editor_instance_start` (CLI `start --display`) take `display`
+  (`xvfb` or `xephyr`, mode `visible`, Linux), running the editor on a private X server like
+  `editor_start`, so input tests own the pointer while another client holds a grab on the desktop.
+- Added: `editor.screenshot` takes a lens on the game/PIE viewport. `fov` and `fovAxis`
+  (`horizontal`, `vertical` or `major`) set the field of view. `principalPoint {cx, cy}` moves the
+  optical axis off centre with an off-axis projection, with no crop or resample. The lens is
+  written into the drawn view's projection, so the camera's aspect-axis constraint cannot change
+  it, and the response's `lens` block reports the measured `hfovDeg`, `vfovDeg` and principal
+  point. A miss fails with `CAPTURE_CAMERA_NOT_APPLIED`. `ui: false` leaves the game UI and HUD
+  out of the shot and restores them after it (`captureMode: "sceneOnlyUiHidden"`).
+- Added: `shots[]` on `editor.screenshot` (game/PIE) and `render.capture_open_level`. Each shot
+  is one ordinary capture. Its pose is given as `location`/`rotation`, `eye` + `target`, or
+  `matrixWorld` + `convention` (`blender` or `ue`). `outputFolder` puts the set in its own folder,
+  and `maxShots` uses the shared shot budget. Every shot is attempted, and the response reports
+  `shots[]` and `failedCount`.
+- Added: `image.contact_sheet` takes `maxCellEdge`, which downscales inputs, and `title`, which
+  draws a heading band. A sheet past 8192x8192 pixels is now shrunk to fit instead of refused
+  (`fitToCeiling`, per-cell `scale`). `image.compare` takes `resizeBToA`, which resamples B to A's
+  size instead of refusing with `IMAGE_SIZE_MISMATCH`, and `overlay {alpha}`, which also writes a
+  blend of B over A.
+- Added: `landscape.create` imports a heightmap through the Landscape Editor's importer. It takes
+  `heightmapPath` (16-bit PNG or `.r16`), `scale`, `rotation`, `layers[{name, maskPath,
+  layerInfoPath}]` weight masks bound to existing layer infos, and `alphamapType`. The image picks
+  the component layout by exact fit only. A size no layout covers is refused with
+  `LANDSCAPE_IMPORT_UNFITTABLE` (with `nearestSizes`). A size that conflicts with the caller's fixed
+  fields is refused with `LANDSCAPE_IMPORT_SIZE_MISMATCH` (with `validLayouts`). Heights and layer
+  weights are read back in the response.
+- Fixed: `landscape.edit` `operation: "set"` with the wrong number of `heightData` samples filled
+  the region with `heightData[0]` and reported success. It now refuses with
+  `HEIGHT_DATA_SIZE_MISMATCH` and writes nothing. Non-integer or out-of-range samples are refused
+  instead of being dropped. Added `heightmapPath` for writing an image into a region.
+- Added: `foliage.add_instances` `replace` clears the type's instances in the same transaction, so
+  a re-run scatter does not stack. `foliage.add_type` takes `cullDistance`, `collisionProfile` and
+  `castShadow`, and reads them back.
+- Added: `actor.spawn_batch` takes a per-entry `meshPath` and `tags`, and `replaceFolder`, which
+  replaces a folder's contents only after validation passes. The per-call cap rises from 512 to
+  5000.
+- Added: `asset.check_closure` walks the cooked hard-reference closure of a set of assets. It
+  reports `denied`, `outside` and `missing` packages against caller-given roots, and whether each
+  input has a cook rule (`cookRuleCovered`).
+- Fixed: MGIR decompiled `LandscapeLayerBlend.Layers` with each layer's pin as a reference into the
+  source material. The pins are now written only as named pins (`Layer <name>`, `Height <name>`).
+  Pin names that contain grammar characters are written quoted, and the parser accepts quoted or
+  backtick pin names.
+- Added: pwmodel `sweep uv_world=true` writes world-scaled UVs: V is metres of arc length from the
+  first path frame and U is metres around the profile. The default keeps the normalised UVs.
+- Fixed: `material.compile_mgir` retries a save that was attempted and did not land (up to 3 tries,
+  short backoff) before `MGIR_SAVE_FAILED`, and reports `saveAttempts`.
+- Added: pwmodel `sweep closed=true` sweeps the path as a loop with a welded seam (one watertight
+  component, no caps), and works with `uv_world` (V reaches the circumference in metres).
+- Fixed: `asset.save` reported `saveState:"failed"` ("NOT durable", `sizeAfter=-1`) for a level
+  it had just written, such as a never-saved in-memory duplicate of a map: the presence probe
+  stat'ed `.uasset`. It now stats `.umap` for a package that holds a `UWorld`, as an absolute path.
+- Fixed: `asset.delete` (and `level.delete`, `animation.cleanup`) left an unloaded level's `.umap`
+  on disk with `memoryDiskDivergence` and no holder named, on every retry. When the engine reports
+  the delete but keeps the file and the package has left memory, the verb now removes the file
+  (`orphanFileRemoved`); it keeps it when the package is loaded, was dirty or source control is on,
+  and says why in `orphanFileKeptReason`.
+- Fixed: `asset.delete {force: true}` on the current editor world swapped to a new map and dropped
+  that world's unsaved changes. A loaded level whose level set is dirty is now refused with
+  `UNSAVED_CHANGES` and `dirtyPackages` (also by `level.delete`); `discard: true` deletes anyway.
 
 ## 1.1.0
 

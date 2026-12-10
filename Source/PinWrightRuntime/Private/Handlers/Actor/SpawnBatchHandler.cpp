@@ -19,6 +19,8 @@
 #include "Utils/ClassUtils.h"
 #include "Utils/JsonUtils.h"
 #include "Utils/AssetResolveUtils.h"
+#include "Utils/GuardedLoad.h"
+#include "EngineUtils.h"
 #include "Dom/JsonObject.h"
 
 #if WITH_EDITOR
@@ -37,14 +39,15 @@
 #include "GameFramework/Actor.h"
 
 // ---- actor.spawn_batch ----
-REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many actors in one call, one per entry in transforms[]. The source is exactly one of: shape (a /Engine/BasicShapes primitive), meshPath (static or skeletal mesh), classPath (UClass or Blueprint), or sourceActor (an existing actor to duplicate). Optionally assigns every spawned actor to a World Outliner folder. Capped at 512 per call. Entries that produce no actor are reported in skipped[] ({index, reason}, capped) with the true total in skippedCount - they are never dropped silently.",
+REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many actors in one call, one per entry in transforms[]. The source is exactly one of: shape (a /Engine/BasicShapes primitive), meshPath (static or skeletal mesh), classPath (UClass or Blueprint), or sourceActor (an existing actor to duplicate). Optionally assigns every spawned actor to a World Outliner folder, and with replaceFolder first deletes what that folder held so a re-run replaces instead of stacking. Per-entry meshPath and tags let one call place a mixed scatter. Capped at 5000 per call. Entries that produce no actor are reported in skipped[] ({index, reason}, capped) with the true total in skippedCount - they are never dropped silently.",
     RPC_PARAMS(
         RPC_PARAM_OPT("shape", "string", "Source: /Engine/BasicShapes primitive (CUBE/SPHERE/CYLINDER/CONE/PLANE, case-insensitive). Mutually exclusive with meshPath/classPath/sourceActor."),
         RPC_PARAM_OPT("meshPath", "path", "Source: static or skeletal mesh asset path (e.g. /Game/Meshes/SM_Wall). Mutually exclusive with the other sources."),
         RPC_PARAM_OPT("classPath", "classref", "Source: UClass name, /Script path, or BP asset path to instance. Mutually exclusive with the other sources."),
         RPC_PARAM_OPT("sourceActor", "string", "Source: display label/name of an existing actor to duplicate for every transform. Mutually exclusive with the other sources."),
-        RPC_PARAM_REQ("transforms", "array", "Placements, one spawned actor each: [{location:{x,y,z}, rotation?:{pitch,yaw,roll}, scale?:{x,y,z}, name?:string, materialPath?:string, materialPaths?:string[]}]. Required, non-empty, capped at 512. Missing rotation/scale default to identity/(1,1,1); a missing location defaults to the world origin; missing name auto-labels '<base>_<i>'; missing materialPath/materialPaths inherits the batch-level default. An entry that is not a JSON object, or whose spawn fails, is reported in the response's skipped[] array."),
+        RPC_PARAM_REQ("transforms", "array", "Placements, one spawned actor each: [{location:{x,y,z}, rotation?:{pitch,yaw,roll}, scale?:{x,y,z}, name?:string, meshPath?:string, tags?:string[], materialPath?:string, materialPaths?:string[]}]. Required, non-empty, capped at 5000. Missing rotation/scale default to identity/(1,1,1); a missing location defaults to the world origin; missing name auto-labels '<base>_<i>'; an entry meshPath (static or skeletal mesh) overrides the batch source for that entry, and when every entry carries one no batch source is needed; tags are added to the actor's Tags; missing materialPath/materialPaths inherits the batch-level default. A meshPath or tags value that does not resolve or parse refuses the whole call before anything spawns. An entry that is not a JSON object, or whose spawn fails, is reported in the response's skipped[] array."),
         RPC_PARAM_OPT("folder", "string", "World Outliner folder path assigned to every spawned actor (e.g. 'Prototype/Walls')."),
+        RPC_PARAM_OPT("replaceFolder", "boolean", "Editor only, needs folder: before spawning, delete every actor whose Outliner folder is exactly `folder` (subfolders are kept), after all validation passed. The response reports replacedCount. Refused when sourceActor itself is in that folder. Default false."),
         SpawnMaterialUtils::MaterialPathParam(),
         SpawnMaterialUtils::MaterialPathsParam()
     ))
@@ -56,7 +59,8 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
     return true;
   }
 
-  constexpr int32 MaxBatch = 512;
+  // Same ceiling as actor.add_instances: a scatter of a few thousand placements is one call.
+  constexpr int32 MaxBatch = 5000;
   if (Transforms->Num() > MaxBatch)
   {
     Ctx.SendError(TEXT("INVALID_PARAMS"),
@@ -76,10 +80,79 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
   SourceCount += MeshPath.IsEmpty() ? 0 : 1;
   SourceCount += ClassPath.IsEmpty() ? 0 : 1;
   SourceCount += SourceActorName.IsEmpty() ? 0 : 1;
-  if (SourceCount != 1)
+  // Per-entry meshPath (a mixed scatter in one call). Resolved here, once per distinct path,
+  // before anything spawns: a bad path refuses the whole call naming the entry. When every
+  // entry carries one, no batch-level source is needed.
+  TArray<UObject*> EntryMeshes;
+  EntryMeshes.Init(nullptr, Transforms->Num());
+  TArray<TArray<FName>> EntryTags;
+  EntryTags.SetNum(Transforms->Num());
+  bool bEveryEntryHasMesh = true;
+  {
+    TMap<FString, UObject*> MeshCache;
+    for (int32 i = 0; i < Transforms->Num(); ++i)
+    {
+      const TSharedPtr<FJsonObject>* EntryObj = nullptr;
+      if (!(*Transforms)[i].IsValid() || !(*Transforms)[i]->TryGetObject(EntryObj) || !EntryObj || !(*EntryObj).IsValid())
+      {
+        bEveryEntryHasMesh = false;
+        continue; // reported as a skip by the spawn loop
+      }
+      FString EntryMeshPath;
+      if ((*EntryObj)->TryGetStringField(TEXT("meshPath"), EntryMeshPath) && !EntryMeshPath.IsEmpty())
+      {
+        UObject** Cached = MeshCache.Find(EntryMeshPath);
+        UObject* Mesh = Cached ? *Cached : nullptr;
+        if (!Cached)
+        {
+          FString Refusal;
+          if (!PinWrightGuardedLoad::IsRefused(EntryMeshPath, &Refusal))
+          {
+            UObject* Loaded = ResolveAsset(EntryMeshPath, /*bLoadObject=*/true).Object;
+            Mesh = (Cast<UStaticMesh>(Loaded) || Cast<USkeletalMesh>(Loaded)) ? Loaded : nullptr;
+          }
+          MeshCache.Add(EntryMeshPath, Mesh);
+        }
+        if (!Mesh)
+        {
+          Ctx.SendError(TEXT("ASSET_LOAD_FAILED"), FString::Printf(
+              TEXT("transforms[%d].meshPath did not resolve to a static or skeletal mesh: %s. Nothing was spawned."),
+              i, *EntryMeshPath));
+          return true;
+        }
+        EntryMeshes[i] = Mesh;
+      }
+      else
+      {
+        bEveryEntryHasMesh = false;
+      }
+
+      if ((*EntryObj)->HasField(TEXT("tags")))
+      {
+        const TArray<TSharedPtr<FJsonValue>>* TagValues = nullptr;
+        if (!(*EntryObj)->TryGetArrayField(TEXT("tags"), TagValues) || !TagValues)
+        {
+          Ctx.SendError(TEXT("INVALID_PARAMS"), FString::Printf(TEXT("transforms[%d].tags must be an array of strings."), i));
+          return true;
+        }
+        for (const TSharedPtr<FJsonValue>& TagValue : *TagValues)
+        {
+          FString Tag;
+          if (!TagValue.IsValid() || !TagValue->TryGetString(Tag) || Tag.IsEmpty())
+          {
+            Ctx.SendError(TEXT("INVALID_PARAMS"), FString::Printf(TEXT("transforms[%d].tags must hold non-empty strings."), i));
+            return true;
+          }
+          EntryTags[i].AddUnique(FName(*Tag));
+        }
+      }
+    }
+  }
+
+  if (SourceCount > 1 || (SourceCount == 0 && !bEveryEntryHasMesh))
   {
     Ctx.SendError(TEXT("INVALID_PARAMS"),
-        TEXT("Provide exactly one source: shape, meshPath, classPath, or sourceActor."));
+        TEXT("Provide exactly one source: shape, meshPath, classPath, or sourceActor - or a meshPath on every transforms[] entry."));
     return true;
   }
 
@@ -166,7 +239,7 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
       BaseLabel.RemoveFromEnd(TEXT("_C"));
     }
   }
-  else // sourceActor
+  else if (!SourceActorName.IsEmpty())
   {
     SourceActor = McpActorUtils::FindActorByName(nullptr, SourceActorName);
     if (!SourceActor)
@@ -178,6 +251,31 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
   }
 
   const FString Folder = Ctx.GetString(TEXT("folder"));
+  bool bReplaceFolder = false;
+  if (const TSharedPtr<FJsonObject>& Raw = Ctx.GetRawPayload())
+  {
+    Raw->TryGetBoolField(TEXT("replaceFolder"), bReplaceFolder);
+  }
+  if (bReplaceFolder && Folder.IsEmpty())
+  {
+    Ctx.SendError(TEXT("INVALID_PARAMS"), TEXT("replaceFolder needs folder: it deletes what that Outliner folder holds."));
+    return true;
+  }
+#if !WITH_EDITOR
+  if (bReplaceFolder)
+  {
+    Ctx.SendError(TEXT("INVALID_PARAMS"), TEXT("replaceFolder is editor only: a game build has no Outliner folders."));
+    return true;
+  }
+#else
+  if (bReplaceFolder && SourceActor && SourceActor->GetFolderPath() == FName(*Folder))
+  {
+    Ctx.SendError(TEXT("INVALID_PARAMS"), FString::Printf(
+        TEXT("sourceActor '%s' is in folder '%s', which replaceFolder would delete. Move the source out or pick another folder."),
+        *SourceActorName, *Folder));
+    return true;
+  }
+#endif
 #if WITH_EDITOR
   UEditorActorSubsystem* ActorSS =
       GEditor ? GEditor->GetEditorSubsystem<UEditorActorSubsystem>() : nullptr;
@@ -244,6 +342,36 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
     }
   }
 
+  // replaceFolder: every check above passed, so the old contents go now and the batch below
+  // takes their place.
+  int32 ReplacedCount = 0;
+#if WITH_EDITOR
+  if (bReplaceFolder)
+  {
+    const FName FolderName(*Folder);
+    TArray<AActor*> ToDestroy;
+    for (TActorIterator<AActor> It(World); It; ++It)
+    {
+      if (IsValid(*It) && It->GetFolderPath() == FolderName)
+      {
+        ToDestroy.Add(*It);
+      }
+    }
+    ReplacedCount = ToDestroy.Num();
+    for (AActor* Actor : ToDestroy)
+    {
+      if (!World->IsGameWorld())
+      {
+        World->EditorDestroyActor(Actor, /*bShouldModifyLevel=*/true);
+      }
+      else
+      {
+        Actor->Destroy();
+      }
+    }
+  }
+#endif
+
   TArray<FString> MaterialWarnings;
   int32 TotalMaterialSlotsApplied = 0;
   int32 ActorsWithMaterial = 0;
@@ -289,12 +417,23 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
     const FVector Scale = ExtractVectorField(*EntryObj, TEXT("scale"), FVector::OneVector);
     FString EntryName;
     (*EntryObj)->TryGetStringField(TEXT("name"), EntryName);
-    const FString Label = EntryName.IsEmpty() ? FString::Printf(TEXT("%s_%d"), *BaseLabel, i) : EntryName;
+    UStaticMesh* const EntryStatic = Cast<UStaticMesh>(EntryMeshes[i]);
+    USkeletalMesh* const EntrySkeletal = Cast<USkeletalMesh>(EntryMeshes[i]);
+    const FString EntryBase = EntryMeshes[i] ? EntryMeshes[i]->GetName() : BaseLabel;
+    const FString Label = EntryName.IsEmpty() ? FString::Printf(TEXT("%s_%d"), *EntryBase, i) : EntryName;
 
     const FTransform Xform(Rotation, Location, Scale);
     AActor* NewActor = nullptr;
 
-    if (StaticMesh)
+    if (EntryStatic)
+    {
+      NewActor = ShapeSpawnUtils::SpawnStaticMeshActor(World, EntryStatic, Xform, Label);
+    }
+    else if (EntrySkeletal)
+    {
+      NewActor = ShapeSpawnUtils::SpawnSkeletalMeshActor(World, EntrySkeletal, Xform, Label);
+    }
+    else if (StaticMesh)
     {
       NewActor = ShapeSpawnUtils::SpawnStaticMeshActor(World, StaticMesh, Xform, Label);
     }
@@ -327,11 +466,11 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
     {
       // Distinguish the three no-actor outcomes. The subsystem-missing case in
       // particular used to silently drop EVERY entry of a sourceActor batch.
-      if (SourceActor && !bCanDuplicate)
+      if (SourceActor && !EntryMeshes[i] && !bCanDuplicate)
       {
         NoteSkipped(i, TEXT("duplicate failed: EditorActorSubsystem is unavailable"));
       }
-      else if (SourceActor)
+      else if (SourceActor && !EntryMeshes[i])
       {
         NoteSkipped(i, TEXT("DuplicateActor returned null for the source actor"));
       }
@@ -348,6 +487,10 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
       NewActor->SetFolderPath(FName(*Folder));
     }
 #endif
+    for (const FName& Tag : EntryTags[i])
+    {
+      NewActor->Tags.AddUnique(Tag);
+    }
 
     FString EntryComponentName;
     const int32 EntrySlotsApplied = SpawnMaterialUtils::Apply(
@@ -393,6 +536,10 @@ REGISTER_RPC_HANDLER("actor.spawn_batch", "actor", "Spawn or duplicate many acto
   if (!Folder.IsEmpty())
   {
     Data->SetStringField(TEXT("folder"), Folder);
+  }
+  if (bReplaceFolder)
+  {
+    Data->SetNumberField(TEXT("replacedCount"), ReplacedCount);
   }
 #endif
 

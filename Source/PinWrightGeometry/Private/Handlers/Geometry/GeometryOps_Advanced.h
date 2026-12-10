@@ -207,6 +207,17 @@ struct FSweepParams
     double ScaleEnd = 1.0;
     bool bCap = true;
 
+    // pwmodel `uv_world`: U = metres around the profile, V = metres of arc length from the first
+    // path frame (caps: 1 UV per metre). False keeps the engine's normalised UVs, so existing
+    // assets are unchanged. Nothing in the RPC path sets it.
+    bool bUVWorld = false;
+
+    // pwmodel `closed`: sweep the path as a LOOP. A last frame repeating the first (within 0.01 uu)
+    // is dropped, the engine wraps the ring and shares the seam vertices, so a closed path gives one
+    // watertight tube with no caps (bCap is ignored). With bUVWorld, V runs on to the full
+    // circumference at the seam. Needs at least 3 distinct frames. Nothing in the RPC path sets it.
+    bool bClosed = false;
+
     // Empty: the bounding-box circle described on FSweepProfile.
     FSweepProfile Profile;
 

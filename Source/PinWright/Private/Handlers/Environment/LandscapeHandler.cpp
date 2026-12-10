@@ -20,6 +20,7 @@
 #include "Runtime/Launch/Resources/Version.h"
 #include "Compat/EngineVersionCompat.h"
 #include "Utils/AssetUtils.h"
+#include "Utils/AssetResolveUtils.h"
 #include "ScopedTransaction.h"
 
 #include "Dom/JsonValue.h"
@@ -38,6 +39,9 @@
 #include "LandscapeEditorObject.h"
 #include "LandscapeEditorUtils.h"
 #include "LandscapeGrassType.h"
+// FLandscapeImportHelper: the Landscape Editor's own file importer (the New Landscape panel's
+// decode path), used by landscape.create heightmapPath / layers and landscape.edit heightmapPath.
+#include "LandscapeImportHelper.h"
 #include "LandscapeInfo.h"
 #include "LandscapeProxy.h"
 // ULandscapeSettings — the auto-created target-layer info honours GetDefaultLayerInfoObject()
@@ -53,7 +57,10 @@
 // unity builds inherit these from sibling TUs, the -StrictIncludes -DisableUnity
 // Rocket packaging build does not.
 #include "UObject/UnrealType.h"
+#include "UObject/StrongObjectPtr.h"
+#include "Utils/GuardedLoad.h"
 #include "Utils/PackageDirtyUtils.h"
+#include "Utils/PathUtils.h"
 #include "Utils/ScopedLandscapeLayerDialog.h"
 #include "Utils/RenderingAvailability.h"
 
@@ -378,8 +385,214 @@ static FString FormatLayerNameList(const TArray<FName>& Names)
   return Out;
 }
 
+// ---- File import: heightmaps and weight masks --------------------------------------------
+// Decoded through FLandscapeImportHelper, the Landscape Editor's own importer, so every format
+// the New Landscape panel reads (16-bit grayscale PNG, .r16 / .raw) reads the same here, with
+// the same warnings (an 8-bit or colour PNG imports, with a warning). One image, no tiles, no
+// Y flip: row 0 is landscape Y 0.
+struct FLandscapeFileImage
+{
+  FString Path;  // resolved absolute path
+  int32 Width = 0;
+  int32 Height = 0;
+  TArray<FString> Warnings;
+};
+
+static bool ResolveLandscapeImportFile(const FString& Requested, const TCHAR* ParamName,
+    FLandscapeFileImage& OutImage, FString& OutCode, FString& OutMessage)
+{
+  OutImage.Path = ResolveProjectFilePath(Requested);
+  if (OutImage.Path.IsEmpty() || !FPaths::FileExists(OutImage.Path)) {
+    OutCode = ErrorCodes::ERR_FILE_NOT_FOUND;
+    OutMessage = FString::Printf(TEXT("%s '%s' does not exist (resolved to '%s'; a relative path is project-relative)."),
+        ParamName, *Requested, *OutImage.Path);
+    return false;
+  }
+  return true;
+}
+
+// Reads the first (for a single file: the only) resolution the importer offers. The import
+// result's Warning text is kept for the response; an Error refuses.
+static bool ReadLandscapeImportDescriptor(ELandscapeImportResult Result, const FText& Message,
+    const FLandscapeImportDescriptor& Descriptor, const TCHAR* ParamName,
+    FLandscapeFileImage& InOutImage, FString& OutCode, FString& OutMessage)
+{
+  if (Result == ELandscapeImportResult::Error || Descriptor.ImportResolutions.Num() == 0) {
+    OutCode = ErrorCodes::ERR_LANDSCAPE_IMPORT_FILE_INVALID;
+    OutMessage = FString::Printf(TEXT("%s '%s' cannot be imported: %s"), ParamName, *InOutImage.Path,
+        Message.IsEmpty() ? TEXT("the landscape importer found no usable resolution") : *Message.ToString());
+    return false;
+  }
+  if (Result == ELandscapeImportResult::Warning && !Message.IsEmpty()) {
+    InOutImage.Warnings.Add(FString::Printf(TEXT("%s: %s"), ParamName, *Message.ToString()));
+  }
+  InOutImage.Width = static_cast<int32>(Descriptor.ImportResolutions[0].Width);
+  InOutImage.Height = static_cast<int32>(Descriptor.ImportResolutions[0].Height);
+  return true;
+}
+
+static bool LoadLandscapeHeightmapFile(const FString& Requested, FLandscapeFileImage& OutImage,
+    TArray<uint16>& OutData, FString& OutCode, FString& OutMessage)
+{
+  if (!ResolveLandscapeImportFile(Requested, TEXT("heightmapPath"), OutImage, OutCode, OutMessage)) {
+    return false;
+  }
+  FLandscapeImportDescriptor Descriptor;
+  FText Message;
+  const ELandscapeImportResult Result = FLandscapeImportHelper::GetHeightmapImportDescriptor(
+      OutImage.Path, /*bSingleFile=*/true, /*bFlipYAxis=*/false, Descriptor, Message);
+  if (!ReadLandscapeImportDescriptor(Result, Message, Descriptor, TEXT("heightmapPath"), OutImage, OutCode, OutMessage)) {
+    return false;
+  }
+  FText DataMessage;
+  if (FLandscapeImportHelper::GetHeightmapImportData(Descriptor, 0, OutData, DataMessage) == ELandscapeImportResult::Error
+      || OutData.Num() != OutImage.Width * OutImage.Height) {
+    OutCode = ErrorCodes::ERR_LANDSCAPE_IMPORT_FILE_INVALID;
+    OutMessage = FString::Printf(TEXT("heightmapPath '%s' could not be read: %s"), *OutImage.Path,
+        DataMessage.IsEmpty() ? TEXT("the decoded sample count does not match its resolution") : *DataMessage.ToString());
+    return false;
+  }
+  return true;
+}
+
+static bool LoadLandscapeWeightmapFile(const FString& Requested, FName LayerName, const TCHAR* ParamName,
+    FLandscapeFileImage& OutImage, TArray<uint8>& OutData, FString& OutCode, FString& OutMessage)
+{
+  if (!ResolveLandscapeImportFile(Requested, ParamName, OutImage, OutCode, OutMessage)) {
+    return false;
+  }
+  FLandscapeImportDescriptor Descriptor;
+  FText Message;
+  const ELandscapeImportResult Result = FLandscapeImportHelper::GetWeightmapImportDescriptor(
+      OutImage.Path, /*bSingleFile=*/true, /*bFlipYAxis=*/false, LayerName, Descriptor, Message);
+  if (!ReadLandscapeImportDescriptor(Result, Message, Descriptor, ParamName, OutImage, OutCode, OutMessage)) {
+    return false;
+  }
+  FText DataMessage;
+  if (FLandscapeImportHelper::GetWeightmapImportData(Descriptor, 0, LayerName, OutData, DataMessage) == ELandscapeImportResult::Error
+      || OutData.Num() != OutImage.Width * OutImage.Height) {
+    OutCode = ErrorCodes::ERR_LANDSCAPE_IMPORT_FILE_INVALID;
+    OutMessage = FString::Printf(TEXT("%s '%s' could not be read: %s"), ParamName, *OutImage.Path,
+        DataMessage.IsEmpty() ? TEXT("the decoded sample count does not match its resolution") : *DataMessage.ToString());
+    return false;
+  }
+  return true;
+}
+
+// The landscape geometry that maps a Width x Height sample grid onto whole components EXACTLY:
+// (Width - 1) = componentsX * numSubsections * subsectionSizeQuads, same for Height. Searched in
+// the order the New Landscape panel's ChooseBestComponentSizeForImport uses (largest section
+// first, one section before 2x2), restricted by whatever the caller fixed. No resampling and no
+// padding: a size that fits nothing is refused, never stretched.
+struct FLandscapeImportFit
+{
+  int32 SubsectionSizeQuads = 0;
+  int32 NumSubsections = 0;
+  int32 ComponentsX = 0;
+  int32 ComponentsY = 0;
+};
+
+static TArray<FLandscapeImportFit> FindLandscapeImportFits(int32 Width, int32 Height,
+    TOptional<int32> FixedQuads, TOptional<int32> FixedNumSubsections,
+    TOptional<int32> FixedComponentsX, TOptional<int32> FixedComponentsY)
+{
+  static const int32 SubsectionSizes[] = {255, 127, 63, 31, 15, 7};
+  static const int32 SubsectionCounts[] = {1, 2};
+  TArray<FLandscapeImportFit> Fits;
+  for (const int32 Quads : SubsectionSizes) {
+    if (FixedQuads.IsSet() && FixedQuads.GetValue() != Quads) { continue; }
+    for (const int32 Subsections : SubsectionCounts) {
+      if (FixedNumSubsections.IsSet() && FixedNumSubsections.GetValue() != Subsections) { continue; }
+      const int32 ComponentQuads = Quads * Subsections;
+      if (Width < 2 || Height < 2 || (Width - 1) % ComponentQuads != 0 || (Height - 1) % ComponentQuads != 0) { continue; }
+      FLandscapeImportFit Fit{Quads, Subsections, (Width - 1) / ComponentQuads, (Height - 1) / ComponentQuads};
+      if ((FixedComponentsX.IsSet() && FixedComponentsX.GetValue() != Fit.ComponentsX) ||
+          (FixedComponentsY.IsSet() && FixedComponentsY.GetValue() != Fit.ComponentsY)) {
+        continue;
+      }
+      Fits.Add(Fit);
+    }
+  }
+  return Fits;
+}
+
+static TSharedPtr<FJsonObject> LandscapeImportFitJson(const FLandscapeImportFit& Fit)
+{
+  TSharedPtr<FJsonObject> Obj = MakeShared<FJsonObject>();
+  Obj->SetNumberField(TEXT("componentsX"), Fit.ComponentsX);
+  Obj->SetNumberField(TEXT("componentsY"), Fit.ComponentsY);
+  Obj->SetNumberField(TEXT("quadsPerComponent"), Fit.SubsectionSizeQuads);
+  Obj->SetNumberField(TEXT("sectionsPerComponent"), Fit.NumSubsections * Fit.NumSubsections);
+  return Obj;
+}
+
+// The nearest sample counts an image could be resized to so that it fits some layout, both
+// directions, for the refusal's recovery data.
+static TArray<int32> NearestFittableSampleCounts(int32 Size)
+{
+  static const int32 ComponentQuads[] = {7, 14, 15, 30, 31, 62, 63, 126, 127, 254, 255, 510};
+  TSet<int32> Candidates;
+  for (const int32 Quads : ComponentQuads) {
+    const int32 Below = ((Size - 1) / Quads) * Quads + 1;
+    if (Below >= Quads + 1) { Candidates.Add(Below); }
+    Candidates.Add(Below + Quads);
+  }
+  TArray<int32> Sorted = Candidates.Array();
+  Sorted.Sort([Size](int32 A, int32 B) {
+    return FMath::Abs(A - Size) != FMath::Abs(B - Size) ? FMath::Abs(A - Size) < FMath::Abs(B - Size) : A < B;
+  });
+  Sorted.SetNum(FMath::Min(Sorted.Num(), 4));
+  return Sorted;
+}
+
+static FName LandscapeLayerInfoName(const ULandscapeLayerInfoObject* LayerInfo)
+{
+  if (!LayerInfo) { return NAME_None; }
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+  return LayerInfo->GetLayerName();
+#else
+  PRAGMA_DISABLE_DEPRECATION_WARNINGS
+  return LayerInfo->LayerName;
+  PRAGMA_ENABLE_DEPRECATION_WARNINGS
+#endif
+}
+
+// Reads a {x,y,z} object or [x,y,z] array. False when the field is present but malformed.
+static bool TryReadLandscapeVector(const FJsonObject& Payload, const TCHAR* Field, const TCHAR* X,
+    const TCHAR* Y, const TCHAR* Z, bool& bOutPresent, FVector& OutValue)
+{
+  bOutPresent = Payload.HasField(Field);
+  if (!bOutPresent) { return true; }
+  const TSharedPtr<FJsonObject>* Obj = nullptr;
+  if (Payload.TryGetObjectField(Field, Obj) && Obj) {
+    return (*Obj)->TryGetNumberField(X, OutValue.X) && (*Obj)->TryGetNumberField(Y, OutValue.Y)
+        && (*Obj)->TryGetNumberField(Z, OutValue.Z);
+  }
+  const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+  if (Payload.TryGetArrayField(Field, Arr) && Arr && Arr->Num() == 3) {
+    for (int32 i = 0; i < 3; ++i) {
+      if (!(*Arr)[i].IsValid() || (*Arr)[i]->Type != EJson::Number) { return false; }
+    }
+    OutValue = FVector((*Arr)[0]->AsNumber(), (*Arr)[1]->AsNumber(), (*Arr)[2]->AsNumber());
+    return true;
+  }
+  return false;
+}
+
+// One weight layer to import: the bound /Game layer info and its decoded mask.
+struct FLandscapeImportLayerRequest
+{
+  // Strong: the asset is loaded on the handler thread and used at the safe point, with a
+  // possible GC between.
+  TStrongObjectPtr<ULandscapeLayerInfoObject> LayerInfo;
+  FString LayerInfoPath;
+  FString MaskPath;
+  TArray<uint8> Weights;
+  int32 SourceTexelsWithWeight = 0;
+};
+
 // ---- landscape.create ----
-REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape actor in the active world with the given component grid and starter material. Component grid defaults to 8x8 of 63x63 quads (~505x505 vertex resolution). A world-unit sizeX / sizeY request is SNAPPED to whole components (8064 cm each at the defaults); the response reports the measured worldSizeX / worldSizeY and drawScale beside requestedSizeX / requestedSizeY, and warns when the snap moved the result. Use landscape.sculpt / landscape.edit afterward to shape the heightmap.",
+REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape actor in the active world with the given component grid and starter material. Component grid defaults to 8x8 of 63x63 quads (~505x505 vertex resolution). A world-unit sizeX / sizeY request is SNAPPED to whole components (8064 cm each at the defaults); the response reports the measured worldSizeX / worldSizeY and drawScale beside requestedSizeX / requestedSizeY, and warns when the snap moved the result. Use landscape.sculpt / landscape.edit afterward to shape the heightmap. With heightmapPath the landscape is IMPORTED instead, through the Landscape Editor's own importer: the image's size picks the component layout (exact fit only, never resampled; LANDSCAPE_IMPORT_UNFITTABLE / LANDSCAPE_IMPORT_SIZE_MISMATCH otherwise, with the layouts that would fit), layers[] imports weight masks against existing layer infos, and the response reads heights and weights back.",
     RPC_PARAMS(
         RPC_PARAM_REQ_ALIAS("name", "string", "Display label for the new landscape actor.", "landscapeName"),
         RPC_PARAM_OPT("location", "object|array", "World location {x, y, z} for the landscape origin in centimeters. A 3-element array is also accepted, as are the flat top-level x / y / z below."),
@@ -393,7 +606,12 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
         RPC_PARAM_OPT("sizeY", "number", "Requested landscape extent along Y in world centimeters. Snapped to whole components the same way sizeX is; see there. The response reports the measured worldSizeY beside requestedSizeY. Ignored when componentsY is supplied."),
         RPC_PARAM_OPT_ALIAS("quadsPerComponent", "number", "Quads per subsection edge (the landscape SubsectionSizeQuads); must be one of 7,15,31,63,127,255 (SubsectionSizeQuads+1 must be a power of two). The whole-component quad count is this times the subsection grid. Rejected with INVALID_ARGUMENT otherwise. Defaults to 63.", "quadsPerSection"),
         RPC_PARAM_OPT("sectionsPerComponent", "number", "Total sections per component: 1 (1x1 grid -> NumSubsections 1) or 4 (2x2 grid -> NumSubsections 2). Higher gives finer LODs. Rejected with INVALID_ARGUMENT otherwise. Defaults to 1."),
-        RPC_PARAM_OPT("materialPath", "path", "Object path to a UMaterialInterface to apply; defaults to /Engine/EngineMaterials/WorldGridMaterial.")
+        RPC_PARAM_OPT("materialPath", "path", "Object path to a UMaterialInterface to apply; defaults to /Engine/EngineMaterials/WorldGridMaterial."),
+        RPC_PARAM_OPT("heightmapPath", "filepath", "Import a heightmap: a 16-bit grayscale PNG or .r16/.raw (project-relative or absolute), read by the Landscape Editor importer, row 0 = landscape Y 0, 32768 = Z 0. Its WxH samples must map onto whole components exactly ((W-1) = componentsX x sections x quads); componentsX/Y, quadsPerComponent and sectionsPerComponent, when given, constrain the fit, otherwise the New Landscape panel's choice (largest section first) is taken. Excludes sizeX/sizeY."),
+        RPC_PARAM_OPT("scale", "object|array", "Actor scale {x, y, z} or [x, y, z], set before import: X/Y are cm per quad, Z is 1/128 of the cm per height unit range (the editor's scale). Each value must be > 0. Default: the ALandscapeProxy default (128, 128, 256)."),
+        RPC_PARAM_OPT("rotation", "object|array", "Actor rotation {pitch, yaw, roll} or [pitch, yaw, roll] in degrees. location is vertex (0,0), the grid's corner, not its centre."),
+        RPC_PARAM_OPT_NESTED("layers", "array", "With heightmapPath: weight layers to import, entries {name, maskPath, layerInfoPath}. layerInfoPath is an existing ULandscapeLayerInfoObject asset (required, bound as a target layer); maskPath an 8-bit grayscale image the size of the heightmap (required); name optional, must equal the layer info's layer name. These keys are the whole entry schema and any other key inside an entry is refused with UNKNOWN_NESTED_PARAMS: the slot is closed.", TEXT("name"), TEXT("maskPath"), TEXT("layerInfoPath")),
+        RPC_PARAM_OPT("alphamapType", "string", "How layer masks combine: 'additive' (default; the masks are final weights that sum to 255) or 'layered' (each mask paints over the ones before it), the New Landscape panel's two choices.")
     ))
 {
   auto* Payload = Ctx.GetRawPayload().Get();
@@ -472,7 +690,7 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
   // NumSubsections * SubsectionSizeQuads in ULandscapeComponent::Init).
   // Validated here, before the editor-world check, so the rejection depends only
   // on the arguments.
-  const int32 SubsectionSizeQuadsField = QuadsPerComponent;
+  int32 SubsectionSizeQuadsField = QuadsPerComponent;
   static const int32 AllowedSubsectionSizes[] = {7, 15, 31, 63, 127, 255};
   if (!MakeArrayView(AllowedSubsectionSizes).Contains(SubsectionSizeQuadsField)) {
     Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
@@ -486,7 +704,7 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
   // Map total section count -> NumSubsections (subsections per axis): 1 -> 1,
   // 4 -> 2. Accept the per-axis value 2 as an alias for the 2x2 grid so callers
   // that already think in NumSubsections terms are not surprised.
-  int32 NumSubsectionsField;
+  int32 NumSubsectionsField = 1;
   if (SectionsPerComponent == 1) {
     NumSubsectionsField = 1;
   } else if (SectionsPerComponent == 4 || SectionsPerComponent == 2) {
@@ -499,7 +717,7 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     return true;
   }
 
-  const int32 ComponentSizeQuadsField = NumSubsectionsField * SubsectionSizeQuadsField;
+  int32 ComponentSizeQuadsField = NumSubsectionsField * SubsectionSizeQuadsField;
 
   FString MaterialPath;
   Payload->TryGetStringField(TEXT("materialPath"), MaterialPath);
@@ -539,6 +757,182 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     return true;
   }
 
+  // ---- scale / rotation ---------------------------------------------------------------
+  FVector RequestedScale = FVector::OneVector;
+  bool bHasScale = false;
+  if (!TryReadLandscapeVector(*Payload, TEXT("scale"), TEXT("x"), TEXT("y"), TEXT("z"), bHasScale, RequestedScale)
+      || (bHasScale && (RequestedScale.X <= 0.0 || RequestedScale.Y <= 0.0 || RequestedScale.Z <= 0.0))) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+        TEXT("scale must be {x, y, z} or [x, y, z] with every value > 0."));
+    return true;
+  }
+  FVector RotationPYR = FVector::ZeroVector;
+  bool bHasRotation = false;
+  if (!TryReadLandscapeVector(*Payload, TEXT("rotation"), TEXT("pitch"), TEXT("yaw"), TEXT("roll"), bHasRotation, RotationPYR)) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+        TEXT("rotation must be {pitch, yaw, roll} or [pitch, yaw, roll] in degrees."));
+    return true;
+  }
+  const FRotator SpawnRotation(RotationPYR.X, RotationPYR.Y, RotationPYR.Z);
+
+  // ---- heightmapPath / layers: decode and fit BEFORE anything is spawned ---------------
+  // Everything that can refuse runs here, so a refused import leaves no actor behind.
+  FString HeightmapPath;
+  Payload->TryGetStringField(TEXT("heightmapPath"), HeightmapPath);
+  const TArray<TSharedPtr<FJsonValue>>* LayersArray = nullptr;
+  const bool bHasLayers = Payload->TryGetArrayField(TEXT("layers"), LayersArray) && LayersArray && LayersArray->Num() > 0;
+  FString AlphamapTypeName = TEXT("additive");
+  Payload->TryGetStringField(TEXT("alphamapType"), AlphamapTypeName);
+  if (!AlphamapTypeName.Equals(TEXT("additive"), ESearchCase::IgnoreCase)
+      && !AlphamapTypeName.Equals(TEXT("layered"), ESearchCase::IgnoreCase)) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+        FString::Printf(TEXT("alphamapType must be 'additive' or 'layered'; got '%s'."), *AlphamapTypeName));
+    return true;
+  }
+  const ELandscapeImportAlphamapType AlphamapType = AlphamapTypeName.Equals(TEXT("layered"), ESearchCase::IgnoreCase)
+      ? ELandscapeImportAlphamapType::Layered : ELandscapeImportAlphamapType::Additive;
+
+  const bool bImport = !HeightmapPath.IsEmpty();
+  if (!bImport && bHasLayers) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+        TEXT("layers needs heightmapPath: masks are imported with the heightmap, sized to it. Paint an existing landscape with landscape.create_procedural_terrain."));
+    return true;
+  }
+
+  FLandscapeFileImage HeightmapImage;
+  TArray<uint16> ImportedHeights;
+  TArray<FLandscapeImportLayerRequest> ImportLayers;
+  bool bFitAutomatic = false;
+  if (bImport) {
+    double Ignored = 0.0;
+    if (Payload->TryGetNumberField(TEXT("sizeX"), Ignored) || Payload->TryGetNumberField(TEXT("sizeY"), Ignored)) {
+      Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+          TEXT("sizeX/sizeY cannot be combined with heightmapPath: the image's size and scale fix the extent."));
+      return true;
+    }
+    FString Code, Message;
+    if (!LoadLandscapeHeightmapFile(HeightmapPath, HeightmapImage, ImportedHeights, Code, Message)) {
+      Ctx.SendError(Code, Message);
+      return true;
+    }
+
+    const bool bQuadsFixed = Payload->HasField(TEXT("quadsPerComponent")) || Payload->HasField(TEXT("quadsPerSection"));
+    const bool bSectionsFixed = Payload->HasField(TEXT("sectionsPerComponent"));
+    const bool bCXFixed = bHasCX || ComponentCount > 0;
+    const bool bCYFixed = bHasCY || ComponentCount > 0;
+    bFitAutomatic = !bQuadsFixed && !bSectionsFixed && !bCXFixed && !bCYFixed;
+    const TArray<FLandscapeImportFit> Fits = FindLandscapeImportFits(HeightmapImage.Width, HeightmapImage.Height,
+        bQuadsFixed ? TOptional<int32>(SubsectionSizeQuadsField) : TOptional<int32>(),
+        bSectionsFixed ? TOptional<int32>(NumSubsectionsField) : TOptional<int32>(),
+        bCXFixed ? TOptional<int32>(ComponentsX) : TOptional<int32>(),
+        bCYFixed ? TOptional<int32>(ComponentsY) : TOptional<int32>());
+    if (Fits.Num() == 0) {
+      const TArray<FLandscapeImportFit> AnyFit = FindLandscapeImportFits(HeightmapImage.Width, HeightmapImage.Height, {}, {}, {}, {});
+      TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+      Data->SetNumberField(TEXT("width"), HeightmapImage.Width);
+      Data->SetNumberField(TEXT("height"), HeightmapImage.Height);
+      if (AnyFit.Num() == 0) {
+        TArray<TSharedPtr<FJsonValue>> NearX, NearY;
+        for (const int32 N : NearestFittableSampleCounts(HeightmapImage.Width)) { NearX.Add(MakeShared<FJsonValueNumber>(N)); }
+        for (const int32 N : NearestFittableSampleCounts(HeightmapImage.Height)) { NearY.Add(MakeShared<FJsonValueNumber>(N)); }
+        TSharedPtr<FJsonObject> Nearest = MakeShared<FJsonObject>();
+        Nearest->SetArrayField(TEXT("width"), NearX);
+        Nearest->SetArrayField(TEXT("height"), NearY);
+        Data->SetObjectField(TEXT("nearestSizes"), Nearest);
+        Ctx.SendError(ErrorCodes::ERR_LANDSCAPE_IMPORT_UNFITTABLE, FString::Printf(
+            TEXT("heightmapPath '%s' is %dx%d samples; no landscape layout covers that exactly ((size - 1) must be a multiple of quads x sections for some quads in 7..255 and sections 1 or 2x2). Resize the image (data.nearestSizes); it is never resampled or padded here."),
+            *HeightmapImage.Path, HeightmapImage.Width, HeightmapImage.Height), Data);
+      } else {
+        TArray<TSharedPtr<FJsonValue>> Valid;
+        for (const FLandscapeImportFit& Fit : AnyFit) { Valid.Add(MakeShared<FJsonValueObject>(LandscapeImportFitJson(Fit))); }
+        Data->SetArrayField(TEXT("validLayouts"), Valid);
+        Ctx.SendError(ErrorCodes::ERR_LANDSCAPE_IMPORT_SIZE_MISMATCH, FString::Printf(
+            TEXT("heightmapPath '%s' is %dx%d samples, which the requested componentsX/Y, quadsPerComponent or sectionsPerComponent do not cover exactly. Pick one of data.validLayouts or omit the fixed fields."),
+            *HeightmapImage.Path, HeightmapImage.Width, HeightmapImage.Height), Data);
+      }
+      return true;
+    }
+    const FLandscapeImportFit& Fit = Fits[0];
+    ComponentsX = Fit.ComponentsX;
+    ComponentsY = Fit.ComponentsY;
+    SubsectionSizeQuadsField = Fit.SubsectionSizeQuads;
+    NumSubsectionsField = Fit.NumSubsections;
+    ComponentSizeQuadsField = Fit.SubsectionSizeQuads * Fit.NumSubsections;
+
+    if (bHasLayers) {
+      TSet<FName> SeenLayers;
+      for (int32 Index = 0; Index < LayersArray->Num(); ++Index) {
+        const TSharedPtr<FJsonObject>* Entry = nullptr;
+        if (!(*LayersArray)[Index].IsValid() || !(*LayersArray)[Index]->TryGetObject(Entry) || !Entry) {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(TEXT("layers[%d] must be an object {name, maskPath, layerInfoPath}."), Index));
+          return true;
+        }
+        FLandscapeImportLayerRequest Request;
+        FString RequestedName;
+        (*Entry)->TryGetStringField(TEXT("layerInfoPath"), Request.LayerInfoPath);
+        (*Entry)->TryGetStringField(TEXT("maskPath"), Request.MaskPath);
+        (*Entry)->TryGetStringField(TEXT("name"), RequestedName);
+        if (Request.LayerInfoPath.IsEmpty() || Request.MaskPath.IsEmpty()) {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+              TEXT("layers[%d] needs layerInfoPath (an existing ULandscapeLayerInfoObject) and maskPath."), Index));
+          return true;
+        }
+        FString Refusal;
+        if (PinWrightGuardedLoad::IsRefused(Request.LayerInfoPath, &Refusal)) {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(TEXT("layers[%d].layerInfoPath: %s"), Index, *Refusal));
+          return true;
+        }
+        Request.LayerInfo.Reset(Cast<ULandscapeLayerInfoObject>(ResolveAsset(Request.LayerInfoPath, /*bLoadObject=*/true).Object));
+        if (!Request.LayerInfo) {
+          Ctx.SendError(ErrorCodes::ERR_ASSET_NOT_FOUND, FString::Printf(
+              TEXT("layers[%d].layerInfoPath '%s' is not a ULandscapeLayerInfoObject asset. Create the layer info first (Target Layers panel or asset.create)."),
+              Index, *Request.LayerInfoPath));
+          return true;
+        }
+        const FName LayerName = LandscapeLayerInfoName(Request.LayerInfo.Get());
+        if (!RequestedName.IsEmpty() && FName(*RequestedName) != LayerName) {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+              TEXT("layers[%d].name '%s' differs from the layer info's layer name '%s'; the layer info decides the name."),
+              Index, *RequestedName, *LayerName.ToString()));
+          return true;
+        }
+        if (SeenLayers.Contains(LayerName)) {
+          Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+              TEXT("layers[%d] repeats layer '%s'."), Index, *LayerName.ToString()));
+          return true;
+        }
+        SeenLayers.Add(LayerName);
+        FLandscapeFileImage MaskImage;
+        const FString ParamName = FString::Printf(TEXT("layers[%d].maskPath"), Index);
+        if (!LoadLandscapeWeightmapFile(Request.MaskPath, LayerName, *ParamName, MaskImage, Request.Weights, Code, Message)) {
+          Ctx.SendError(Code, Message);
+          return true;
+        }
+        if (MaskImage.Width != HeightmapImage.Width || MaskImage.Height != HeightmapImage.Height) {
+          TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+          Data->SetNumberField(TEXT("index"), Index);
+          Data->SetNumberField(TEXT("maskWidth"), MaskImage.Width);
+          Data->SetNumberField(TEXT("maskHeight"), MaskImage.Height);
+          Data->SetNumberField(TEXT("width"), HeightmapImage.Width);
+          Data->SetNumberField(TEXT("height"), HeightmapImage.Height);
+          Ctx.SendError(ErrorCodes::ERR_LANDSCAPE_IMPORT_SIZE_MISMATCH, FString::Printf(
+              TEXT("%s is %dx%d but the heightmap is %dx%d; masks must match the heightmap sample for sample."),
+              *ParamName, MaskImage.Width, MaskImage.Height, HeightmapImage.Width, HeightmapImage.Height), Data);
+          return true;
+        }
+        HeightmapImage.Warnings.Append(MaskImage.Warnings);
+        for (const uint8 W : Request.Weights) { Request.SourceTexelsWithWeight += W > 0 ? 1 : 0; }
+        ImportLayers.Add(MoveTemp(Request));
+      }
+    }
+
+    // Import writes through the edit-layer GPU merge; without a renderer the heights and
+    // weights this verb reads back would never land. A flat landscape still creates.
+    if (!PinWrightRendering::RequireRenderer(Ctx)) {
+      return true;
+    }
+  }
+
   const int32 CaptComponentsX = ComponentsX;
   const int32 CaptComponentsY = ComponentsY;
   const int32 CaptComponentSizeQuads = ComponentSizeQuadsField;
@@ -559,7 +953,9 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
   return PinWrightSafePoint::RunAtSafePoint(Ctx, TEXT("landscape.create"),
       [CaptComponentsX, CaptComponentsY, CaptComponentSizeQuads,
        CaptSubsectionSizeQuads, CaptNumSubsections, CaptHasSizeX, CaptHasSizeY,
-       CaptSizeXUnits, CaptSizeYUnits, CaptLocation, CaptMaterialPath, CaptName]
+       CaptSizeXUnits, CaptSizeYUnits, CaptLocation, CaptMaterialPath, CaptName,
+       bHasScale, RequestedScale, bHasRotation, SpawnRotation, bImport, bFitAutomatic, AlphamapType,
+       HeightmapImage, ImportedHeights = MoveTemp(ImportedHeights), ImportLayers = MoveTemp(ImportLayers)]
       (const PinWrightSafePoint::FSafePointResponder& Responder) {
     if (!GEditor) return;
     UWorld *World = GEditor->GetEditorWorldContext().World();
@@ -573,7 +969,7 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
         ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
     ALandscape *Landscape =
         World->SpawnActor<ALandscape>(ALandscape::StaticClass(), CaptLocation,
-                                      FRotator::ZeroRotator, SpawnParams);
+                                      SpawnRotation, SpawnParams);
     if (!Landscape) {
       Responder.SendError(ErrorCodes::ERR_SPAWN_FAILED, TEXT("Failed to spawn landscape actor"));
       return;
@@ -603,6 +999,11 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     // (100, 100, 100) the landscape editor's New Landscape panel defaults to
     // (ULandscapeEditorObject::NewLandscape_DefaultScale). Reading it keeps the
     // conversion true if either ever changes.
+    // A requested scale goes on before anything reads it, as the New Landscape panel does
+    // (SetActorRelativeScale3D, then Import).
+    if (bHasScale) {
+      Landscape->SetActorRelativeScale3D(RequestedScale);
+    }
     const FVector SpawnDrawScale = Landscape->GetActorScale3D();
     const double DrawScaleX = FMath::Abs(SpawnDrawScale.X) > UE_DOUBLE_SMALL_NUMBER
                                   ? FMath::Abs(SpawnDrawScale.X) : 1.0;
@@ -665,7 +1066,12 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     const int32 VertX = ComponentsX * CaptComponentSizeQuads + 1;
     const int32 VertY = ComponentsY * CaptComponentSizeQuads + 1;
     TArray<uint16> HeightArray;
-    HeightArray.Init(32768, VertX * VertY);
+    if (bImport) {
+      check(ImportedHeights.Num() == VertX * VertY);  // fitted on the handler thread
+      HeightArray = ImportedHeights;
+    } else {
+      HeightArray.Init(32768, VertX * VertY);
+    }
 
     const int32 InMinX = 0;
     const int32 InMinY = 0;
@@ -675,7 +1081,14 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
     TMap<FGuid, TArray<uint16>> ImportHeightData;
     ImportHeightData.Add(FGuid(), HeightArray);
     TMap<FGuid, TArray<FLandscapeImportLayerInfo>> ImportLayerInfos;
-    ImportLayerInfos.Add(FGuid(), TArray<FLandscapeImportLayerInfo>());
+    TArray<FLandscapeImportLayerInfo>& FinalLayerInfos = ImportLayerInfos.Add(FGuid(), TArray<FLandscapeImportLayerInfo>());
+    for (const FLandscapeImportLayerRequest& Request : ImportLayers) {
+      FLandscapeImportLayerInfo& Info = FinalLayerInfos.AddDefaulted_GetRef();
+      Info.LayerName = LandscapeLayerInfoName(Request.LayerInfo.Get());
+      Info.LayerInfo = Request.LayerInfo.Get();
+      Info.SourceFilePath = Request.MaskPath;
+      Info.LayerData = Request.Weights;
+    }
     TArray<FLandscapeLayer> EditLayers;
 
     {
@@ -714,7 +1127,8 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       // (a required argument). TArray<FLandscapeLayer> converts implicitly to the
       // view; passing the (empty) EditLayers directly yields an empty view, meaning
       // "no edit layers".
-      Landscape->Import(Landscape->GetLandscapeGuid(), InMinX, InMinY, InMaxX, InMaxY, CaptNumSubsections, CaptSubsectionSizeQuads, ImportHeightData, nullptr, ImportLayerInfos, ELandscapeImportAlphamapType::Layered, EditLayers);
+      Landscape->Import(Landscape->GetLandscapeGuid(), InMinX, InMinY, InMaxX, InMaxY, CaptNumSubsections, CaptSubsectionSizeQuads, ImportHeightData,
+          bImport ? *HeightmapImage.Path : nullptr, ImportLayerInfos, bImport ? AlphamapType : ELandscapeImportAlphamapType::Layered, EditLayers);
       PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
       // Only create the default edit layer if Import did not already establish one.
@@ -761,6 +1175,73 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
 
     if (IsValid(Landscape)) {
       Landscape->PostEditChange();
+    }
+
+    // ---- Imported data: bind the layers, settle the merge, read everything back. -----
+    // Import registers each layer as a target layer itself (AddTargetLayer after its
+    // SetAlphaData); the rebind below covers an engine that does not, so a weight that
+    // landed is never left unbound and erased by the next merge (see create_procedural_terrain).
+    TSharedPtr<FJsonObject> ImportJson;
+    TArray<TSharedPtr<FJsonValue>> LayersJson;
+    if (bImport) {
+      ULandscapeInfo* Info = Landscape->GetLandscapeInfo();
+      if (Info) {
+        Info->UpdateLayerInfoMap(Landscape);
+        for (const FLandscapeImportLayerRequest& Request : ImportLayers) {
+          if (Info->GetLayerInfoIndex(Request.LayerInfo.Get()) == INDEX_NONE) {
+            Info->CreateTargetLayerSettingsFor(Request.LayerInfo.Get());
+          }
+        }
+      }
+      SettleLandscapeLayers(Landscape);
+
+      ImportJson = MakeShared<FJsonObject>();
+      ImportJson->SetStringField(TEXT("path"), HeightmapImage.Path);
+      ImportJson->SetNumberField(TEXT("width"), HeightmapImage.Width);
+      ImportJson->SetNumberField(TEXT("height"), HeightmapImage.Height);
+      ImportJson->SetStringField(TEXT("componentsChosenFrom"), bFitAutomatic ? TEXT("image") : TEXT("request"));
+      TArray<TSharedPtr<FJsonValue>> ImportWarnings;
+      for (const FString& W : HeightmapImage.Warnings) { ImportWarnings.Add(MakeShared<FJsonValueString>(W)); }
+      ImportJson->SetArrayField(TEXT("warnings"), ImportWarnings);
+
+      // Heights: every vertex read back after the merge settled. A mismatch means the
+      // edit-layer merge did not land what Import was handed.
+      int32 HeightMismatches = 0;
+      bool bHeightsRead = false;
+      if (Info) {
+        TArray<uint16> ReadBack;
+        ReadBack.SetNumZeroed(VertX * VertY);
+        int32 RMinX = 0, RMinY = 0, RMaxX = InMaxX, RMaxY = InMaxY;
+        FLandscapeEditDataInterface Read(Info, false);
+        MakeLandscapeEditInterfaceReadOnly(Read);
+        Read.GetHeightData(RMinX, RMinY, RMaxX, RMaxY, ReadBack.GetData(), 0);
+        bHeightsRead = true;
+        for (int32 i = 0; i < ReadBack.Num(); ++i) {
+          HeightMismatches += ReadBack[i] != ImportedHeights[i] ? 1 : 0;
+        }
+      }
+      ImportJson->SetBoolField(TEXT("heightsVerified"), bHeightsRead && HeightMismatches == 0);
+      ImportJson->SetNumberField(TEXT("heightMismatchCount"), HeightMismatches);
+
+      for (const FLandscapeImportLayerRequest& Request : ImportLayers) {
+        TSharedPtr<FJsonObject> LayerJson = MakeShared<FJsonObject>();
+        LayerJson->SetStringField(TEXT("name"), LandscapeLayerInfoName(Request.LayerInfo.Get()).ToString());
+        LayerJson->SetStringField(TEXT("layerInfoPath"), Request.LayerInfo->GetPathName());
+        LayerJson->SetStringField(TEXT("maskPath"), Request.MaskPath);
+        LayerJson->SetBoolField(TEXT("registered"), Info && Info->GetLayerInfoIndex(Request.LayerInfo.Get()) != INDEX_NONE);
+        LayerJson->SetNumberField(TEXT("sourceTexelsWithWeight"), Request.SourceTexelsWithWeight);
+        int32 TexelsWithWeight = 0;
+        if (Info) {
+          TArray<uint8> Weights;
+          Weights.SetNumZeroed(VertX * VertY);
+          FLandscapeEditDataInterface Read(Info, false);
+          MakeLandscapeEditInterfaceReadOnly(Read);
+          Read.GetWeightDataFast(Request.LayerInfo.Get(), 0, 0, InMaxX, InMaxY, Weights.GetData(), 0);
+          for (const uint8 W : Weights) { TexelsWithWeight += W > 0 ? 1 : 0; }
+        }
+        LayerJson->SetNumberField(TEXT("texelsWithWeight"), TexelsWithWeight);
+        LayersJson.Add(MakeShared<FJsonValueObject>(LayerJson));
+      }
     }
 
     // ---- Measure the extent the caller actually got. --------------------------
@@ -839,6 +1320,38 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
           CaptHasSizeY ? CaptSizeYUnits : MeasuredSizeY,
           MeasuredSizeX, MeasuredSizeY, ComponentSpanX, ComponentSpanY,
           CaptComponentSizeQuads, DrawScaleX, DrawScaleY, ComponentsX, ComponentsY)));
+    }
+
+    if (bHasRotation) {
+      const FRotator Measured = Landscape->GetActorRotation();
+      TSharedPtr<FJsonObject> RotationJson = MakeShared<FJsonObject>();
+      RotationJson->SetNumberField(TEXT("pitch"), Measured.Pitch);
+      RotationJson->SetNumberField(TEXT("yaw"), Measured.Yaw);
+      RotationJson->SetNumberField(TEXT("roll"), Measured.Roll);
+      Resp->SetObjectField(TEXT("rotation"), RotationJson);
+    }
+    if (ImportJson.IsValid()) {
+      Resp->SetObjectField(TEXT("heightmap"), ImportJson);
+      Resp->SetArrayField(TEXT("layers"), LayersJson);
+      for (const TSharedPtr<FJsonValue>& LayerValue : LayersJson) {
+        const TSharedPtr<FJsonObject> LayerJson = LayerValue->AsObject();
+        // Additive masks land as written, so their weighted-texel count must survive; a
+        // layered import recomputes weights from the stack and is compared on registration only.
+        const bool bCountDiffers = AlphamapType == ELandscapeImportAlphamapType::Additive &&
+            LayerJson->GetIntegerField(TEXT("texelsWithWeight")) != LayerJson->GetIntegerField(TEXT("sourceTexelsWithWeight"));
+        if (!LayerJson->GetBoolField(TEXT("registered")) || bCountDiffers) {
+          Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT(
+              "Layer '%s' read back %d weighted texels against %d in its mask (registered: %s). Additive masks that do not sum to 255 are normalised by the weight blend; check the mask or alphamapType."),
+              *LayerJson->GetStringField(TEXT("name")), static_cast<int32>(LayerJson->GetIntegerField(TEXT("texelsWithWeight"))),
+              static_cast<int32>(LayerJson->GetIntegerField(TEXT("sourceTexelsWithWeight"))),
+              LayerJson->GetBoolField(TEXT("registered")) ? TEXT("yes") : TEXT("no"))));
+        }
+      }
+      if (!ImportJson->GetBoolField(TEXT("heightsVerified"))) {
+        Warnings.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT(
+            "%d of %d imported height samples read back different from the file after the edit-layer merge."),
+            static_cast<int32>(ImportJson->GetIntegerField(TEXT("heightMismatchCount"))), VertX * VertY)));
+      }
     }
 
     if (Warnings.Num() > 0) {
@@ -1793,12 +2306,13 @@ REGISTER_RPC_HANDLER("landscape.create_grass_type", "landscape", "Create a ULand
 }
 
 // ---- landscape.edit (modify_heightmap) ----
-REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's heightmap by writing raw uint16 height samples (operation='set') or by applying raise/lower/flatten across a region. Coordinates are in landscape-local heightmap pixels, not world units.",
+REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's heightmap by writing raw uint16 height samples (operation='set', from heightData or a heightmapPath image) or by applying raise/lower/flatten across a region. Coordinates are in landscape-local heightmap pixels, not world units. A 'set' whose sample count is not exactly the region's vertex count is refused with HEIGHT_DATA_SIZE_MISMATCH, never padded or filled.",
     RPC_PARAMS(
         RPC_PARAM_OPT("landscapePath", "path", "Object path of the landscape; either this or landscapeName must be provided."),
         RPC_PARAM_OPT("landscapeName", "string", "Display label of the landscape actor in the level."),
         RPC_PARAM_OPT("operation", "string", "Edit kind: 'set' (write heightData), 'raise', 'lower', 'flatten'. Defaults to 'set'."),
-        RPC_PARAM_OPT("heightData", "array", "Row-major uint16 heightmap samples. Required for operation='set'; length must match the region size."),
+        RPC_PARAM_OPT("heightData", "array", "Row-major uint16 heightmap samples (integers 0..65535). For operation='set' (exclusive with heightmapPath) its length must equal the region's vertex count exactly, else HEIGHT_DATA_SIZE_MISMATCH; raise/lower/flatten read heightData[0] as their amount / target."),
+        RPC_PARAM_OPT("heightmapPath", "filepath", "operation='set' only: a 16-bit grayscale PNG or .r16/.raw read with the Landscape Editor importer and written into the region. Without region.maxX/maxY the region is the image's size from region.minX/minY (0,0 by default); its size must match the resolved region exactly."),
         RPC_PARAM_OPT("region", "object", "Heightmap-pixel region {minX, minY, maxX, maxY} to modify. Defaults to the full landscape."),
         RPC_PARAM_OPT("skipFlush", "boolean", "Defer the GPU heightmap flush so multiple edit calls are batched. Defaults to false.")
     ))
@@ -1849,27 +2363,56 @@ REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's h
   const TArray<TSharedPtr<FJsonValue>> *HeightDataArray = nullptr;
   const bool bHasHeightData = Payload->TryGetArrayField(TEXT("heightData"), HeightDataArray) &&
                               HeightDataArray && HeightDataArray->Num() > 0;
+  FString HeightmapPath;
+  Payload->TryGetStringField(TEXT("heightmapPath"), HeightmapPath);
+  const bool bIsSet = Operation.Equals(TEXT("set"), ESearchCase::IgnoreCase);
 
-  if (!bHasHeightData && Operation.Equals(TEXT("set"), ESearchCase::IgnoreCase)) {
-    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("heightData array required for 'set' operation"));
+  if (!HeightmapPath.IsEmpty() && (!bIsSet || bHasHeightData)) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+        TEXT("heightmapPath works only with operation='set' and without heightData."));
+    return true;
+  }
+  if (!bHasHeightData && HeightmapPath.IsEmpty() && bIsSet) {
+    Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("heightData array (or heightmapPath) required for 'set' operation"));
     return true;
   }
 
   bool bSkipFlush = false;
   Payload->TryGetBoolField(TEXT("skipFlush"), bSkipFlush);
 
+  // Every sample is validated: a non-number or out-of-range entry used to be dropped or
+  // clamped silently, which shifted every later sample of the row-major grid.
   TArray<uint16> HeightValues;
   if (bHasHeightData) {
-    for (const TSharedPtr<FJsonValue> &Val : *HeightDataArray) {
-      if (Val.IsValid() && Val->Type == EJson::Number) {
-        HeightValues.Add(static_cast<uint16>(FMath::Clamp(Val->AsNumber(), 0.0, 65535.0)));
+    HeightValues.Reserve(HeightDataArray->Num());
+    for (int32 Index = 0; Index < HeightDataArray->Num(); ++Index) {
+      const TSharedPtr<FJsonValue>& Val = (*HeightDataArray)[Index];
+      const double Sample = (Val.IsValid() && Val->Type == EJson::Number) ? Val->AsNumber() : -1.0;
+      if (Sample < 0.0 || Sample > 65535.0 || FMath::Frac(Sample) != 0.0) {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+            TEXT("heightData[%d] must be an integer 0..65535 (raw uint16 height sample)."), Index));
+        return true;
       }
+      HeightValues.Add(static_cast<uint16>(Sample));
     }
+  }
+
+  FLandscapeFileImage HeightmapImage;
+  if (!HeightmapPath.IsEmpty()) {
+    FString Code, Message;
+    if (!LoadLandscapeHeightmapFile(HeightmapPath, HeightmapImage, HeightValues, Code, Message)) {
+      Ctx.SendError(Code, Message);
+      return true;
+    }
+    // The image fixes the region's size: an open-ended region is sized from it, so a
+    // region-local patch needs only its corner.
+    if (!ReqMaxX.IsSet()) { ReqMaxX = ReqMinX.Get(0) + HeightmapImage.Width - 1; }
+    if (!ReqMaxY.IsSet()) { ReqMaxY = ReqMinY.Get(0) + HeightmapImage.Height - 1; }
   }
 
   return PinWrightSafePoint::RunAtSafePoint(Ctx, TEXT("landscape.edit"),
       [LandscapePath, LandscapeName, Operation, ReqMinX, ReqMinY, ReqMaxX, ReqMaxY,
-       HeightValues = MoveTemp(HeightValues), bSkipFlush]
+       HeightValues = MoveTemp(HeightValues), bSkipFlush, bIsSet, HeightmapImage]
       (const PinWrightSafePoint::FSafePointResponder& Responder) {
     FString ErrorMsg;
     ALandscape* Landscape = FindLandscapeByNameOrPath(LandscapePath, LandscapeName, ErrorMsg);
@@ -1884,7 +2427,8 @@ REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's h
       return;
     }
 
-    FScopedSlowTask SlowTask(2.0f, FText::FromString(TEXT("Modifying heightmap...")));
+    // One frame each for read, write and (unless skipFlush) flush.
+    FScopedSlowTask SlowTask(3.0f, FText::FromString(TEXT("Modifying heightmap...")));
 
     int32 FullMinX, FullMinY, FullMaxX, FullMaxY;
     if (!LandscapeInfo->GetLandscapeExtent(FullMinX, FullMinY, FullMaxX, FullMaxY)) {
@@ -1923,6 +2467,37 @@ REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's h
     const int32 SizeY = (MaxY - MinY + 1);
     const int32 RegionSize = SizeX * SizeY;
 
+    // 'set' writes one sample per vertex. Any other count is a caller error (the old
+    // fallback filled the whole region with heightData[0]); the region is reported after
+    // clamping to the landscape extent, which is what the samples had to match.
+    const bool bImageSizeWrong = !HeightmapImage.Path.IsEmpty()
+        && (HeightmapImage.Width != SizeX || HeightmapImage.Height != SizeY);
+    if (bIsSet && (HeightValues.Num() != RegionSize || bImageSizeWrong)) {
+      TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+      TSharedPtr<FJsonObject> Expected = MakeShared<FJsonObject>();
+      Expected->SetNumberField(TEXT("sizeX"), SizeX);
+      Expected->SetNumberField(TEXT("sizeY"), SizeY);
+      Expected->SetNumberField(TEXT("count"), RegionSize);
+      Data->SetObjectField(TEXT("expected"), Expected);
+      Data->SetNumberField(TEXT("got"), HeightValues.Num());
+      TSharedPtr<FJsonObject> RegionJson = MakeShared<FJsonObject>();
+      RegionJson->SetNumberField(TEXT("minX"), MinX);
+      RegionJson->SetNumberField(TEXT("minY"), MinY);
+      RegionJson->SetNumberField(TEXT("maxX"), MaxX);
+      RegionJson->SetNumberField(TEXT("maxY"), MaxY);
+      Data->SetObjectField(TEXT("region"), RegionJson);
+      FString Got = FString::Printf(TEXT("%d samples"), HeightValues.Num());
+      if (!HeightmapImage.Path.IsEmpty()) {
+        Data->SetNumberField(TEXT("imageWidth"), HeightmapImage.Width);
+        Data->SetNumberField(TEXT("imageHeight"), HeightmapImage.Height);
+        Got = FString::Printf(TEXT("a %dx%d image"), HeightmapImage.Width, HeightmapImage.Height);
+      }
+      Responder.SendError(ErrorCodes::ERR_HEIGHT_DATA_SIZE_MISMATCH, FString::Printf(
+          TEXT("operation='set' needs exactly %d samples for the %dx%d region (%d,%d)-(%d,%d) after clamping to the landscape extent; got %s. Nothing was written."),
+          RegionSize, SizeX, SizeY, MinX, MinY, MaxX, MaxY, *Got), Data);
+      return;
+    }
+
     SlowTask.EnterProgressFrame(1.0f, FText::FromString(TEXT("Reading current heightmap data")));
 
     TArray<uint16> CurrentHeights;
@@ -1953,11 +2528,7 @@ REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's h
         NewHeight = SingleValue;
         ModifiedCount++;
       } else {
-        if (HeightValues.Num() == RegionSize) {
-          NewHeight = HeightValues[i];
-        } else {
-          NewHeight = SingleValue;
-        }
+        NewHeight = HeightValues[i];  // size checked above
         ModifiedCount++;
       }
 
@@ -2002,6 +2573,12 @@ REGISTER_RPC_HANDLER("landscape.edit", "landscape", "Bulk-modify a landscape's h
     Resp->SetNumberField(TEXT("regionSizeX"), SizeX);
     Resp->SetNumberField(TEXT("regionSizeY"), SizeY);
     Resp->SetBoolField(TEXT("flushSkipped"), bSkipFlush);
+    if (!HeightmapImage.Path.IsEmpty()) {
+      Resp->SetStringField(TEXT("heightmapPath"), HeightmapImage.Path);
+      TArray<TSharedPtr<FJsonValue>> Warnings;
+      for (const FString& W : HeightmapImage.Warnings) { Warnings.Add(MakeShared<FJsonValueString>(W)); }
+      Resp->SetArrayField(TEXT("importWarnings"), Warnings);
+    }
     AddActorVerification(Resp, Landscape);
 
     Responder.SendSuccess(TEXT("Heightmap modified successfully"), Resp);

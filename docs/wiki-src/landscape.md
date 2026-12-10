@@ -14,6 +14,29 @@ UE landscapes require `ComponentSizeQuads == SubsectionSizeQuads * NumSubsection
 
 Any other combination is rejected with `INVALID_ARGUMENT` rather than silently truncated — e.g. `quadsPerComponent=31, sectionsPerComponent=4` does not produce a `31/7/4` actor; either `31` is a valid subsection size on its own (with a 2x2 grid the component spans `62` quads) or you choose values that satisfy the invariant. The response echoes back the derived `subsectionSizeQuads`, `numSubsections`, and `componentSizeQuads`.
 
+## Importing a heightmap and weight masks (`create`)
+
+`create` with `heightmapPath` imports instead of building a flat grid. The file is read by the Landscape Editor's own importer (`FLandscapeImportHelper`), so it accepts what the New Landscape panel accepts: a 16-bit grayscale PNG or a `.r16`/`.raw` file (an 8-bit PNG imports with a warning in `heightmap.warnings[]`). Row 0 is landscape Y 0 and there is no Y flip. 32768 is Z 0.
+
+- **The image picks the layout, and it must fit exactly.** A `W x H` image needs `(W - 1) = componentsX x sections x quads`, and the same for `H`. Without `componentsX/Y`, `quadsPerComponent` or `sectionsPerComponent`, the first fit in the panel's order is used (largest section first, 1x1 before 2x2), and `heightmap.componentsChosenFrom` is `"image"`. Any of those fields you pass narrows the search. A size that no layout covers is refused with `LANDSCAPE_IMPORT_UNFITTABLE`, and `data.nearestSizes` lists sample counts that would fit. A size that fits, but not with your fixed fields, is refused with `LANDSCAPE_IMPORT_SIZE_MISMATCH`, and `data.validLayouts[]` lists the layouts that do fit. Nothing is resampled or padded, and a refusal spawns nothing.
+- **`scale` and `rotation`.** `scale` (`{x,y,z}` or `[x,y,z]`, each value > 0) is set before import. X/Y are cm per quad and Z is the editor's height scale (cm range = Z x 512). `rotation` (`{pitch,yaw,roll}` or array) is applied at spawn. `location` is vertex (0,0), the grid's corner, not its centre.
+- **`layers[{name, maskPath, layerInfoPath}]`.** Each `layerInfoPath` must be an existing `ULandscapeLayerInfoObject` (`ASSET_NOT_FOUND` otherwise); it is bound as a target layer. Each `maskPath` must be the heightmap's size (`LANDSCAPE_IMPORT_SIZE_MISMATCH` otherwise). `name` is optional and must equal the layer info's name. `alphamapType` is `additive` by default, for masks that are final weights summing to 255. Use `layered` to paint each mask over the ones before it. The material still decides what is visible, as described in the next section.
+- **Readback.** `heightmap.heightsVerified` / `heightMismatchCount` compare every imported vertex with the file after the edit-layer merge. `layers[].registered`, `texelsWithWeight` and `sourceTexelsWithWeight` compare each layer's weights with its mask. A difference also adds a `warnings[]` line.
+- An import needs a renderer (the merge runs on the GPU). `sizeX/sizeY` cannot be combined with `heightmapPath`.
+
+```jsonc
+{ "name": "Terrain", "heightmapPath": "Saved/Terrain/height.png",   // 883 x 883 samples
+  "location": [-22000, -22000, 0], "scale": [50, 50, 5],
+  "componentsX": 7, "componentsY": 7, "sectionsPerComponent": 4,  // 7 x 2 x 63 = 882 quads
+  "layers": [ { "layerInfoPath": "/Game/Terrain/LI_Grass", "maskPath": "Saved/Terrain/mask_grass.png" } ] }
+```
+
+## Writing raw heights (`edit`)
+
+`edit` with `operation: "set"` writes exactly one sample per vertex of the resolved region, and the region is resolved after clamping to the landscape extent. Any other count is refused with `HEIGHT_DATA_SIZE_MISMATCH`, with `data.expected {sizeX, sizeY, count}`, `data.got` and `data.region`, and nothing is written. The old behaviour filled the whole region with `heightData[0]` and reported success. Every `heightData` entry must be an integer from 0 to 65535, otherwise the call is refused with `INVALID_ARGUMENT` naming the index. Entries used to be dropped or clamped silently, which shifted every later sample.
+
+`heightmapPath` (with `set` only, not with `heightData`) writes an image into a region. Without `region.maxX/maxY`, the region is the image's size starting at `region.minX/minY` (0,0 by default). An image whose size differs from the region is refused with `HEIGHT_DATA_SIZE_MISMATCH`.
+
 ## Layer painting requires a material that declares the layer
 
 Landscape layers are not free-form names — a layer exists only because the **landscape material declares it**. `create_procedural_terrain` (the layer-paint verb, misnamed) cannot invent one, and it will not pretend it did.

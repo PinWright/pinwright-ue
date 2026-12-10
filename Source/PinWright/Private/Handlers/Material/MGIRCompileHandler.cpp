@@ -86,6 +86,7 @@ REGISTER_RPC_HANDLER("material.compile_mgir", "material",
     Result->SetArrayField(TEXT("assetPaths"), AssetValues);
     const bool bSavedToDisk = Options.bSave && IsAssetSaveStateDurable(CompileResult.SaveState);
     AddAssetSaveReport(Result, Options.bSave, bSavedToDisk, CompileResult.SaveState);
+    Result->SetNumberField(TEXT("saveAttempts"), CompileResult.SaveAttempts);
     if (CompileResult.SaveState == EAssetSaveState::BlockedByPie)
     {
         Result->SetStringField(TEXT("saveError"), ErrorCodes::ERR_PIE_ACTIVE);

@@ -18,6 +18,8 @@
 #include "Handlers/Render/FlatRegionStats.h"
 #include "Handlers/Render/MeshPreviewCaptureUtils.h"
 #include "Handlers/Render/OpenLevelCapture.h"
+#include "Handlers/Render/CaptureShots.h"
+#include "Utils/JsonUtils.h"
 #include "Handlers/Render/OrthoTileCaptureUtils.h"
 #include "Handlers/Render/PoseListCapture.h"
 #include "Handlers/Render/PreviewSceneRig.h"
@@ -2013,7 +2015,7 @@ bool PinWrightOpenLevelCapture::Handle(FHandlerContext& Ctx)
 
 bool PinWrightOpenLevelCapture::Handle(FHandlerContext& Ctx,
     const PinWrightRenderCapture::FViewportCaptureHooks& Hooks,
-    const PinWrightOpenLevelCapture::FSuccessDecorator& DecorateSuccess)
+    const PinWrightOpenLevelCapture::FSuccessDecorator& DecorateSuccess, const FString& Subdirectory)
 {
     PinWrightRenderCapture::FViewportCaptureRequest Request;
     FString ErrorCode;
@@ -2227,7 +2229,7 @@ bool PinWrightOpenLevelCapture::Handle(FHandlerContext& Ctx,
         SceneViewport,
         Request,
         TEXT("OpenLevel"),
-        TEXT("OpenLevel"),
+        Subdirectory,
         Capture,
         ErrorCode,
         ErrorMessage,
@@ -2326,6 +2328,162 @@ bool PinWrightOpenLevelCapture::Handle(FHandlerContext& Ctx,
     return true;
 }
 
+// render.capture_open_level `shots`: every shot is one ordinary capture of this verb (the same
+// Handle, through a capturing context), so a batch cannot drift from a single call.
+static bool PwOpenLevelCaptureShots(FHandlerContext& Ctx)
+{
+    const TSharedPtr<FJsonObject>& Payload = Ctx.GetRawPayload();
+    const TArray<TSharedPtr<FJsonValue>>* ShotValues = Ctx.GetArray(TEXT("shots"));
+    if (!ShotValues || ShotValues->Num() == 0)
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("shots must be a non-empty array of shot objects"));
+        return true;
+    }
+    for (const TCHAR* PerShot : {TEXT("filename"), TEXT("location"), TEXT("rotation")})
+    {
+        if (Payload->HasField(PerShot))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+                TEXT("'%s' is per shot when shots is given: put it in each shot (pose, name)."), PerShot));
+            return true;
+        }
+    }
+    FString ErrCode;
+    FString ErrMsg;
+    int32 MaxShots = 0;
+    if (!PinWrightCameraFrame::ParseMaxShots(Payload, MaxShots, ErrCode, ErrMsg))
+    {
+        Ctx.SendError(ErrCode, ErrMsg);
+        return true;
+    }
+    if (ShotValues->Num() > MaxShots)
+    {
+        Ctx.SendError(ErrorCodes::ERR_TOO_MANY_SHOTS, FString::Printf(
+            TEXT("%d shots exceed maxShots %d. Raise maxShots (up to %d) or split the list."),
+            ShotValues->Num(), MaxShots, PinWrightCameraFrame::GMaxShotsCeiling));
+        return true;
+    }
+    const FString OutputFolder = Ctx.GetString(TEXT("outputFolder"));
+    if (!PinWrightCaptureShots::IsValidOutputFolder(OutputFolder))
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+            TEXT("outputFolder '%s' must be one folder name of at most 64 letters, digits, '_' or '-'."),
+            *OutputFolder));
+        return true;
+    }
+
+    // Every shot becomes the single-call payload: the set-level fields, then the shot's own.
+    static const TArray<FString> ShotKeys = {
+        TEXT("name"), TEXT("location"), TEXT("rotation"), TEXT("eye"), TEXT("target"), TEXT("up"),
+        TEXT("matrixWorld"), TEXT("convention"), TEXT("fov"), TEXT("width"), TEXT("height")};
+    TArray<TSharedPtr<FJsonObject>> ShotPayloads;
+    TArray<FString> ShotNames;
+    int32 LargestWidth = 0;
+    int32 LargestHeight = 0;
+    for (int32 Index = 0; Index < ShotValues->Num(); ++Index)
+    {
+        const TSharedPtr<FJsonObject>* ShotObj = nullptr;
+        TArray<FString> Unknown;
+        TOptional<FVector> Location;
+        TOptional<FRotator> Rotation;
+        FString ShotError;
+        if (!(*ShotValues)[Index].IsValid() || !(*ShotValues)[Index]->TryGetObject(ShotObj) || !ShotObj)
+        {
+            ShotError = TEXT("is not an object");
+        }
+        else if (!RejectUnknownKeys(*ShotObj, ShotKeys, Unknown, ERejectUnknownKeysMode::AllSorted))
+        {
+            ShotError = FString::Printf(TEXT("has unknown key(s) [%s]; valid: [%s]"),
+                *FString::Join(Unknown, TEXT(", ")), *FString::Join(ShotKeys, TEXT(", ")));
+        }
+        else
+        {
+            PinWrightCaptureShots::ParsePose(*ShotObj, Location, Rotation, ErrCode, ShotError);
+        }
+        if (!ShotError.IsEmpty())
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(TEXT("shots[%d] %s"), Index, *ShotError));
+            return true;
+        }
+
+        TSharedPtr<FJsonObject> ShotPayload = MakeShared<FJsonObject>();
+        ShotPayload->Values = Payload->Values;
+        for (const TCHAR* SetOnly : {TEXT("shots"), TEXT("outputFolder"), TEXT("maxShots")})
+        {
+            ShotPayload->RemoveField(SetOnly);
+        }
+        for (const TCHAR* Field : {TEXT("fov"), TEXT("width"), TEXT("height")})
+        {
+            if ((*ShotObj)->HasField(Field))
+            {
+                ShotPayload->SetField(Field, (*ShotObj)->TryGetField(Field));
+            }
+        }
+        if (Location.IsSet())
+        {
+            ShotPayload->SetObjectField(TEXT("location"), PinWrightRenderCapture::MakeVectorObject(Location.GetValue()));
+        }
+        if (Rotation.IsSet())
+        {
+            ShotPayload->SetObjectField(TEXT("rotation"), PinWrightRenderCapture::MakeRotatorObject(Rotation.GetValue()));
+        }
+        FString Name;
+        (*ShotObj)->TryGetStringField(TEXT("name"), Name);
+        ShotPayload->SetStringField(TEXT("filename"), Name.IsEmpty()
+            ? FString::Printf(TEXT("Shot_%03d"), Index) : Name);
+        ShotNames.Add(Name.IsEmpty() ? FString::Printf(TEXT("Shot_%03d"), Index) : Name);
+        LargestWidth = FMath::Max(LargestWidth, static_cast<int32>(GetJsonNumberField(ShotPayload, TEXT("width"), 768.0)));
+        LargestHeight = FMath::Max(LargestHeight, static_cast<int32>(GetJsonNumberField(ShotPayload, TEXT("height"), 768.0)));
+        ShotPayloads.Add(ShotPayload);
+    }
+    if (!PinWrightCameraFrame::CheckShotSetCost(ShotPayloads.Num(), LargestWidth, LargestHeight, false, ErrMsg))
+    {
+        Ctx.SendError(ErrorCodes::ERR_TOO_MANY_SHOTS, ErrMsg);
+        return true;
+    }
+
+    const FString Subdirectory = OutputFolder.IsEmpty() ? FString(TEXT("OpenLevel")) : FString(TEXT("OpenLevel")) / OutputFolder;
+    const PinWrightRenderCapture::FViewportCaptureHooks NoHooks;
+    const PinWrightOpenLevelCapture::FSuccessDecorator NoDecorator;
+    TArray<TSharedPtr<FJsonValue>> Results;
+    FString FirstError;
+    int32 Failed = 0;
+    for (int32 Index = 0; Index < ShotPayloads.Num(); ++Index)
+    {
+        FResponseCapture Capture;
+        FHandlerContext ShotCtx = FHandlerContext::MakeContextWithCapture(
+            Ctx.GetRequestId(), Ctx.GetMethod(), ShotPayloads[Index], Ctx.GetSubsystem(), &Capture);
+        PinWrightOpenLevelCapture::Handle(ShotCtx, NoHooks, NoDecorator, Subdirectory);
+        TSharedPtr<FJsonObject> Result = Capture.Result.IsValid() ? Capture.Result : MakeShared<FJsonObject>();
+        if (!Capture.bSuccess)
+        {
+            ++Failed;
+            FirstError = FirstError.IsEmpty() ? Capture.ErrorCode : FirstError;
+            Result->SetStringField(TEXT("error"), Capture.ErrorCode);
+            Result->SetStringField(TEXT("message"), Capture.Message);
+        }
+        Result->SetNumberField(TEXT("index"), Index);
+        Result->SetStringField(TEXT("name"), ShotNames[Index]);
+        Results.Add(MakeShared<FJsonValueObject>(Result));
+    }
+
+    TSharedPtr<FJsonObject> Response = MakeShared<FJsonObject>();
+    Response->SetArrayField(TEXT("shots"), Results);
+    Response->SetNumberField(TEXT("shotCount"), Results.Num());
+    Response->SetNumberField(TEXT("failedCount"), Failed);
+    Response->SetStringField(TEXT("outputFolder"),
+        FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()) / TEXT("Screenshots") / Subdirectory);
+    if (Failed > 0)
+    {
+        Ctx.SendError(FirstError, FString::Printf(
+            TEXT("%d of %d shots failed; shots[] carries every result, the first error is %s."),
+            Failed, Results.Num(), *FirstError), Response);
+        return true;
+    }
+    Ctx.SendSuccess(Response);
+    return true;
+}
+
 // ---- render.capture_open_level ----
 REGISTER_RPC_HANDLER("render.capture_open_level", "render", "Capture the active opened Level Editor viewport from a caller-specified camera as an exact-size PNG.",
     RPC_PARAMS(
@@ -2353,11 +2511,32 @@ REGISTER_RPC_HANDLER("render.capture_open_level", "render", "Capture the active 
             "location/rotation for that. What it buys is the `framing` block -- the verdict, measured "
             "against the pose the renderer resolved to, on whether the subject is provably out of frame. "
             "`blank` cannot answer that question: a frame of empty landscape is neither black nor blank. "
-            "Both `framing` and the `subject` block are present only when a subject was resolved.")
+            "Both `framing` and the `subject` block are present only when a subject was resolved."),
+        RPC_PARAM_OPT("shots", "array",
+            "Capture a list of poses in one call, each an object {name?, pose, fov?, width?, height?}. The pose is ONE of: "
+            "location/rotation; eye + target (+ up, default {0,0,1}), UE world cm; matrixWorld (4 rows of 4 numbers, "
+            "translation in the last column) + convention 'blender' (Blender camera matrix_world, metres, mapped to UE as "
+            "(x, -y, z) * 100) or 'ue' (columns: camera forward, right, up; cm). Every other parameter applies to every shot, "
+            "and each shot is exactly one ordinary call of this verb, so shots[] entries carry the single-call response plus "
+            "name and index (or error and message). Every shot is attempted; any failure answers with the first shot's error "
+            "code and the full shots[] in the payload. filename, location and rotation are per shot."),
+        RPC_PARAM_OPT("outputFolder", "string",
+            "With shots: write them into Saved/Screenshots/OpenLevel/<outputFolder>/. One folder name of at most 64 letters, digits, '_' or '-'."),
+        RPC_PARAM_OPT("maxShots", "integer", PINWRIGHT_MAX_SHOTS_PARAM_DESC)
     ))
 {
     if (!PinWrightRendering::RequireRenderer(Ctx))
     {
+        return true;
+    }
+    if (Ctx.GetRawPayload().IsValid() && Ctx.GetRawPayload()->HasField(TEXT("shots")))
+    {
+        return PwOpenLevelCaptureShots(Ctx);
+    }
+    if (Ctx.GetRawPayload().IsValid()
+        && (Ctx.GetRawPayload()->HasField(TEXT("outputFolder")) || Ctx.GetRawPayload()->HasField(TEXT("maxShots"))))
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("outputFolder and maxShots apply only with shots."));
         return true;
     }
 

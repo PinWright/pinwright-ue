@@ -138,6 +138,8 @@ Places one or more instances of a foliage type. The registry lists `transforms` 
 
 **The batch ends with a cluster-tree rebuild, and the response measures it.** The engine's add path holds `bAutoRebuildTreeOnInstanceChanges` false for the whole batch and restores it without rebuilding, so before this fix a scatter was stored, saved and reloaded correctly and **drew nothing in the session that placed it** — with `instances_count`, `renderedInstanceCount`, `ledgerMatchesRendered` and `expectedDrawnInstances` all agreeing on a number the viewport did not contain. The verb now closes with `FFoliageInfo::Refresh`, the same call the engine's own removal path makes, and reports `builtInstanceCount` (the component's `NumBuiltInstances`) and `clusterTreeUpToDate` measured afterwards. Both are omitted, never zeroed, when the type has no cluster tree to read; `clusterTreeWarning` fires if the tree ends up short. See *Four instance counts* above.
 
+**`replace: true` re-runs a scatter instead of stacking it.** Before adding, every existing instance of this foliage type on the level's foliage actor is removed through the same `RemoveInstances` path `foliage.remove` uses, in one undo transaction with the add. The response reports `replacedCount`. Other foliage types are untouched.
+
 ### foliage.add_type
 
 Creates one `UFoliageType_InstancedStaticMesh` from a static mesh and saves it. Two arguments decide where it lands, and they are not interchangeable.
@@ -147,6 +149,8 @@ Creates one `UFoliageType_InstancedStaticMesh` from a static mesh and saves it. 
 **`savePath` (optional, default `/Game/Foliage`) is how you choose the folder.** Same spelling, same validation and the same `SECURITY_VIOLATION` on an unsafe value as `foliage.create_procedural`; a path containing `..` or sitting outside a mounted root is refused before anything is created. The effective folder is always echoed as `save_path` whether you supplied it or not, so the destination is never a literal you have to know.
 
 The response also carries `asset_path` (the object path, which round-trips through `asset.exists` / `foliage.add_instances` / `foliage.remove`), `used_mesh`, and `densityScalingEnabled` read back off the asset rather than echoed from the request.
+
+**Instance settings.** `cullDistance` is a number (the max, in cm, with min 0) or `{min, max}`. It writes `UFoliageType::CullDistance`, where a max of 0 means never culled. `collisionProfile` must name a profile the project defines (`NoCollision`, `BlockAll`, ...), otherwise the call is refused with `INVALID_ARGUMENT`; it is written to the type's `BodyInstance`. `castShadow` writes `CastShadow`. All three are validated before any asset is created or touched. They are read back as `cullDistance {min, max}`, `collisionProfile` and `castShadow`, which the response always carries. When one of them changes an existing type, the type is re-posted (`PostEditChange`) so instances already placed pick up the setting.
 
 ### foliage.create_procedural
 

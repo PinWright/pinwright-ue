@@ -272,6 +272,10 @@ Removes the listed `indices`, or every instance with `all: true`. Exactly one of
 - **Removal renumbers.** The engine closes the gap left by each removed index, so a surviving instance's index can change. Re-read with `actor.get_instances` before you address an instance by index again.
 - `removed` is the instance count before minus after. It is not copied from the request.
 
+### actor.set_blueprint_variables
+
+**The construction script reruns once after the writes on an editor-world actor.** `rerunConstruction` defaults to `true` there, so a Blueprint that builds its look in its construction script (a sky actor, a procedural prop) refreshes in the level as soon as its variables change; `constructionRerun` in the response says whether it ran. It is `false` when nothing was applied, when the class has no Blueprint in its hierarchy (the engine has no construction script to rerun), or when you pass `rerunConstruction: false`. The rerun destroys and rebuilds every construction-built component, so a component path read before the call is stale after it; instance variable values survive. In PIE and game worlds the default is `false` and `true` is refused with `INVALID_ARGUMENT`: a running game's actor is not reconstructed.
+
 ### actor.set_component_properties
 
 Sets UPROPERTY values on one named component. `Mobility` is applied first so later edits are accepted by a Static component; `SimulatePhysics` has a dedicated path. Per-property failures go to `warnings` while the call succeeds.
@@ -331,9 +335,10 @@ Spawn or duplicate many actors in one call, one per `transforms[]` entry.
 
 Args:
 
-- exactly one source: `shape` (BasicShapes primitive), `meshPath` (static/skeletal mesh), `classPath` (UClass/BP) or `sourceActor` (existing actor).
-- `transforms` (array, **required**) — `[{location, rotation?, scale?, name?, materialPath?, materialPaths?}]`, non-empty and capped at 512. Missing `rotation`/`scale` are identity/`(1,1,1)`; missing `name` auto-labels `<base>_<i>`; missing material keys inherit the batch default.
+- exactly one source: `shape` (BasicShapes primitive), `meshPath` (static/skeletal mesh), `classPath` (UClass/BP) or `sourceActor` (existing actor) — or none, when every entry carries its own `meshPath`.
+- `transforms` (array, **required**) — `[{location, rotation?, scale?, name?, meshPath?, tags?, materialPath?, materialPaths?}]`, non-empty and capped at 5000. Missing `rotation`/`scale` are identity/`(1,1,1)`; missing `name` auto-labels `<base>_<i>` (the entry mesh's name when it has one); missing material keys inherit the batch default. An entry `meshPath` (static or skeletal mesh) overrides the batch source for that entry, so one call places a mixed scatter. `tags` (strings) are added to the actor's `Tags`.
 - `folder` (string) — World Outliner folder assigned to every spawned actor.
+- `replaceFolder` (boolean, editor only, needs `folder`) — after every check has passed, delete each actor whose Outliner folder is **exactly** `folder` (subfolders are kept), then spawn the batch. The response reports `replacedCount`. The call is refused when `sourceActor` is itself in that folder.
 - `materialPath` (string) / `materialPaths` (array) — the **batch-level default** material binding, applied to every spawned actor. Same slot semantics as [`actor.spawn`](actor.spawn.md).
 
 ```js
@@ -367,7 +372,7 @@ call({
 })
 ```
 
-Gotchas: zero or multiple sources, or more than 512 transforms, is `INVALID_PARAMS`. An entry without `location` spawns at world origin; it is *not* dropped.
+Gotchas: multiple sources, no source while some entry lacks `meshPath`, more than 5000 transforms, a non-string `tags` entry, or `replaceFolder` without `folder` is `INVALID_PARAMS`. An entry `meshPath` that does not resolve to a mesh is `ASSET_LOAD_FAILED` naming `transforms[i]`; it is resolved in a pre-pass, so **nothing spawns** and `replaceFolder` deletes nothing. An entry without `location` spawns at world origin; it is *not* dropped.
 
 Partial success is explicit: failed entries appear in `skipped` as `{index, reason}` with reasons `transforms[] entry is not a JSON object`, `actor creation returned null for this transform`, `DuplicateActor returned null for the source actor`, or `duplicate failed: EditorActorSubsystem is unavailable`. `skippedCount` is always present; `skipped` is capped at 32 with `skippedTruncated:true`; `count` + `skippedCount` == `requested`.
 

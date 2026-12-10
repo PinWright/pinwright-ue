@@ -1155,13 +1155,14 @@ REGISTER_RPC_HANDLER("asset.move", "asset", "Move an asset to a different folder
 // ============================================================================
 // asset.delete
 // ============================================================================
-REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whole content folders. Provide path (alias: assetPath) for a single deletion or paths (alias: assetPaths) for a batch (one is required). Returns a per-entry results[] array plus deleted[]/failed[]; success is true only when every requested path is gone afterwards, and existsAfter reports whether anything survived. Every entry is probed against BOTH the asset registry and the .uasset on disk (existsOnDisk), because the engine's delete can tear the objects out of memory and still leave the file — those entries carry memoryDiskDivergence. Does NOT close open asset editors or force-GC first: a still-referenced, open, or read-only asset will fail its entry — read inMemoryReferencers (the live holders that blocked it), close its editor (editor.close_asset) and retry. Deletes are NOT forced by default: a path anything still references is refused with errorCode ASSET_IN_USE and refused:true, having changed nothing — pass force:true to delete anyway and read that parameter's description first, because force nulls every in-memory reference irreversibly and can still leave the file behind.",
+REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whole content folders. Provide path (alias: assetPath) for a single deletion or paths (alias: assetPaths) for a batch (one is required). Returns a per-entry results[] array plus deleted[]/failed[]; success is true only when every requested path is gone afterwards, and existsAfter reports whether anything survived. Every entry is probed against BOTH the asset registry and the .uasset on disk (existsOnDisk), because the engine's delete can tear the objects out of memory and still leave the file — those entries carry memoryDiskDivergence and orphanFileKeptReason; when the package has already left memory and was not dirty, the verb removes the left-over file itself and the entry reports orphanFileRemoved. Does NOT close open asset editors or force-GC first: a still-referenced, open, or read-only asset will fail its entry — read inMemoryReferencers (the live holders that blocked it), close its editor (editor.close_asset) and retry. Deletes are NOT forced by default: a path anything still references is refused with errorCode ASSET_IN_USE and refused:true, having changed nothing — pass force:true to delete anyway and read that parameter's description first, because force nulls every in-memory reference irreversibly and can still leave the file behind.",
     RPC_PARAMS(
         AssetPathParamUtils::DeleteSinglePathParamOpt(
             TEXT("Single asset or folder path to delete (e.g. '/Game/Foo/SM_Bar' or '/Game/Foo'). Alias: assetPath.")),
         AssetPathParamUtils::DeleteBatchPathsParamOpt(
             TEXT("Array of asset/folder paths for batch deletion; preferred for multi-asset cleanup. Alias: assetPaths.")),
-        RPC_PARAM_OPT("force", "boolean", "Delete even when something still references the target; defaults to false, which refuses a referenced path with ASSET_IN_USE and changes nothing. force:true runs the engine's Force Delete: it replaces EVERY in-memory pointer to the asset with null editor-wide and marks each of those packages dirty BEFORE the engine decides whether the .uasset may go — irreversibly (no transaction, no undo), and the file can still survive, leaving the referencers broken. Entries deleted this way report referencesNulled; do not save any package named there, reload it with asset.reload instead.")
+        RPC_PARAM_OPT("force", "boolean", "Delete even when something still references the target; defaults to false, which refuses a referenced path with ASSET_IN_USE and changes nothing. force:true runs the engine's Force Delete: it replaces EVERY in-memory pointer to the asset with null editor-wide and marks each of those packages dirty BEFORE the engine decides whether the .uasset may go — irreversibly (no transaction, no undo), and the file can still survive, leaving the referencers broken. Entries deleted this way report referencesNulled; do not save any package named there, reload it with asset.reload instead."),
+        RPC_PARAM_OPT("discard", "boolean", "Delete a loaded level even when it or a package in its level set (streaming levels, one-file-per-actor packages) has unsaved changes, dropping them; defaults to false, which refuses that path with UNSAVED_CHANGES, lists the packages in dirtyPackages and changes nothing. Applies with and without force; a clean or unloaded level never needs it.")
     ))
 {
     // Both slots resolve through AssetPathParamUtils so the `assetPath` / `assetPaths`
@@ -1194,6 +1195,7 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
     // packages BEFORE the engine decides whether the .uasset may go - see
     // Utils/AssetDeletePolicy.h for the engine ordering and why nothing restores them.
     const bool bForce = Ctx.GetBool(TEXT("force"), false);
+    const bool bDiscardUnsaved = Ctx.GetBool(TEXT("discard"), false);
 
     // Query referencers BEFORE deleting — after deletion the registry would
     // have already purged those entries.
@@ -1228,6 +1230,7 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
     bool bAnySurvived = false;
     bool bAnyDiverged = false;
     bool bAnyRefused = false;
+    bool bAnyUnsavedRefused = false;
     bool bAnyForced = false;
 
     for (const FString& Path : PathsToDelete)
@@ -1248,8 +1251,9 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
         AssetDeletePolicy::FResult DeleteResult;
         if (bExistedBefore)
         {
-            DeleteResult = bIsDirectory ? AssetDeletePolicy::DeleteDirectory(Path, bForce)
-                                        : AssetDeletePolicy::DeleteAsset(Path, bForce);
+            DeleteResult = bIsDirectory
+                ? AssetDeletePolicy::DeleteDirectory(Path, bForce, bDiscardUnsaved)
+                : AssetDeletePolicy::DeleteAsset(Path, bForce, bDiscardUnsaved);
         }
         const bool bEngineReportedDelete = DeleteResult.bDeleted;
 
@@ -1299,6 +1303,12 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
         Entry->SetBoolField(TEXT("deleteReported"), bEngineReportedDelete && bGone);
         Entry->SetBoolField(TEXT("deleted"), bExistedBefore && bGone);
         Entry->SetBoolField(TEXT("missing"), !bExistedBefore);
+        if (DeleteResult.bOrphanFileRemoved)
+        {
+            // The engine tore the objects down and left the file; the package had left memory,
+            // so the policy removed it (AssetDeletePolicy::RemoveOrphanedPackageFile).
+            Entry->SetBoolField(TEXT("orphanFileRemoved"), true);
+        }
 
         if (DeleteResult.bForced)
         {
@@ -1347,7 +1357,14 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
                 // dirtied, the file is untouched. Say so in the entry rather than letting it
                 // read as an ordinary failed delete.
                 Entry->SetBoolField(TEXT("refused"), true);
-                Entry->SetStringField(TEXT("errorCode"), ErrorCodes::ERR_ASSET_IN_USE);
+                Entry->SetStringField(TEXT("errorCode"), DeleteResult.bRefusedUnsavedChanges
+                    ? ErrorCodes::ERR_UNSAVED_CHANGES : ErrorCodes::ERR_ASSET_IN_USE);
+                if (DeleteResult.bRefusedUnsavedChanges)
+                {
+                    Entry->SetArrayField(TEXT("dirtyPackages"),
+                        MakeStringJsonArray(DeleteResult.DirtyPackages));
+                    bAnyUnsavedRefused = true;
+                }
                 Entry->SetStringField(TEXT("refusalReason"), DeleteResult.Message);
                 Entry->SetBoolField(TEXT("referencesPreserved"), true);
                 Entry->SetArrayField(TEXT("referencers"),
@@ -1362,6 +1379,11 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
             {
                 Entry->SetBoolField(TEXT("engineReportedDelete"), true);
                 Entry->SetBoolField(TEXT("memoryDiskDivergence"), true);
+                if (!DeleteResult.OrphanFileKeptReason.IsEmpty())
+                {
+                    Entry->SetStringField(TEXT("orphanFileKeptReason"),
+                        DeleteResult.OrphanFileKeptReason);
+                }
                 bAnyDiverged = true;
             }
         }
@@ -1427,7 +1449,8 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
                 " memoryDiskDivergence is set on at least one entry: the engine reported those "
                 "objects deleted while the .uasset is still on disk, so the editor's view and the "
                 "content directory disagree until it restarts - do not re-save assets that "
-                "referenced them.");
+                "referenced them. A file whose package has left memory is removed by this verb "
+                "(orphanFileRemoved); orphanFileKeptReason says why this one was kept.");
         }
         if (bAnyRefused)
         {
@@ -1436,7 +1459,9 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
                 "and nothing about it changed: no reference was nulled, no package was "
                 "dirtied, the .uasset is intact. Read its referencers / inMemoryReferencers, "
                 "repoint or delete those holders, and retry; pass force:true only after "
-                "reading that parameter's description.");
+                "reading that parameter's description. An entry refused with UNSAVED_CHANGES is a "
+                "loaded level with unsaved changes (dirtyPackages): save it with level.save, or "
+                "pass discard:true to drop them.");
         }
         Resp->SetStringField(TEXT("failureHint"), Hint);
     }
@@ -1444,7 +1469,8 @@ REGISTER_RPC_HANDLER("asset.delete", "asset", "Delete one or more assets or whol
     {
         // Top-level too, because a batch's per-entry codes are easy to miss and this is the
         // one failure mode where retrying unchanged can never succeed.
-        Resp->SetStringField(TEXT("errorCode"), ErrorCodes::ERR_ASSET_IN_USE);
+        Resp->SetStringField(TEXT("errorCode"), bAnyUnsavedRefused
+            ? ErrorCodes::ERR_UNSAVED_CHANGES : ErrorCodes::ERR_ASSET_IN_USE);
     }
     if (bAnyForced)
     {

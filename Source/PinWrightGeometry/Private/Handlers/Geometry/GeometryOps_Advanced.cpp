@@ -24,6 +24,8 @@
 #endif
 
 #include "MeshBoundaryLoops.h"
+#include "DynamicMeshEditor.h"
+#include "Generators/SweepGenerator.h"
 
 #include "GeometryScript/MeshBasicEditFunctions.h"
 #include "GeometryScript/MeshNormalsFunctions.h"
@@ -72,6 +74,77 @@ namespace
             0.0f,     // RotationAngleDeg
             1.0f,     // MiterLimit
             nullptr);
+    }
+
+    // `uv_world`: the same sweep AppendSweepPolygon builds (identity transform, no miter, unit
+    // start/end scale, no flip - the only arguments Sweep passes it), with world-scaled UVs. The engine
+    // wrapper never sets bUVScaleRelativeWorld, so its V is the normalised path parameter
+    // (1 at the first frame, 0 at the last), unusable for anything repeating along a long path.
+    // Here U = metres around the profile and V = metres of arc length from the FIRST frame (the
+    // custom PathTexCoord replaces the engine's reversed 1 - s/L, which SectionScale.Y = L/100
+    // would otherwise turn into metres from the end); caps take 1 UV per metre.
+    void GeometryOpsAdvanced_AppendSweepPolygonWorldUV(
+        UDynamicMesh* Mesh,
+        const FGeometryScriptPrimitiveOptions& PrimOptions,
+        const TArray<FVector2D>& PolygonVertices,
+        const TArray<FTransform>& PathFrames,
+        bool bCapped,
+        bool bLoop = false)
+    {
+        using namespace UE::Geometry;
+        FGeneralizedCylinderGenerator SweepGen;
+        for (const FVector2D& Point : PolygonVertices)
+        {
+            SweepGen.CrossSection.AppendVertex(FVector2d(Point.X, Point.Y));
+        }
+        for (const FTransform& SweepXForm : PathFrames)
+        {
+            SweepGen.Path.Add(SweepXForm.GetLocation());
+            const FQuaterniond Rotation(SweepXForm.GetRotation());
+            SweepGen.PathFrames.Add(FFrame3d(SweepXForm.GetLocation(), Rotation.AxisY(), Rotation.AxisZ(), Rotation.AxisX()));
+            const FVector3d Scale = SweepXForm.GetScale3D();
+            SweepGen.PathScales.Add(FVector2d(Scale.Y, Scale.Z));
+        }
+        double Total = 0.0;
+        SweepGen.PathTexCoord.Add(0.0f);
+        for (int32 i = 1; i < SweepGen.Path.Num(); ++i)
+        {
+            Total += Distance(SweepGen.Path[i - 1], SweepGen.Path[i]);
+            SweepGen.PathTexCoord.Add(float(Total));
+        }
+        if (bLoop)
+        {
+            // A loop takes Path.Num() + 1 coordinates: the seam ring repeats the first position
+            // with V = the full circumference (SweepGenerator.h, PathTexCoord).
+            Total += Distance(SweepGen.Path.Last(), SweepGen.Path[0]);
+            SweepGen.PathTexCoord.Add(float(Total));
+        }
+        for (float& V : SweepGen.PathTexCoord)
+        {
+            V = float(V / FMath::Max(Total, double(FMathf::ZeroTolerance)));
+        }
+        SweepGen.bLoop = bLoop;
+        SweepGen.bCapped = bCapped && !bLoop;
+        SweepGen.bPolygroupPerQuad = (PrimOptions.PolygroupMode == EGeometryScriptPrimitivePolygroupMode::PerQuad);
+        SweepGen.InitialFrame = FFrame3d(SweepGen.Path[0]);
+        SweepGen.bUVScaleRelativeWorld = true;
+        SweepGen.UnitUVInWorldCoordinates = 100.0f;
+        SweepGen.Generate();
+
+        FDynamicMesh3 Swept(&SweepGen);
+        const bool bEmpty = Mesh->IsEmpty();
+        Mesh->EditMesh([&](FDynamicMesh3& EditMesh)
+        {
+            if (bEmpty)
+            {
+                EditMesh.Copy(Swept);
+            }
+            else
+            {
+                FMeshIndexMappings Mappings;
+                FDynamicMeshEditor(&EditMesh).AppendMesh(&Swept, Mappings);
+            }
+        }, EDynamicMeshChangeType::GeneralEdit, EDynamicMeshAttributeChangeFlags::Unknown, false);
     }
 
     // The circular cross-section both sweep verbs derive from a mesh's bounding box. Neither
@@ -713,8 +786,29 @@ FOpResult Sweep(UDynamicMesh* Mesh, const FSweepParams& Params, const FSweepPath
         // sweepStatus still reported a successful sweep. The frame-count log that narrated
         // the line above is gone - sweepStatus already carries the step count, and the
         // .pwmodel compiler turns one line per op into one line per part.
-        GeometryOpsAdvanced_AppendSweepPolygonCompat(Mesh, PrimOptions, SweepTransform,
-            PolygonVertices, PathFrames, /*bLoop*/ false, /*bCapped*/ Params.bCap);
+        // `closed`: a loop, on a caller's path only (the vertical fallback is a straight line).
+        // A last frame returning to the first is the author closing the ring by hand: dropped,
+        // or the loop would carry a zero-length segment at the seam.
+        bool bLoop = Params.bClosed && Path.Samples.Num() >= 2;
+        if (bLoop && PathFrames.Num() > 3
+            && FVector::Dist(PathFrames.Last().GetLocation(), PathFrames[0].GetLocation()) <= 0.01)
+        {
+            PathFrames.Pop();
+        }
+        if (bLoop && PathFrames.Num() < 3)
+        {
+            Result.Warnings.Add(TEXT("closed needs at least 3 distinct path frames; swept open"));
+            bLoop = false;
+        }
+        if (Params.bUVWorld)
+        {
+            GeometryOpsAdvanced_AppendSweepPolygonWorldUV(Mesh, PrimOptions, PolygonVertices, PathFrames, Params.bCap, bLoop);
+        }
+        else
+        {
+            GeometryOpsAdvanced_AppendSweepPolygonCompat(Mesh, PrimOptions, SweepTransform,
+                PolygonVertices, PathFrames, bLoop, /*bCapped*/ Params.bCap && !bLoop);
+        }
     }
 
     FinishOp(Mesh, Result);

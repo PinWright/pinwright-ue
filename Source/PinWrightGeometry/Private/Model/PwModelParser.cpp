@@ -1287,7 +1287,11 @@ TArray<FPwModelOpSpec> BuildOpTable()
         MakeParam(TEXT("scales"), EPwModelParamType::PointList2, TEXT(""),
             TEXT("Cross-section scale as a LAW along the path, [(alpha, scale), …], where alpha is the normalised position from the first frame (0) to the last (1). Piecewise-linear between knots and HELD outside the outermost pair, never extrapolated. This is what `scale_start` / `scale_end` cannot say: those interpolate LINEARLY, so a swept tube could taper only straight, and any radius law that is not a straight line - a power-law taper, an exponential flare, a bulge - had to be split into one sweep per span with the radii matched by hand at every join. At least 2 knots; alpha strictly ascending within [0, 1]; every scale positive, because 0 collapses the section onto the path and a negative one reflects it and reverses the tube's facing normals. It does not resample `path=`: alpha is evaluated at the frames you wrote.")),
         MakeParam(TEXT("cap"), EPwModelParamType::Bool, TEXT("true"),
-            TEXT("Cap both ends of the sweep. sweep never loops: a path that returns to its start is still swept OPEN and still capped, unlike extrude_along_spline.")),
+            TEXT("Cap both ends of the sweep. Without `closed`, sweep never loops: a path that returns to its start is still swept OPEN and still capped, unlike extrude_along_spline. No effect with closed=true.")),
+        MakeParam(TEXT("closed"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("Sweep the path as a closed LOOP: the ring wraps from the last frame back to the first and shares the seam vertices, so the result is one watertight tube with no caps (`cap` is ignored). A last frame repeating the first is dropped. Needs at least 3 distinct frames, else it warns and sweeps open. Works with uv_world: V runs on to the full circumference in metres at the seam. Default false keeps the open sweep.")),
+        MakeParam(TEXT("uv_world"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("World-scaled UVs: U = metres around the profile, V = metres of arc length from the first path frame (caps: 1 UV per metre), so a material can repeat something every N metres ALONG the path - coping block seams, lane markings. Default false keeps the engine's normalised UVs (V runs 1 at the first frame to 0 at the last whatever the length), so existing models are unchanged.")),
     });
     AcceptMaterialSlot(Sweep);
     Ops.Add(MoveTemp(Sweep));

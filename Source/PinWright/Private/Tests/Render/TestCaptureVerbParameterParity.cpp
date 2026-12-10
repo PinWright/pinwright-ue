@@ -787,12 +787,12 @@ namespace CaptureVerbParameterParityTest
           TEXT("`bWarmupShot` documents a caller affordance"), TEXT("P6.") },
 
         // ---- rejectBlank: reasoned on the three camera verbs, unreasoned on the fourth
-        { TEXT("camera.frame_actor"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 502,
+        { TEXT("camera.frame_actor"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 384,
           TEXT("These verbs deliberately do NOT set bRejectBlankCapture"),
           TEXT("Reasoned: an actor legitimately reviewed against a dark backdrop must not hard-fail, so the caller gets the numbers and decides.") },
-        { TEXT("camera.orbit_shots"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 502,
+        { TEXT("camera.orbit_shots"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 384,
           TEXT("These verbs deliberately do NOT set bRejectBlankCapture"), TEXT("Same reasoned refusal.") },
-        { TEXT("camera.animation_shots"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 502,
+        { TEXT("camera.animation_shots"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GShotPlanUtils, 384,
           TEXT("These verbs deliberately do NOT set bRejectBlankCapture"), TEXT("Same reasoned refusal.") },
         { TEXT("render.capture_animation_preview"), TEXT("bRejectBlankCapture"), GapKind::Declaration, GPlan, 664,
           TEXT("`rejectBlank`'s absence is reasoned and documented"),

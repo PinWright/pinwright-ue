@@ -34,7 +34,9 @@ namespace PinWrightOpenLevelCapture
     FString MakePieWorldWarning(bool bCapturedPieWorld, int32 LivePieWorldCount);
 
     bool Handle(FHandlerContext& Ctx);
+    // Subdirectory is under Saved/Screenshots; `shots` with an outputFolder passes OpenLevel/<folder>.
     bool Handle(FHandlerContext& Ctx,
         const PinWrightRenderCapture::FViewportCaptureHooks& Hooks,
-        const FSuccessDecorator& DecorateSuccess);
+        const FSuccessDecorator& DecorateSuccess,
+        const FString& Subdirectory = TEXT("OpenLevel"));
 }

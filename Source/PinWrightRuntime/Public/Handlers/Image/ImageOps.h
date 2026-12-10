@@ -93,6 +93,10 @@ namespace PinWrightImage
     // Opaque copy of Src into Dst at (OriginX, OriginY). Refuses when Src would leave Dst.
     PINWRIGHTRUNTIME_API bool BlitInto(FBitmap& Dst, const FBitmap& Src, int32 OriginX, int32 OriginY, FString& OutErr);
 
+    // Resample Src to exactly W x H (FImageUtils::ImageResize, sRGB filtered in linear space,
+    // output opaque). Refuses a non-positive size or an invalid source.
+    PINWRIGHTRUNTIME_API bool ResizeBitmap(const FBitmap& Src, int32 W, int32 H, FBitmap& Out, FString& OutErr);
+
     // Cut one tile out of a mosaic.
     //
     // The origin comes from PinWrightTileGrid::TilePixelToPixel and the size from the grid's own

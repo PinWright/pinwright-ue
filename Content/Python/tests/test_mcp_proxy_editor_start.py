@@ -1944,7 +1944,8 @@ class ProxyEditorRunTestsTest(unittest.TestCase):
     def test_tool_schemas(self):
         schema = EDITOR_RUN_TESTS_TOOL["inputSchema"]
         self.assertEqual(set(schema["required"]), {"filter", "reason", "mode"})
-        self.assertEqual(set(schema["properties"]), {"filter", "reason", "mode", "slot_wait"})
+        self.assertEqual(set(schema["properties"]),
+                         {"filter", "reason", "mode", "slot_wait", "display"})
         self.assertFalse(schema["additionalProperties"])
         self.assertEqual(set(EDITOR_TEST_STATUS_TOOL["inputSchema"]["properties"]),
                          {"logPath", "runId"})

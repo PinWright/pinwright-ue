@@ -616,6 +616,10 @@ namespace ErrorCodes
     // roughly one line per pixel the overlay IS the image, which is the buried-detail failure
     // that made low-opacity grids mandatory in the first place.
     inline constexpr TCHAR ERR_GRID_TOO_DENSE[]                             = TEXT("GRID_TOO_DENSE");
+    // landscape.edit operation=set: heightData (or the heightmapPath image) does not hold exactly
+    // one sample per vertex of the resolved region. Refused instead of the old silent fill with
+    // heightData[0]; data carries expected {sizeX,sizeY,count} and got.
+    inline constexpr TCHAR ERR_HEIGHT_DATA_SIZE_MISMATCH[]                  = TEXT("HEIGHT_DATA_SIZE_MISMATCH");
     inline constexpr TCHAR ERR_HEIGHT_READ_FAILED[]                         = TEXT("HEIGHT_READ_FAILED");
     // spatial.ground_actors / spatial.verify_grounding: the target actor is an ISM/HISM scatter
     // holder. Its world bounds are the union of EVERY instance, so its "footprint" is a whole
@@ -832,6 +836,17 @@ namespace ErrorCodes
     // used to match the three it knew and let anything else fall through to a zero delta,
     // returning success with modifiedVertices 0 - so a typo was indistinguishable from a
     // stamp on already-correct terrain. Error data carries validToolModes[].
+    // landscape.create / landscape.edit heightmapPath / layers[].maskPath: the file exists but the
+    // Landscape Editor importer cannot decode it (unsupported format, corrupt or empty image).
+    inline constexpr TCHAR ERR_LANDSCAPE_IMPORT_FILE_INVALID[]              = TEXT("LANDSCAPE_IMPORT_FILE_INVALID");
+    // landscape.create heightmapPath: the image fits some landscape layout, but not the one the
+    // caller fixed (componentsX/Y, quadsPerComponent, sectionsPerComponent), or a layer mask is
+    // a different resolution than the heightmap. data.validLayouts lists the layouts that fit.
+    inline constexpr TCHAR ERR_LANDSCAPE_IMPORT_SIZE_MISMATCH[]             = TEXT("LANDSCAPE_IMPORT_SIZE_MISMATCH");
+    // landscape.create heightmapPath: no layout maps the image onto whole components exactly
+    // ((size - 1) divisible by quads x sections). Refused, never resampled or padded;
+    // data.nearestSizes lists sample counts that would fit.
+    inline constexpr TCHAR ERR_LANDSCAPE_IMPORT_UNFITTABLE[]                = TEXT("LANDSCAPE_IMPORT_UNFITTABLE");
     inline constexpr TCHAR ERR_LANDSCAPE_INVALID_TOOL_MODE[]                = TEXT("LANDSCAPE_INVALID_TOOL_MODE");
     inline constexpr TCHAR ERR_LANDSCAPE_MATERIAL_NO_LAYERS[]               = TEXT("LANDSCAPE_MATERIAL_NO_LAYERS");
     inline constexpr TCHAR ERR_LANDSCAPE_NOT_FOUND[]                        = TEXT("LANDSCAPE_NOT_FOUND");

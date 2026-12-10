@@ -576,6 +576,9 @@ bool FNestedParamKeyGateAdoptionRatchetTest::RunTest(const FString& Parameters)
         // New verb, closed from its first release: instance rows are exactly
         // {location, rotation, scale, space, index}.
         TEXT("actor.add_instances:transforms"),
+        // New param, closed from its first release: import layer entries are exactly
+        // {name, maskPath, layerInfoPath}.
+        TEXT("landscape.create:layers"),
         // The gate fixture in this file.
         TEXT("_test.nested_param_gate:grid"),
         TEXT("_test.nested_param_gate:states"),

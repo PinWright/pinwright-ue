@@ -10,7 +10,8 @@
 //
 // It refuses rather than comparing incomparable things:
 //   * different pixel dimensions -> IMAGE_SIZE_MISMATCH (no pixel of one corresponds to a pixel of
-//     the other, so a difference image would be a picture of the misalignment);
+//     the other, so a difference image would be a picture of the misalignment), unless the caller
+//     asks for resizeBToA, which resamples B onto A's grid and says so in the response;
 //   * georeferences that describe different ground -> GEOREFERENCE_MISMATCH.
 // Those are separate codes because the recoveries differ: re-capture at the same resolution, vs.
 // re-derive the georeference. Two images CAN legitimately be the same ground at different
@@ -65,7 +66,12 @@ REGISTER_RPC_HANDLER("image.compare", "image",
         RPC_PARAM_REQ("imageA", "filepath",
             "Path to the first image (the reference, by convention). Absolute, or relative to the project directory."),
         RPC_PARAM_REQ("imageB", "filepath",
-            "Path to the second image (the capture, by convention). Must have the same pixel dimensions as imageA."),
+            "Path to the second image (the capture, by convention). Must have the same pixel dimensions as imageA unless resizeBToA is true."),
+        RPC_PARAM_DEF("resizeBToA", "boolean",
+            "Resample imageB to imageA's pixel size before comparing (stretched, aspect not kept) instead of refusing a size mismatch. The response reports imageB's original size in resizedB; a changed aspect ratio adds resizedB.aspectChanged.",
+            "false"),
+        RPC_PARAM_OPT("overlay", "object",
+            "Also write <prefix>_overlay.png, imageB blended over imageA: {alpha} in [0, 1], the weight of B (default 0.5). alpha 0 is A, 1 is B."),
         RPC_PARAM_OPT("georeferenceA", "object",
             "The ground imageA covers, in the same shape image.tile takes and writes. Optional, but if either georeference is supplied BOTH must be: a one-sided georeference proves nothing about whether the pair is comparable."),
         RPC_PARAM_OPT("georeferenceB", "object",
@@ -82,7 +88,7 @@ REGISTER_RPC_HANDLER("image.compare", "image",
         RPC_PARAM_OPT("outputDir", "filepath",
             "Directory for both output PNGs. Defaults to <ProjectSaved>/PinWright/image/compare."),
         RPC_PARAM_OPT("outputPrefix", "string",
-            "Filename stem for both outputs (<prefix>_side_by_side.png and <prefix>_difference.png). Defaults to <baseA>_vs_<baseB>."),
+            "Filename stem for the outputs (<prefix>_side_by_side.png, <prefix>_difference.png and, with overlay, <prefix>_overlay.png). Defaults to <baseA>_vs_<baseB>."),
         RPC_PARAM_DEF("overwrite", "boolean",
             "Replace existing files at the target paths. When false (the default) the call refuses before writing anything.",
             "false")
@@ -110,6 +116,28 @@ REGISTER_RPC_HANDLER("image.compare", "image",
         return true;
     }
 
+    TSharedPtr<FJsonObject> ResizedB;
+    if ((A.Width != B.Width || A.Height != B.Height) && Ctx.GetBool(TEXT("resizeBToA"), false))
+    {
+        ResizedB = MakeShared<FJsonObject>();
+        ResizedB->SetNumberField(TEXT("fromWidth"), B.Width);
+        ResizedB->SetNumberField(TEXT("fromHeight"), B.Height);
+        const double AspectA = static_cast<double>(A.Width) / A.Height;
+        const double AspectB = static_cast<double>(B.Width) / B.Height;
+        if (FMath::Abs(AspectA / AspectB - 1.0) > 0.01)
+        {
+            ResizedB->SetBoolField(TEXT("aspectChanged"), true);
+        }
+        FBitmap Resized;
+        FString ResizeErr;
+        if (!ResizeBitmap(B, A.Width, A.Height, Resized, ResizeErr))
+        {
+            Ctx.SendError(ErrorCodes::ERR_DECODE_FAILED, ResizeErr);
+            return true;
+        }
+        B = MoveTemp(Resized);
+    }
+
     if (A.Width != B.Width || A.Height != B.Height)
     {
         TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
@@ -120,7 +148,7 @@ REGISTER_RPC_HANDLER("image.compare", "image",
         Payload->SetNumberField(TEXT("widthB"), B.Width);
         Payload->SetNumberField(TEXT("heightB"), B.Height);
         Ctx.SendError(ErrorCodes::ERR_IMAGE_SIZE_MISMATCH,
-            FString::Printf(TEXT("imageA is %d x %d and imageB is %d x %d. No pixel of one corresponds to a pixel of the other, so a difference composite would be a picture of the misalignment. Re-capture at a matching resolution, or tile both through image.tile on the same georeference and compare tile by tile."),
+            FString::Printf(TEXT("imageA is %d x %d and imageB is %d x %d. No pixel of one corresponds to a pixel of the other, so a difference composite would be a picture of the misalignment. Re-capture at a matching resolution, pass resizeBToA:true, or tile both through image.tile on the same georeference and compare tile by tile."),
                 A.Width, A.Height, B.Width, B.Height),
             Payload);
         return true;
@@ -184,18 +212,43 @@ REGISTER_RPC_HANDLER("image.compare", "image",
     }
     const bool bLabels = Ctx.GetBool(TEXT("labels"), true);
 
+    const TSharedPtr<FJsonObject> OverlayArg = Ctx.GetObject(TEXT("overlay"));
+    if (Ctx.GetRawPayload().IsValid() && Ctx.GetRawPayload()->HasField(TEXT("overlay")) && !OverlayArg.IsValid())
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, TEXT("'overlay' must be an object {alpha}."));
+        return true;
+    }
+    double OverlayAlpha = 0.5;
+    if (OverlayArg.IsValid())
+    {
+        FString UnknownErr;
+        if (!RejectUnknownKeys(OverlayArg, { TEXT("alpha") }, TEXT("overlay"), UnknownErr))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, UnknownErr);
+            return true;
+        }
+        if (OverlayArg->HasField(TEXT("alpha"))
+            && (!OverlayArg->TryGetNumberField(TEXT("alpha"), OverlayAlpha) || !(OverlayAlpha >= 0.0 && OverlayAlpha <= 1.0)))
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_PARAMS, TEXT("'overlay.alpha' must be a number in [0, 1]."));
+            return true;
+        }
+    }
+
     const FString DefaultPrefix = SanitizeBaseName(FPaths::GetBaseFilename(PathA), TEXT("a")) +
         TEXT("_vs_") + SanitizeBaseName(FPaths::GetBaseFilename(PathB), TEXT("b"));
     const FString Prefix = SanitizeBaseName(Ctx.GetString(TEXT("outputPrefix")), DefaultPrefix);
     const FString OutputDir = ResolveOutputDir(Ctx.GetString(TEXT("outputDir")), TEXT("compare"));
     const FString SideBySidePath = OutputDir / (Prefix + TEXT("_side_by_side.png"));
     const FString DifferencePath = OutputDir / (Prefix + TEXT("_difference.png"));
+    const FString OverlayPath = OverlayArg.IsValid() ? OutputDir / (Prefix + TEXT("_overlay.png")) : FString();
 
     if (!Ctx.GetBool(TEXT("overwrite"), false))
     {
         TArray<FString> Existing;
         if (IFileManager::Get().FileExists(*SideBySidePath)) { Existing.Add(SideBySidePath); }
         if (IFileManager::Get().FileExists(*DifferencePath)) { Existing.Add(DifferencePath); }
+        if (!OverlayPath.IsEmpty() && IFileManager::Get().FileExists(*OverlayPath)) { Existing.Add(OverlayPath); }
         if (Existing.Num() > 0)
         {
             Ctx.SendError(ErrorCodes::ERR_ALREADY_EXISTS,
@@ -291,6 +344,30 @@ REGISTER_RPC_HANDLER("image.compare", "image",
         return true;
     }
 
+    // Written last, so the side-by-side + difference pair above keeps its own partial-write rule.
+    if (!OverlayPath.IsEmpty())
+    {
+        FBitmap Overlay;
+        MakeBitmap(A.Width, A.Height, FColor::Black, Overlay, MakeErr);
+        for (int32 Index = 0; Index < A.Pixels.Num(); ++Index)
+        {
+            const FLinearColor Blend = FMath::Lerp(FLinearColor::FromSRGBColor(A.Pixels[Index]),
+                FLinearColor::FromSRGBColor(B.Pixels[Index]), static_cast<float>(OverlayAlpha));
+            Overlay.Pixels[Index] = Blend.ToFColorSRGB();
+            Overlay.Pixels[Index].A = 255;
+        }
+        if (!SaveBitmapPng(OverlayPath, Overlay, ErrCode, ErrMsg))
+        {
+            TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
+            TArray<TSharedPtr<FJsonValue>> Partial;
+            Partial.Add(MakeShared<FJsonValueString>(SideBySidePath));
+            Partial.Add(MakeShared<FJsonValueString>(DifferencePath));
+            Payload->SetArrayField(TEXT("partialOutputs"), Partial);
+            Ctx.SendError(ErrCode, FString::Printf(TEXT("%s (overlay). The side-by-side and difference WERE written and are still on disk."), *ErrMsg), Payload);
+            return true;
+        }
+    }
+
     // ---- report ----
     const double PixelCount = static_cast<double>(A.Pixels.Num());
     TSharedPtr<FJsonObject> StatsObj = MakeShared<FJsonObject>();
@@ -329,6 +406,15 @@ REGISTER_RPC_HANDLER("image.compare", "image",
     Result->SetNumberField(TEXT("height"), A.Height);
     Result->SetStringField(TEXT("sideBySide"), SideBySidePath);
     Result->SetStringField(TEXT("difference"), DifferencePath);
+    if (!OverlayPath.IsEmpty())
+    {
+        Result->SetStringField(TEXT("overlay"), OverlayPath);
+        Result->SetNumberField(TEXT("overlayAlpha"), OverlayAlpha);
+    }
+    if (ResizedB.IsValid())
+    {
+        Result->SetObjectField(TEXT("resizedB"), ResizedB);
+    }
     Result->SetNumberField(TEXT("amplify"), Amplify);
     Result->SetNumberField(TEXT("gapPx"), GapPx);
     Result->SetBoolField(TEXT("georeferenced"), bGeoreferenced);

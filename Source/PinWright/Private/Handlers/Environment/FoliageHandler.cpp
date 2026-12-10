@@ -22,6 +22,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Engine/CollisionProfile.h"
+#include "ScopedTransaction.h"
 #include "FoliageType.h"
 #include "FoliageTypeObject.h"
 #include "FoliageType_InstancedStaticMesh.h"
@@ -1680,7 +1682,7 @@ REGISTER_RPC_HANDLER("foliage.get_instances", "foliage", "Get foliage instances,
 }
 
 // ---- foliage.add_type ----
-REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type asset from a static mesh. The response reports densityScalingEnabled - the type's bEnableDensityScaling, which decides whether the foliage.DensityScale scalability cvar culls this type's instances at render time - because a caller had no way to tell which regime a type is in.",
+REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type asset from a static mesh. The response reports densityScalingEnabled - the type's bEnableDensityScaling, which decides whether the foliage.DensityScale scalability cvar culls this type's instances at render time - because a caller had no way to tell which regime a type is in. cullDistance, collisionProfile and castShadow set the type's instance settings and are read back as cullDistance {min,max}, collisionProfile and castShadow.",
     RPC_PARAMS(
         RPC_PARAM_REQ("name", "string",
             "BARE asset name for the new foliage type - not a path. A name carrying '/' (or any "
@@ -1701,7 +1703,14 @@ REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type a
             "type's instances (0.4 at sg.FoliageQuality 1, 0 at 0) while the instances stay stored; "
             "with it false the type is exempt at every scalability level. Engine default: false. "
             "Enable it for detail meshes without collision, leave it off for anything gameplay "
-            "depends on.")
+            "depends on."),
+        RPC_PARAM_OPT("cullDistance", "number|object",
+            "Instance cull distance in cm (UFoliageType::CullDistance): a number sets the max (min 0), "
+            "or {min, max}. 0 max means never culled. Engine default 0/0."),
+        RPC_PARAM_OPT("collisionProfile", "string",
+            "Collision profile name for the instances (BodyInstance), e.g. NoCollision, BlockAll. "
+            "Must be a profile the project defines, else INVALID_ARGUMENT."),
+        RPC_PARAM_OPT("castShadow", "boolean", "Whether instances cast shadows (UFoliageType::CastShadow). Engine default true.")
     ))
 {
   auto* Payload = Ctx.GetRawPayload().Get();
@@ -1787,6 +1796,40 @@ REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type a
   bool bEnableDensityScaling = false;
   Payload->TryGetBoolField(TEXT("enableDensityScaling"), bEnableDensityScaling);
 
+  // Instance settings a scatter needs to ship (gap 14): cull distance, collision and shadow.
+  // Validated before anything loads or is created.
+  TOptional<FInt32Interval> CullDistance;
+  if (Payload->HasField(TEXT("cullDistance"))) {
+    double MinCull = 0.0, MaxCull = 0.0;
+    const TSharedPtr<FJsonObject>* CullObj = nullptr;
+    bool bCullOk = Payload->TryGetNumberField(TEXT("cullDistance"), MaxCull);
+    if (!bCullOk && Payload->TryGetObjectField(TEXT("cullDistance"), CullObj) && CullObj) {
+      (*CullObj)->TryGetNumberField(TEXT("min"), MinCull);
+      bCullOk = (*CullObj)->TryGetNumberField(TEXT("max"), MaxCull);
+    }
+    if (!bCullOk || MinCull < 0.0 || MaxCull < 0.0 || (MaxCull > 0.0 && MinCull > MaxCull) || MaxCull > MAX_int32) {
+      Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+          TEXT("cullDistance must be a non-negative number (the max, in cm) or {min, max} with 0 <= min <= max."));
+      return true;
+    }
+    CullDistance = FInt32Interval(FMath::RoundToInt32(MinCull), FMath::RoundToInt32(MaxCull));
+  }
+  FString CollisionProfile;
+  if (Payload->TryGetStringField(TEXT("collisionProfile"), CollisionProfile) && !CollisionProfile.IsEmpty()) {
+    FCollisionResponseTemplate Template;
+    if (!UCollisionProfile::Get()->GetProfileTemplate(FName(*CollisionProfile), Template)) {
+      Ctx.SendError(TEXT("INVALID_ARGUMENT"), FString::Printf(
+          TEXT("collisionProfile '%s' is not a collision profile this project defines (Project Settings > Collision)."),
+          *CollisionProfile));
+      return true;
+    }
+  }
+  TOptional<bool> CastShadow;
+  bool bCastShadowValue = true;
+  if (Payload->TryGetBoolField(TEXT("castShadow"), bCastShadowValue)) {
+    CastShadow = bCastShadowValue;
+  }
+
   // Use Silent load to avoid engine warnings
   UStaticMesh *StaticMesh = LoadObject<UStaticMesh>(nullptr, *MeshPath);
   if (!StaticMesh) {
@@ -1849,6 +1892,20 @@ REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type a
   FoliageType->RandomYaw = RandomYaw;
   FoliageType->ReapplyDensity = true;
   FoliageType->bEnableDensityScaling = bEnableDensityScaling ? 1 : 0;
+  if (CullDistance.IsSet()) {
+    FoliageType->CullDistance = CullDistance.GetValue();
+  }
+  if (!CollisionProfile.IsEmpty()) {
+    FoliageType->BodyInstance.SetCollisionProfileName(FName(*CollisionProfile));
+  }
+  if (CastShadow.IsSet()) {
+    FoliageType->CastShadow = CastShadow.GetValue() ? 1 : 0;
+  }
+  // An existing type may already have instances placed; PostEditChange is how the editor
+  // pushes the new settings onto their components. Only when this call changed one of them.
+  if (CullDistance.IsSet() || !CollisionProfile.IsEmpty() || CastShadow.IsSet()) {
+    FoliageType->PostEditChange();
+  }
 
   McpSafeAssetSave(FoliageType);
 
@@ -1869,6 +1926,14 @@ REGISTER_RPC_HANDLER("foliage.add_type", "foliage", "Create a new foliage type a
   // instance count reported for this type later means what it says, and an existing asset
   // reloaded above may already carry the opposite value.
   Resp->SetBoolField(TEXT("densityScalingEnabled"), FoliageType->bEnableDensityScaling != 0);
+  {
+    TSharedPtr<FJsonObject> CullJson = MakeShared<FJsonObject>();
+    CullJson->SetNumberField(TEXT("min"), FoliageType->CullDistance.Min);
+    CullJson->SetNumberField(TEXT("max"), FoliageType->CullDistance.Max);
+    Resp->SetObjectField(TEXT("cullDistance"), CullJson);
+    Resp->SetStringField(TEXT("collisionProfile"), FoliageType->BodyInstance.GetCollisionProfileName().ToString());
+    Resp->SetBoolField(TEXT("castShadow"), FoliageType->CastShadow != 0);
+  }
 
   // Add verification data
   AddAssetVerification(Resp, FoliageType);
@@ -1891,7 +1956,8 @@ REGISTER_RPC_HANDLER("foliage.add_instances", "foliage", "Add foliage instances 
     RPC_PARAMS(
         RPC_PARAM_REQ_ALIAS("foliageTypePath", "path", "Path to foliage type or static mesh asset", "foliageType"),
         RPC_PARAM_OPT("transforms", "array", "Array of {location, rotation, scale} transforms. location is REQUIRED per entry (object {x,y,z} or array [x,y,z]); an entry without one places nothing and is reported in the response's skipped[] array."),
-        RPC_PARAM_OPT("locations", "array", "Array of {x,y,z} positions (legacy, default rotation/scale). Used only when transforms yields nothing; non-object entries are reported in skipped[]. If transforms wins, every entry here is dropped - reported in skipped[] and totalled in ignoredLocationCount.")
+        RPC_PARAM_OPT("locations", "array", "Array of {x,y,z} positions (legacy, default rotation/scale). Used only when transforms yields nothing; non-object entries are reported in skipped[]. If transforms wins, every entry here is dropped - reported in skipped[] and totalled in ignoredLocationCount."),
+        RPC_PARAM_OPT("replace", "boolean", "Remove every existing instance of this foliage type from the level's foliage actor before adding, in the same undo transaction, so a re-run scatter replaces instead of stacking. The response reports replacedCount. Default false.")
     ))
 {
   auto* Payload = Ctx.GetRawPayload().Get();
@@ -2130,6 +2196,20 @@ REGISTER_RPC_HANDLER("foliage.add_instances", "foliage", "Add foliage instances 
     return true;
   }
 
+  // replace: clear this type's instances first, one transaction for the clear and the add, so
+  // an undo restores the previous scatter rather than an empty one.
+  bool bReplace = false;
+  Payload->TryGetBoolField(TEXT("replace"), bReplace);
+  const FScopedTransaction ReplaceTransaction(
+      FText::FromString(TEXT("Replace Foliage Instances")), bReplace);
+  int32 ReplacedCount = 0;
+  if (bReplace) {
+    IFA->Modify();
+    if (FFoliageInfo *ExistingInfo = IFA->FindInfo(FoliageType)) {
+      ReplacedCount = RemoveAllFoliageInstances(*ExistingInfo);
+    }
+  }
+
   int32 Added = 0;
   for (const FFoliageTransformData &TransformData : ParsedTransforms) {
     FFoliageInstance Instance;
@@ -2165,6 +2245,9 @@ REGISTER_RPC_HANDLER("foliage.add_instances", "foliage", "Add foliage instances 
   TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
   Resp->SetBoolField(TEXT("success"), true);
   Resp->SetNumberField(TEXT("instances_count"), Added);
+  if (bReplace) {
+    Resp->SetNumberField(TEXT("replacedCount"), ReplacedCount);
+  }
   // MEASURED after the rebuild above, off the component's own NumBuiltInstances - so the field
   // that says the scatter is on screen is read from the structure that puts it there, not from
   // the array instances_count already counted. Omitted, never zeroed, when this type's foliage

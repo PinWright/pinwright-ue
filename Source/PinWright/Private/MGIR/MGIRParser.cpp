@@ -541,6 +541,11 @@ TArray<FMGIRArg> FMGIRParser::ParseArgs(const FString& ArgsText) const
         if (ColonIndex != INDEX_NONE)
         {
             Arg.Name = TrimmedPart.Left(ColonIndex).TrimStartAndEnd();
+            // A pin name the decompiler had to quote ("a:b": %n) or a backtick name.
+            if (Arg.Name.StartsWith(TEXT("\"")) || Arg.Name.StartsWith(TEXT("`")))
+            {
+                Arg.Name = FIrTextUtils::UnwrapStringOrNameToken(Arg.Name);
+            }
             Arg.Value = TrimmedPart.Mid(ColonIndex + 1).TrimStartAndEnd();
         }
         else

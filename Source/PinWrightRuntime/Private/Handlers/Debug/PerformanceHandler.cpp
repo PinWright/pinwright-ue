@@ -8,6 +8,7 @@
 #include "Handlers/HandlerContext.h"
 #include "Handlers/CVarPriorityPreservingSet.h"
 #include "Handlers/Debug/PerformanceHooks.h"
+#include "Handlers/Debug/BenchmarkStats.h"
 #include "Dispatch/PinWrightWorld.h"
 #include "PinWrightRuntimeSubsystem.h"
 #include "Dom/JsonObject.h"
@@ -44,7 +45,25 @@
 // EmitStringArray — the shared TArray<FString> -> JSON string array emitter used for the
 // `warnings` convention (run_benchmark's requested-vs-measured and stat-file notes).
 #include "Utils/JsonUtils.h"
+#include "Utils/PathUtils.h"
 #include "Utils/RenderingAvailability.h"
+#include "HAL/PlatformMemory.h"
+#include "Misc/FileHelper.h"
+#include "Framework/Application/SlateApplication.h"
+// run_benchmark's per-frame metrics: RHIGetGPUFrameCycles, GNumDrawCallsRHI /
+// GNumPrimitivesDrawnRHI (RHIStats.h since the RHI.h split), IsRunningRHIInSeparateThread, and
+// the GGameThreadTime / GRenderThreadTime / GRHIThreadTime cycle counters (RenderTimer.h on
+// newer engines, RenderCore.h before it).
+#include "RHI.h"
+#include "RHICommandList.h"
+#if __has_include("RHIStats.h")
+#include "RHIStats.h"
+#endif
+#if __has_include("RenderTimer.h")
+#include "RenderTimer.h"
+#else
+#include "RenderCore.h"
+#endif
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -395,18 +414,32 @@ static TSharedPtr<FJsonValue> MakePerformanceCVarEntry(const TCHAR* Name, int32 
 }
 
 // ---- performance.set_scalability ----
-REGISTER_RPC_HANDLER("performance.set_scalability", "performance", "Set the engine scalability quality level. Drives the canonical sg.* group CVars (sg.ViewDistanceQuality, sg.ShadowQuality, ...) via Scalability::SetQualityLevels, which writes them at ECVF_SetByScalability — the LOWEST settable CVar priority. A group already pinned higher (by a device profile, a config, or a prior console 'sg.<Group> N' / 'scalability N' at ECVF_SetByConsole) is therefore NOT overwritten and keeps its pinned value. The response reads the sg.* groups back and reports their effective per-group values plus whether every group reached the requested level, so a success can never silently mean 'nothing changed'.",
+REGISTER_RPC_HANDLER("performance.set_scalability", "performance", "Set the engine scalability quality level. Drives the canonical sg.* group CVars (sg.ViewDistanceQuality, sg.ShadowQuality, ...) via Scalability::SetQualityLevels, which writes them at ECVF_SetByScalability — the LOWEST settable CVar priority. A group already pinned higher (by a device profile, a config, or a prior console 'sg.<Group> N' / 'scalability N' at ECVF_SetByConsole) is therefore NOT overwritten and keeps its pinned value. The response reads the sg.* groups back and reports their effective per-group values plus whether every group reached the requested level, so a success can never silently mean 'nothing changed'. By default the change lives for this session only (persist:false): nothing is written to an ini, so a low-quality perf run does not leave a shared editor (or the game's user settings) at that level after a restart; previousLevel (the single level before the call, -1 when the groups were mixed) is what to pass back to restore this session.",
     RPC_PARAMS(
-        RPC_PARAM_OPT("level", "integer", "Quality level (0=Low, 1=Medium, 2=High, 3=Epic, 4=Cinematic)")
+        RPC_PARAM_OPT("level", "integer", "Quality level (0=Low, 1=Medium, 2=High, 3=Epic, 4=Cinematic)"),
+        RPC_PARAM_OPT("persist", "boolean", "Also save the levels where the engine loads them at startup: the editor's EditorSettings ini, or GameUserSettings in a game process (default false: this session only)")
     ))
 {
     int32 Level = Ctx.GetInt(TEXT("level"), 3);
+    const bool bPersist = Ctx.GetBool(TEXT("persist"), false);
+    const int32 PreviousLevel = Scalability::GetQualityLevels().GetSingleQualityLevel();
 
     Scalability::FQualityLevels Quals;
     Quals.SetFromSingleQualityLevel(Level);
     Scalability::SetQualityLevels(Quals);
-    // Game processes persist scalability where the engine itself does (GameUserSettings).
-    Scalability::SaveState(PinWright::IsGameProcess() ? GGameUserSettingsIni : GEditorIni);
+    // The sg.* writes land in the dependent render CVars through their change callbacks, but the
+    // renderer reads several of them through caches refreshed only by console-variable sinks,
+    // which otherwise run at the next engine tick (docs/lessons.md, the r.ViewDistanceScale
+    // entry). Run them now so the levels apply before this call returns, persisted or not.
+    IConsoleManager::Get().CallAllConsoleVariableSinks();
+    // The ini the engine loads at startup (LaunchEngineLoop.cpp Scalability::LoadState; the same
+    // choice as the console 'scalability auto'): EditorSettings in the editor and PIE,
+    // GameUserSettings in a game process.
+    const FString PersistIni = GIsEditor ? GEditorSettingsIni : GGameUserSettingsIni;
+    if (bPersist)
+    {
+        Scalability::SaveState(PersistIni);
+    }
 
     // Read the canonical sg.* group CVars back after the apply and report their EFFECTIVE
     // values (IConsoleVariable::GetInt returns the current highest-priority value). Because
@@ -449,6 +482,12 @@ REGISTER_RPC_HANDLER("performance.set_scalability", "performance", "Set the engi
 
     TSharedPtr<FJsonObject> Resp = MakeShared<FJsonObject>();
     Resp->SetNumberField(TEXT("requestedLevel"), Level);
+    Resp->SetNumberField(TEXT("previousLevel"), PreviousLevel);
+    Resp->SetBoolField(TEXT("persisted"), bPersist);
+    if (bPersist)
+    {
+        Resp->SetStringField(TEXT("persistedTo"), PersistIni);
+    }
     Resp->SetArrayField(TEXT("appliedGroups"), AppliedGroups);
     // Machine-checkable signal: false means at least one sg.* group did not reach the
     // requested level (a higher-priority pin shadowed the scalability write).
@@ -636,13 +675,17 @@ REGISTER_RPC_HANDLER("performance.configure_texture_streaming", "performance", "
 // the job bind and shared into the core-ticker delegate, which appends one frame per fire.
 struct FPinWrightBenchmarkFrameWindow
 {
-    // One entry per sampled frame, in observation order, in milliseconds.
-    TArray<double> FrameTimesMs;
+    // One series per PinWrightBenchmark::EMetric, one entry per sampled frame after warmup, in
+    // observation order. A metric that is not selected keeps an empty series.
+    TArray<double> Series[PinWrightBenchmark::EMetric::Count];
     // Sum of the sampled deltas — the span the samples actually cover, published as
     // measuredDurationSeconds. Deliberately NOT wall clock: keeping the window and the samples on
     // the same clock is what makes avgFps == 1000/frameTimeMs.mean instead of two numbers that
     // can disagree.
     double MeasuredSeconds = 0.0;
+    // Frame time spent in warmup, and the frames it covered; nothing is sampled until it is over.
+    double WarmupElapsedSeconds = 0.0;
+    int32 WarmupFrames = 0;
     // Wall clock at window open, used only by the backstop below.
     double StartWallSeconds = 0.0;
     // Per-frame background-throttle observations, counted over the same sampled frames:
@@ -654,6 +697,11 @@ struct FPinWrightBenchmarkFrameWindow
     int32 BackgroundFrames = 0;
     int32 GuardHeldFrames = 0;
     int32 ThrottleSettingOnFrames = 0;
+    // Most visible Slate windows seen on one sampled frame. The engine publishes
+    // GRenderThreadTime / GRHIThreadTime once per window PRESENT
+    // (FSlateRHIRenderer::PresentWindow_RenderThread), as the gap since the previous present, so
+    // with more than one window the value left at frame end covers only the last window.
+    int32 MaxVisibleWindows = 0;
 };
 
 // Samples the background-throttle state for the frame just observed. The throttle is an editor
@@ -675,49 +723,92 @@ static void PinWrightSampleBenchmarkThrottleState(FPinWrightBenchmarkFrameWindow
 #endif
 }
 
-// Reduce one window's per-frame samples to the published `frameTimeMs` block. Takes the array by
-// value and sorts it so the percentile reads are index lookups. Returns null when there is nothing
-// to summarize, so the caller OMITS the block rather than publishing a zeroed one.
-static TSharedPtr<FJsonObject> PinWrightSummarizeBenchmarkFrameTimesMs(TArray<double> SamplesMs)
+// The engine's last published value of one non-frame metric: the same globals `stat unit`
+// reads (UnrealClient.cpp, FStatUnitData::DrawStat). Thread and GPU times are published once
+// per drawn frame (FViewport::Draw, the Slate renderer, the GPU profiler's end of frame), so they
+// trail the frame-time sample by one to two frames. GPU index 0 only.
+static double PinWrightReadBenchmarkMetric(int32 Metric)
 {
-    if (SamplesMs.Num() == 0)
+    using namespace PinWrightBenchmark;
+    switch (Metric)
     {
-        return nullptr;
+    case EMetric::Gpu: return FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles(0));
+    case EMetric::Game: return FPlatformTime::ToMilliseconds(GGameThreadTime);
+    case EMetric::Render: return FPlatformTime::ToMilliseconds(GRenderThreadTime);
+    case EMetric::Rhi: return FPlatformTime::ToMilliseconds(GRHIThreadTime);
+    case EMetric::DrawCalls: return (double)GNumDrawCallsRHI[0];
+    case EMetric::Primitives: return (double)GNumPrimitivesDrawnRHI[0];
+    case EMetric::Memory:
+        return (double)FPlatformMemory::GetStats().UsedPhysical / (1024.0 * 1024.0);
+    default: return 0.0;
     }
-    SamplesMs.Sort();
-
-    double TotalMs = 0.0;
-    for (const double SampleMs : SamplesMs)
-    {
-        TotalMs += SampleMs;
-    }
-
-    // Nearest-rank percentile (index = ceil(F * N) - 1, clamped), no interpolation: every number
-    // published here is the duration of a frame that was actually observed. p50/p95 are carried
-    // alongside the mean because a stalling frame can only ADD time, so a mean alone hides the
-    // spikes that are the reason to run a benchmark at all.
-    auto PercentileMs = [&SamplesMs](double Fraction) -> double
-    {
-        const int32 Index = FMath::Clamp(
-            (int32)FMath::CeilToDouble(Fraction * (double)SamplesMs.Num()) - 1,
-            0, SamplesMs.Num() - 1);
-        return SamplesMs[Index];
-    };
-
-    TSharedPtr<FJsonObject> Block = MakeShared<FJsonObject>();
-    Block->SetNumberField(TEXT("min"), SamplesMs[0]);
-    Block->SetNumberField(TEXT("p50"), PercentileMs(0.50));
-    Block->SetNumberField(TEXT("p95"), PercentileMs(0.95));
-    Block->SetNumberField(TEXT("max"), SamplesMs.Last());
-    Block->SetNumberField(TEXT("mean"), TotalMs / (double)SamplesMs.Num());
-    return Block;
 }
 
-REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor frame time over a window: samples every frame for `duration` seconds, then completes the job with the MEASURED frameCount, measuredDurationSeconds, avgFps and frameTimeMs {min, p50, p95, max, mean}, plus backgroundThrottle {throttledFrames, backgroundFrames, guardHeldFrames, throttleCPUWhenNotForegroundFrames} counting how many sampled frames ran under the editor's 3 FPS background CPU throttle and why. Async — the call returns a ticket; poll system.job_status for the measurement. Where the engine still compiles the legacy stat-file capture in, a .uestats is taken alongside and reported as statFileCaptured/statFilePath; UE 5.8 deprecated that capture out, so statFileCaptured is false there and a warning says so (the frame measurement is unaffected — use insights.start_session for a full trace). If no frame time could be observed the job FAILS with FRAME_TIME_NOT_MEASURED; it never completes successfully without numbers.",
+// Why a selected metric read 0 on every sampled frame. Such a metric is listed under
+// unavailableMetrics and its block is omitted: a zero is not a measurement.
+static FString PinWrightBenchmarkUnavailableReason(int32 Metric)
+{
+    using namespace PinWrightBenchmark;
+    switch (Metric)
+    {
+    case EMetric::Gpu:
+        return TEXT("RHIGetGPUFrameCycles read 0 on every sampled frame: this RHI or driver published no GPU frame time (no GPU timestamp queries, or r.GPUStatsEnabled is 0).");
+    case EMetric::Game:
+    case EMetric::Render:
+        return TEXT("read 0 on every sampled frame: game- and render-thread times are published only when a viewport draws (FViewport::Draw), and none drew in the window.");
+    case EMetric::Rhi:
+        return IsRunningRHIInSeparateThread()
+            ? FString(TEXT("GRHIThreadTime read 0 on every sampled frame."))
+            : FString(TEXT("no separate RHI thread runs here, so GRHIThreadTime is never measured; the RHI work is inside renderThreadMs."));
+    case EMetric::DrawCalls:
+    case EMetric::Primitives:
+        return TEXT("GNumDrawCallsRHI / GNumPrimitivesDrawnRHI read 0 on every sampled frame: the GPU profiler published no draw statistics in this build or RHI.");
+    default:
+        return TEXT("read 0 on every sampled frame.");
+    }
+}
+
+// One row per sampled frame, one column per selected metric. False when the file could not be
+// written (the caller reports csvWritten:false and a warning; the measurement still stands).
+static bool PinWrightWriteBenchmarkCsv(const FString& Path, const FPinWrightBenchmarkFrameWindow& Window,
+    const TArray<bool>& Selected)
+{
+    using namespace PinWrightBenchmark;
+    FString Csv = TEXT("frame");
+    for (int32 Metric = 0; Metric < EMetric::Count; ++Metric)
+    {
+        if (Selected[Metric])
+        {
+            Csv += TEXT(",");
+            Csv += Metrics()[Metric].Block;
+        }
+    }
+    Csv += TEXT("\n");
+    for (int32 Row = 0; Row < Window.Series[EMetric::Frame].Num(); ++Row)
+    {
+        Csv += FString::FromInt(Row);
+        for (int32 Metric = 0; Metric < EMetric::Count; ++Metric)
+        {
+            if (Selected[Metric])
+            {
+                Csv += FString::Printf(TEXT(",%.4f"), Window.Series[Metric][Row]);
+            }
+        }
+        Csv += TEXT("\n");
+    }
+    return FFileHelper::SaveStringToFile(Csv, *Path);
+}
+
+REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure frame cost over a window in the editor, PIE or a -game process: after an optional warmup, samples every frame for `duration` seconds, then completes the job with the MEASURED frameCount, measuredDurationSeconds, avgFps and one {min, p50, p95, p99, max, mean} block per selected metric: frameTimeMs, gpuTimeMs, gameThreadMs, renderThreadMs, rhiThreadMs, drawCalls, primitives, memoryMB (process used physical memory). A metric that read 0 on every frame (e.g. no GPU timestamps or no separate RHI thread on this RHI) is not published as zeros: its block is omitted and unavailableMetrics names it with the reason. budget {block: {stat: limit}} returns budgetPassed and budgetFailures (over the limit, or unmeasured). csvPath writes one row per frame. backgroundThrottle counts frames run under the editor's 3 FPS background CPU throttle. Async — the call returns a ticket; poll system.job_status. Where the engine still compiles the legacy stat-file capture in, a .uestats is taken alongside (statFileCaptured/statFilePath); UE 5.8 compiled it out, so a warning says so. If no frame time could be observed the job FAILS with FRAME_TIME_NOT_MEASURED; it never completes successfully without numbers.",
     RPC_PARAMS(
-        RPC_PARAM_OPT("duration", "number", "Length of the measurement window in seconds (default 5)")
+        RPC_PARAM_OPT("duration", "number", "Length of the measurement window in seconds, after warmup (default 5)"),
+        RPC_PARAM_OPT("warmupSeconds", "number", "Frame time to let pass before sampling starts, e.g. to let streaming and shader compiles settle (default 0)"),
+        RPC_PARAM_OPT("metrics", "array", "Metrics to sample: frame, gpu, game, render, rhi, drawcalls, primitives, memory (default all; frame is always sampled)"),
+        RPC_PARAM_OPT("budget", "object", "Upper limits per result block and statistic, e.g. {\"frameTimeMs\": {\"p95\": 33.3}, \"gpuTimeMs\": {\"p99\": 40}, \"drawCalls\": {\"max\": 2000}}; the job reports budgetPassed and budgetFailures. Each block must be a selected metric"),
+        RPC_PARAM_OPT("csvPath", "filepath", "Write one CSV row per sampled frame here (project-relative or absolute); reported back as csvPath with csvWritten and csvRows")
     ))
 {
+    using namespace PinWrightBenchmark;
     if (!PinWrightRendering::RequireRenderer(Ctx))
     {
         return true;
@@ -733,6 +824,47 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
             FString::Printf(TEXT("duration must be greater than 0 seconds (got %f)"), DurationSeconds));
         return true;
     }
+    const double WarmupSeconds = Ctx.GetNumber(TEXT("warmupSeconds"), 0.0);
+    if (!(WarmupSeconds >= 0.0))
+    {
+        Ctx.SendError(TEXT("INVALID_ARGUMENT"),
+            FString::Printf(TEXT("warmupSeconds must be 0 or more (got %f)"), WarmupSeconds));
+        return true;
+    }
+
+    TArray<bool> Selected;
+    Selected.Init(true, EMetric::Count);
+    if (const TArray<TSharedPtr<FJsonValue>>* MetricNames = Ctx.GetArray(TEXT("metrics")))
+    {
+        Selected.Init(false, EMetric::Count);
+        Selected[EMetric::Frame] = true;
+        for (const TSharedPtr<FJsonValue>& Value : *MetricNames)
+        {
+            FString Name;
+            const int32 Metric = (Value.IsValid() && Value->TryGetString(Name)) ? FindMetricByName(Name) : INDEX_NONE;
+            if (Metric == INDEX_NONE)
+            {
+                Ctx.SendError(TEXT("INVALID_ARGUMENT"), FString::Printf(
+                    TEXT("metrics[] entry '%s' is not a metric; use frame, gpu, game, render, rhi, drawcalls, primitives or memory"),
+                    *Name));
+                return true;
+            }
+            Selected[Metric] = true;
+        }
+    }
+
+    const TSharedPtr<FJsonObject> Budget = Ctx.GetObject(TEXT("budget"));
+    if (Budget.IsValid())
+    {
+        const FString BudgetError = ValidateBudget(*Budget, Selected);
+        if (!BudgetError.IsEmpty())
+        {
+            Ctx.SendError(TEXT("INVALID_ARGUMENT"), BudgetError);
+            return true;
+        }
+    }
+
+    const FString CsvPath = ResolveProjectFilePath(Ctx.GetString(TEXT("csvPath")));
 
     FJobBindArgs Args;
     Args.Method = TEXT("performance.run_benchmark");
@@ -742,7 +874,7 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
     Args.StartedPayload->SetNumberField(TEXT("requestedDurationSeconds"), DurationSeconds);
 
     Args.BindNativeDelegate =
-        [DurationSeconds](FJobOnComplete OnComplete)
+        [DurationSeconds, WarmupSeconds, Selected, Budget, CsvPath](FJobOnComplete OnComplete)
     {
 #if PINWRIGHT_HAS_STATS_FILE_CAPTURE
         if (GEngine)
@@ -758,20 +890,41 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
         // delta (see the block comment above), which is the sample.
         FTSTicker::GetCoreTicker().AddTicker(
             FTickerDelegate::CreateLambda(
-                [OnComplete, Window, DurationSeconds](float DeltaTime) mutable -> bool
+                [OnComplete, Window, DurationSeconds, WarmupSeconds, Selected, Budget, CsvPath](float DeltaTime) mutable -> bool
         {
-            Window->FrameTimesMs.Add((double)DeltaTime * 1000.0);
+            // The wall-clock backstop exists because a ticker driven with a zero delta would
+            // never accumulate and would leave this element alive forever in a long-running
+            // editor; whichever condition trips first closes the window, and the
+            // requested-vs-measured warning below is what tells the caller it was cut short.
+            const double WallSeconds = FPlatformTime::Seconds() - Window->StartWallSeconds;
+            const bool bBackstop = WallSeconds >= WarmupSeconds + DurationSeconds + 5.0;
+            if (Window->WarmupElapsedSeconds < WarmupSeconds && !bBackstop)
+            {
+                Window->WarmupElapsedSeconds += (double)DeltaTime;
+                ++Window->WarmupFrames;
+                return true;
+            }
+
+            Window->Series[EMetric::Frame].Add((double)DeltaTime * 1000.0);
+            for (int32 Metric = EMetric::Frame + 1; Metric < EMetric::Count; ++Metric)
+            {
+                if (Selected[Metric])
+                {
+                    Window->Series[Metric].Add(PinWrightReadBenchmarkMetric(Metric));
+                }
+            }
             Window->MeasuredSeconds += (double)DeltaTime;
             PinWrightSampleBenchmarkThrottleState(*Window);
+            if (FSlateApplication::IsInitialized())
+            {
+                TArray<TSharedRef<SWindow>> VisibleWindows;
+                FSlateApplication::Get().GetAllVisibleWindowsOrdered(VisibleWindows);
+                Window->MaxVisibleWindows = FMath::Max(Window->MaxVisibleWindows, VisibleWindows.Num());
+            }
 
             // The window closes on ACCUMULATED frame time so that the samples and
-            // measuredDurationSeconds describe the same span. The wall-clock backstop exists
-            // because a ticker driven with a zero delta would never accumulate and would leave
-            // this element alive forever in a long-running editor; whichever condition trips
-            // first closes the window, and the requested-vs-measured warning below is what tells
-            // the caller the window was cut short.
-            const double WallSeconds = FPlatformTime::Seconds() - Window->StartWallSeconds;
-            if (Window->MeasuredSeconds < DurationSeconds && WallSeconds < DurationSeconds + 5.0)
+            // measuredDurationSeconds describe the same span.
+            if (Window->MeasuredSeconds < DurationSeconds && !bBackstop)
             {
                 return true;
             }
@@ -785,8 +938,8 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
             StatFilePath = StopStatFileCaptureAndResolvePath(nullptr);
 #endif
 
-            const TSharedPtr<FJsonObject> FrameTimeMs =
-                PinWrightSummarizeBenchmarkFrameTimesMs(Window->FrameTimesMs);
+            const TArray<double>& FrameTimes = Window->Series[EMetric::Frame];
+            const TSharedPtr<FJsonObject> FrameTimeMs = Summarize(FrameTimes);
             if (!FrameTimeMs.IsValid() || Window->MeasuredSeconds <= 0.0)
             {
                 // The exact shape this verb was fixed for: a caller builds on a completed job, so
@@ -794,7 +947,7 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
                 // measurement. Refusals log at Warning, never Error.
                 UE_LOG(LogPinWrightSubsystem, Warning,
                     TEXT("performance.run_benchmark: no frame time observed over %d sampled frame(s) (%f s accumulated); failing the job instead of completing it without a measurement."),
-                    Window->FrameTimesMs.Num(), Window->MeasuredSeconds);
+                    FrameTimes.Num(), Window->MeasuredSeconds);
                 OnComplete(false, nullptr, TEXT("FRAME_TIME_NOT_MEASURED"));
                 return false;
             }
@@ -802,10 +955,52 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
             auto R = MakeShared<FJsonObject>();
             R->SetNumberField(TEXT("requestedDurationSeconds"), DurationSeconds);
             R->SetNumberField(TEXT("measuredDurationSeconds"), Window->MeasuredSeconds);
-            R->SetNumberField(TEXT("frameCount"), Window->FrameTimesMs.Num());
+            R->SetNumberField(TEXT("warmupSeconds"), Window->WarmupElapsedSeconds);
+            R->SetNumberField(TEXT("warmupFrames"), Window->WarmupFrames);
+            R->SetNumberField(TEXT("frameCount"), FrameTimes.Num());
             R->SetObjectField(TEXT("frameTimeMs"), FrameTimeMs);
-            R->SetNumberField(TEXT("avgFps"),
-                (double)Window->FrameTimesMs.Num() / Window->MeasuredSeconds);
+            R->SetNumberField(TEXT("avgFps"), (double)FrameTimes.Num() / Window->MeasuredSeconds);
+
+            TArray<FString> SelectedNames;
+            TArray<TSharedPtr<FJsonValue>> Unavailable;
+            for (int32 Metric = 0; Metric < EMetric::Count; ++Metric)
+            {
+                if (!Selected[Metric])
+                {
+                    continue;
+                }
+                SelectedNames.Add(Metrics()[Metric].Name);
+                if (Metric == EMetric::Frame)
+                {
+                    continue;
+                }
+                const TArray<double>& Samples = Window->Series[Metric];
+                const bool bPerPresentOnly = Window->MaxVisibleWindows > 1
+                    && (Metric == EMetric::Render || Metric == EMetric::Rhi);
+                if (!bPerPresentOnly && Samples.ContainsByPredicate([](double Value) { return Value > 0.0; }))
+                {
+                    R->SetObjectField(Metrics()[Metric].Block, Summarize(Samples));
+                    continue;
+                }
+                TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+                Entry->SetStringField(TEXT("metric"), Metrics()[Metric].Name);
+                Entry->SetStringField(TEXT("block"), Metrics()[Metric].Block);
+                Entry->SetStringField(TEXT("reason"), bPerPresentOnly
+                    ? FString::Printf(TEXT("%d Slate windows were visible: the engine sets render- and RHI-thread time once per window present, as the gap since the previous present, so its frame-end value covers only the last window (stat unit shows the same). Close the other windows (Content Browser, floating tabs, notifications) or measure in a -game process."), Window->MaxVisibleWindows)
+                    : PinWrightBenchmarkUnavailableReason(Metric));
+                Unavailable.Add(MakeShared<FJsonValueObject>(Entry));
+            }
+            R->SetArrayField(TEXT("metrics"), EmitStringArray(SelectedNames));
+            R->SetArrayField(TEXT("unavailableMetrics"), Unavailable);
+
+            if (Budget.IsValid())
+            {
+                const TArray<TSharedPtr<FJsonValue>> Failures = EvaluateBudget(*Budget, *R);
+                R->SetObjectField(TEXT("budget"), Budget);
+                R->SetBoolField(TEXT("budgetPassed"), Failures.Num() == 0);
+                R->SetArrayField(TEXT("budgetFailures"), Failures);
+            }
+
             // Whether a .uestats was actually produced — a fact about the stat file, kept plainly
             // separate from whether the benchmark measured anything.
             R->SetBoolField(TEXT("statFileCaptured"), !StatFilePath.IsEmpty());
@@ -824,18 +1019,32 @@ REGISTER_RPC_HANDLER("performance.run_benchmark", "performance", "Measure editor
             R->SetObjectField(TEXT("backgroundThrottle"), Throttle);
 
             TArray<FString> Warnings;
+            if (!CsvPath.IsEmpty())
+            {
+                const bool bCsvWritten = PinWrightWriteBenchmarkCsv(CsvPath, *Window, Selected);
+                R->SetStringField(TEXT("csvPath"), CsvPath);
+                R->SetBoolField(TEXT("csvWritten"), bCsvWritten);
+                if (bCsvWritten)
+                {
+                    R->SetNumberField(TEXT("csvRows"), FrameTimes.Num());
+                }
+                else
+                {
+                    Warnings.Add(FString::Printf(TEXT("Could not write the per-frame CSV to %s; the summary above is unaffected."), *CsvPath));
+                }
+            }
             if (Window->ThrottledFrames > 0)
             {
                 Warnings.Add(FString::Printf(
                     TEXT("%d of %d sampled frame(s) ran under the editor's background CPU throttle (capped at 3 FPS); those frame times measure the throttle, not the scene. Focus the editor or enable the PinWright project setting bDisableBackgroundThrottleWhileAgentActive."),
-                    Window->ThrottledFrames, Window->FrameTimesMs.Num()));
+                    Window->ThrottledFrames, FrameTimes.Num()));
             }
             // Whole frames are sampled, so the window overruns `duration` by up to one frame; the
             // backstop can also close it early. Warn only when the gap is material.
             if (FMath::Abs(Window->MeasuredSeconds - DurationSeconds) > 0.1 * DurationSeconds)
             {
                 Warnings.Add(FString::Printf(
-                    TEXT("Measured window %.3fs differs from the requested %.3fs; frameCount, avgFps and frameTimeMs describe the MEASURED window."),
+                    TEXT("Measured window %.3fs differs from the requested %.3fs; frameCount, avgFps and every metric block describe the MEASURED window."),
                     Window->MeasuredSeconds, DurationSeconds));
             }
 #if !PINWRIGHT_HAS_STATS_FILE_CAPTURE

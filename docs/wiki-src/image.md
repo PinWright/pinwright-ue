@@ -141,10 +141,14 @@ Georeferences are optional. Without them the verb still compares pixels and stil
 
 **A failed write is not clean.** The side-by-side is written first, so a failed difference write leaves `<prefix>_side_by_side.png` on disk with no difference image beside it and no statistics reported. The error names that file in the message and in `partialOutputs[]`; it is never deleted for you.
 
+**`resizeBToA: true` lifts the size refusal.** It resamples B to A's pixel size first. The resample stretches without keeping the aspect ratio. Use it for a reference photo against a render of the same framing. The response reports B's original size in `resizedB {fromWidth, fromHeight}` and adds `aspectChanged: true` when the aspect ratio moved by more than 1%; a stretched B differs partly because of the stretch. **`overlay: {alpha}`** also writes `<prefix>_overlay.png`, a linear-space blend of B over A with weight `alpha` in [0, 1] (default 0.5; 0 is A, 1 is B), reported as `overlay` / `overlayAlpha`. It is written last, so a failed overlay write leaves the other two images on disk and lists them in `partialOutputs[]`.
+
 ### image.contact_sheet
 
 Join several image files into one grid PNG, so one picture shows every view of a subject.
 
-Cells are the size of the largest input; each input is centred unscaled in its cell on a dark grey ground, in row-major order. `columns` defaults to `ceil(sqrt(N))`, so four views make a 2x2 sheet and six make 3x2. Each cell is labelled with its `label`, else its file's base name; `labels: false` leaves the pixels untouched. `cells[]` reports each input's pixel rectangle on the sheet, so a mark found on the sheet maps back to its source file.
+Cells are the size of the largest input; each input is centred in its cell on a dark grey ground, in row-major order. `columns` defaults to `ceil(sqrt(N))`, so four views make a 2x2 sheet and six make 3x2. Each cell is labelled with its `label`, else its file's base name; `labels: false` leaves the pixels untouched. `cells[]` reports each input's pixel rectangle on the sheet, so a mark found on the sheet maps back to its source file.
 
-The usual input is a capture set: `render.capture_asset_preview` with `views: "sides"` or `camera.orbit_shots` returns one PNG per view, and the `shots[].path` values go straight into `images`. The sheet is a derived artifact: an existing `outputPath` is replaced. Refused past 64 inputs or a 8192x8192-pixel sheet.
+The usual input is a capture set: `render.capture_asset_preview` with `views: "sides"` or `camera.orbit_shots` returns one PNG per view, and the `shots[].path` values go straight into `images`. The sheet is a derived artifact: an existing `outputPath` is replaced. Refused past 64 inputs.
+
+**Large inputs are scaled, not refused.** `maxCellEdge` (a whole number of at least 16) downscales each input right after decoding so that its long edge is at most that many pixels. The aspect ratio is kept and nothing is upscaled. Without it, inputs keep their size. Either way, a sheet that would pass 8192x8192 pixels is shrunk uniformly until it fits, and `fitToCeiling: true` reports this. Each `cells[]` entry carries `sourceWidth`, `sourceHeight` and the `scale` applied, so sheet coordinates map back to source pixels. `title` draws a heading band across the top, whose height is `titleBandHeight`; cell rectangles are below it.

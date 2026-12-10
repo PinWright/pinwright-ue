@@ -7,6 +7,7 @@
 #include "Dom/JsonValue.h"
 #include "Factories/MaterialFactoryNew.h"
 #include "Factories/MaterialFunctionFactoryNew.h"
+#include "HAL/PlatformProcess.h"
 #include "Material/MaterialExpressionFactory.h"
 #include "MaterialExpressionIO.h"
 #include "MGIR/MGIRDynamicInputs.h"
@@ -51,6 +52,7 @@ struct FMGIRCompiledBlock
     FString AssetPath;
     int32 ExpressionsCreated = 0;
     EAssetSaveState SaveState = EAssetSaveState::NotRequested;
+    int32 SaveAttempts = 0;
 
     // Measured push of this block's compiled master into the consumers caching instances
     // derived from it. Only material blocks fill it; a function block leaves it at the
@@ -555,13 +557,16 @@ FMGIRCompileResult FinalizeMaterial(UMaterial* Material, const FMGIRCompileOptio
         // the deferred mark-dirty elsewhere does not apply here — the same reasoning
         // MaterialAuthoringHandler.cpp:286-303 records for SaveMaterialAssetToDisk.
         // Do the write for real and let the on-disk probe decide.
-        const bool bSavedToDisk = SaveAssetToDiskReportingPresence(
-            Material, /*bForce=*/true, nullptr, nullptr, &Finalized.SaveState);
+        const bool bSavedToDisk = MGIRSaveRetry::Run([Material](EAssetSaveState& State)
+            {
+                return SaveAssetToDiskReportingPresence(Material, /*bForce=*/true, nullptr, nullptr, &State);
+            }, Finalized.SaveState, Finalized.SaveAttempts);
         if (!bSavedToDisk && Finalized.SaveState != EAssetSaveState::BlockedByPie)
         {
             return FMGIRCompileResult::MakeError(
                 TEXT("MGIR_SAVE_FAILED"),
-                FString::Printf(TEXT("Material compiled but no .uasset reached disk: %s"), *Material->GetPathName()));
+                FString::Printf(TEXT("Material compiled but no .uasset reached disk after %d save attempt(s): %s"),
+                    Finalized.SaveAttempts, *Material->GetPathName()));
         }
     }
 
@@ -598,13 +603,16 @@ FMGIRCompileResult FinalizeMaterialFunction(UMaterialFunction* Function, const F
         // Blueprints either (MaterialAuthoringHandler.cpp:305-307 saves them through the
         // same disk-gated helper), so write for real and gate on the .uasset landing.
         FMGIRCompileResult Finalized;
-        const bool bSavedToDisk = SaveAssetToDiskReportingPresence(
-            Function, /*bForce=*/true, nullptr, nullptr, &Finalized.SaveState);
+        const bool bSavedToDisk = MGIRSaveRetry::Run([Function](EAssetSaveState& State)
+            {
+                return SaveAssetToDiskReportingPresence(Function, /*bForce=*/true, nullptr, nullptr, &State);
+            }, Finalized.SaveState, Finalized.SaveAttempts);
         if (!bSavedToDisk && Finalized.SaveState != EAssetSaveState::BlockedByPie)
         {
             return FMGIRCompileResult::MakeError(
                 TEXT("MGIR_SAVE_FAILED"),
-                FString::Printf(TEXT("Material function compiled but no .uasset reached disk: %s"), *Function->GetPathName()));
+                FString::Printf(TEXT("Material function compiled but no .uasset reached disk after %d save attempt(s): %s"),
+                    Finalized.SaveAttempts, *Function->GetPathName()));
         }
         return Finalized;
     }
@@ -1160,6 +1168,7 @@ FMGIRCompileResult CompileMaterialBlock(
     OutBlock.AssetPath = Material->GetPathName();
     OutBlock.ExpressionsCreated = ExpressionsCreated;
     OutBlock.SaveState = FinalizeResult.SaveState;
+    OutBlock.SaveAttempts = FinalizeResult.SaveAttempts;
     OutBlock.ConsumerRefresh = FinalizeResult.ConsumerRefresh;
     return FMGIRCompileResult();
 }
@@ -1260,8 +1269,23 @@ FMGIRCompileResult CompileFunctionBlock(
     OutBlock.AssetPath = Function->GetPathName();
     OutBlock.ExpressionsCreated = ExpressionsCreated;
     OutBlock.SaveState = FinalizeResult.SaveState;
+    OutBlock.SaveAttempts = FinalizeResult.SaveAttempts;
     return FMGIRCompileResult();
 }
+}
+
+bool MGIRSaveRetry::Run(TFunctionRef<bool(EAssetSaveState&)> Save, EAssetSaveState& OutState,
+                        int32& OutAttempts, float BackoffSeconds)
+{
+    for (OutAttempts = 1; ; ++OutAttempts)
+    {
+        const bool bSaved = Save(OutState);
+        if (bSaved || OutState != EAssetSaveState::Failed || OutAttempts >= MaxAttempts)
+        {
+            return bSaved;
+        }
+        FPlatformProcess::Sleep(BackoffSeconds * OutAttempts);
+    }
 }
 
 FMGIRCompileResult FMGIRCompiler::Compile(const FString& Text, const FMGIRCompileOptions& Options)
@@ -1298,6 +1322,7 @@ FMGIRCompileResult FMGIRCompiler::Compile(const FString& Text, const FMGIRCompil
 
         Result.AssetPaths.Add(CompiledBlock.AssetPath);
         Result.ExpressionsCreated += CompiledBlock.ExpressionsCreated;
+        Result.SaveAttempts += CompiledBlock.SaveAttempts;
         Result.ConsumerRefresh.Accumulate(CompiledBlock.ConsumerRefresh);
         Result.Warnings.Append(CompiledBlock.Warnings);
         if (Result.SaveState == EAssetSaveState::NotRequested

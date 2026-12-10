@@ -577,6 +577,20 @@ Six things about `sweep` and `extrude_along_spline` that the names do not say:
 
   There is no RPC spelling. `geometry.sweep` and `geometry.extrude_along_spline` carry no way to
   hand over a list of knots, the same position `profile=` is in.
+- **`sweep` UVs are normalised unless you write `uv_world=true`.** By default V is the path
+  parameter, 1 at the first frame and 0 at the last whatever the path's length, and U runs 0 to 1
+  around the profile. A material therefore cannot repeat anything every N metres along a path.
+  `uv_world=true` scales both to the world: U = metres around the profile, V = **metres of arc
+  length from the first frame** (caps: 1 UV per metre), so a 7 m path ends at V = 7 and a
+  `frac(V / 0.6)` draws a block seam every 60 cm (coping, kerbs, lane marks). It is opt-in so
+  existing models keep their UVs; `extrude_along_spline` does not take it.
+- **`sweep closed=true` sweeps a loop.** The ring wraps from the last frame back to the first and
+  shares the seam's vertices, so a closed path is **one watertight component** with no caps (`cap`
+  is ignored); a last frame repeating the first (within 0.01 uu) is dropped rather than swept as a
+  zero-length span. It needs at least 3 distinct frames, else it warns and sweeps open. With
+  `uv_world=true` V runs on to the full circumference in metres at the seam, so a ring of coping
+  takes world-scaled seams and stays closed. Without `closed` a returning path is still swept open
+  and capped, as before.
 - **They take `material=`, and untagged they INHERIT the slot of the geometry they append onto.**
   These two are the only modifiers that carry the tag, and they carry it for the same reason
   `append_triangle` and `append_buffers` do: they produce triangles of their own, and triangles

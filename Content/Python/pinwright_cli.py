@@ -156,7 +156,7 @@ def cmd_call(opts, proxy):
 def cmd_start(opts, proxy):
     args = {"name": opts.name, "mode": opts.mode, "reason": opts.reason, "game": opts.game,
             "port": opts.port or 0, "extra_args": list(opts.extra_arg or [])}
-    for key in ("map", "timeout"):
+    for key in ("map", "timeout", "display"):
         if getattr(opts, key) is not None:
             args[key] = getattr(opts, key)
     # Called directly, not through handle, only to keep -PinWrightLaunchedBy=pinwright_cli.
@@ -227,6 +227,8 @@ def build_parser():
     start.add_argument("--port", type=int, help="loopback port; default 0 = ephemeral")
     start.add_argument("--map", help="startup map")
     start.add_argument("--timeout", type=float, help="readiness ceiling in seconds")
+    start.add_argument("--display", choices=("desktop", "xvfb", "xephyr"),
+                       help="Linux, --mode visible: a private X server (default desktop)")
     start.add_argument("--extra-arg", action="append",
                        help="extra switch; repeat; write --extra-arg=-Switch")
 

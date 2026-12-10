@@ -260,6 +260,28 @@ namespace PinWrightImage
         return true;
     }
 
+    bool ResizeBitmap(const FBitmap& Src, int32 W, int32 H, FBitmap& Out, FString& OutErr)
+    {
+        if (!Src.IsValid() || W <= 0 || H <= 0)
+        {
+            OutErr = FString::Printf(TEXT("cannot resize a %d x %d bitmap to %d x %d"),
+                Src.Width, Src.Height, W, H);
+            return false;
+        }
+        FBitmap Resized;
+        Resized.Width = W;
+        Resized.Height = H;
+        FImageUtils::ImageResize(Src.Width, Src.Height, Src.Pixels, W, H, Resized.Pixels,
+            /*bResizeSRGBinLinearSpace=*/true, /*bForceOpaqueOutput=*/true);
+        if (!Resized.IsValid())
+        {
+            OutErr = TEXT("image resize produced no pixels");
+            return false;
+        }
+        Out = MoveTemp(Resized);
+        return true;
+    }
+
     bool ExtractTile(const FBitmap& Mosaic, const FTileGrid& Grid, const FTileIndex& Tile,
         FBitmap& Out, FString& OutErr)
     {

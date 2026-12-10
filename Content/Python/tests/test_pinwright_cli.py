@@ -258,10 +258,10 @@ class ToolSubcommandTests(unittest.TestCase):
                 mock.patch("sys.stdout", new_callable=io.StringIO):
             self.assertEqual(pinwright_cli.main(
                 ["--project", self.project, "start", "--name", "p1", "--mode", "headless",
-                 "--reason", "r", "--game", "--extra-arg=-X"]), 0)
+                 "--reason", "r", "--game", "--extra-arg=-X", "--display", "xvfb"]), 0)
         self.assertEqual(start.call_args[0][1], {
             "name": "p1", "mode": "headless", "reason": "r", "game": True, "port": 0,
-            "extra_args": ["-X"]})
+            "extra_args": ["-X"], "display": "xvfb"})
         self.assertEqual(start.call_args[1], {"launched_by": "pinwright_cli"})
         exit_code, calls, _ = self._run(
             ["stop", "--name", "p1", "--save"], {"jsonrpc": "2.0", "id": 1, "result": ok})
