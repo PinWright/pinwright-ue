@@ -1521,11 +1521,14 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 |---|---|---|
 | `heightfield z…` | everything below the field | union |
 | `prism outline= top… [bottom…] [replace=] [grow=] [{ flat … raise … cradle … mound … }]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
-| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [{ flat … raise … cradle … mound … wall … }]` | the pocket below the rim | removes it |
-| `flat outline= z… radius= [radius_top=]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
+| `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth=] [{ flat … toe … raise … cone … cradle … mound … wall … }]` | the pocket below the rim | removes it |
+| `flat outline= z… radius= [radius_top=] [z_top…]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
+| `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
+| `level z… [with=] [{ flat … toe … raise … cone … cradle … level … }]` (inside `carve`, `prism` or `level`) | a second shaped surface | joins it: the higher (`with=max`) or the lower (`with=min`) |
+| `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
 | `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
-| `cradle at= radius= open= [shell=] [radius_foot=] [phi=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
-| `wall select= bank= [radius=] [ext=]`, `wall select= radius=` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
+| `cradle at= radius= open= [shell=] [radius_foot=] [phi=] [lip_off=] [foot=] [mound_cap=] [end_deg=] [inner=] [bowl_flat=] [mouth_z_top= mouth_flat= mouth_radius= mouth_radius_top=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
+| `wall select= bank= [radius=] [ext=] [end_cut=]`, `wall select= radius= [toe=] [depth=]` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
 | `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
 | `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
 | `union { … }`, `subtract { … }`, `intersection { … }` with `blend=` | the block's own solid, built from empty | union / removal / intersection, smoothed over `blend` |
@@ -1574,12 +1577,29 @@ before, so a level whose side runs close to the wall does not print flutes down 
 
 **Floor and top modifiers.** The block of a `carve` (its floor) or a `prism` (its top) shapes that
 field in a fixed order, whatever the statement order: every `flat` lowers it (the lowest wins), then
-every `raise` lifts it (the highest wins), then every `cradle` replaces it locally, then the highest
+every `raise` lifts it (the highest wins), then every `cone` lifts it, then every `cradle` replaces it locally, then every `level` joins it, then the highest
 `mound` adds to it.
 
 - `flat … radius_top=` makes the rise out of the flat an S-curve up to the base: concave `radius` at the
   flat, convex `radius_top` into the base, tangent, with a vertical between them when the step is
-  taller than both radii. Without it the concave arc meets the base at a crease.
+  taller than both radii. Without it the concave arc meets the base at a crease. `z_top…` ends the
+  step at that height instead of the base: the S-step stops at its plan width and the floor beyond is
+  not lifted (another flat carries on there).
+- `toe select=[…]` statements right after a `flat` split its toe: a point outside the flat takes the
+  run of the nearest point of the flat's outline (the first `select` polygon holding it), with that
+  run's `radius`, `radius_top` and `z_top` (each defaulting to the flat's). `flat=true` gives the run no
+  step: the flat carries on `w_max` past its outline and then has no effect (a wall drawn from the rim
+  stands there). Runs meet in a crisp line normal to the toe.
+- `level z… [with=max|min] { … }` is a second surface: its own base field `z` shaped by its own block
+  (flat, toe, raise, cone, cradle and nested levels, in the same order), joined to the surface it sits
+  in as the higher of the two (`with=max`, a union of the solids under them) or the lower (`with=min`,
+  their intersection). Nested levels build any max/min tree of shaped surfaces, such as a roller cut by
+  a one-sided ramp of its own profile. Walls and mounds stay with the carve or prism.
+- `cone at=(x, y, z) axes=(a, b)` stands an elliptic cone on the floor after the flats and raises, its
+  apex at `at`: plan semi-axes `a` along `angle` (degrees counter-clockwise from +X; `a_back` behind the
+  apex) and `b` across at the height `zref` (default the block's base under the apex), which sets the
+  straight flank; `radius` fillets its toe and `radius_top` rounds its crest. `s_profile=true` makes it an
+  S hump instead: concave `radius` at the floor, convex `radius_top` up to the apex height.
 - `raise` is full height `z` on its `outline` (or along its `path`) and falls away by distance to it:
   `bank=` alone falls at that slope until it meets the surface; `bank=` with `radius=` stops at the base
   with a toe fillet of that radius; `radius=` / `radius_top=` without `bank` is a roller (concave foot,
@@ -1594,14 +1614,25 @@ every `raise` lifts it (the highest wins), then every `cradle` replaces it local
   sphere of `radius + shell`; in front of it the inner sphere only lowers the floor. `phi=(a0, a1)`
   (degrees counter-clockwise from +X) makes the back the azimuth wedge from a0 to a1 instead of the
   half-plane, for a lip that flares past the great circle at its foot. An overhanging shell over it is
-  a separate solid.
+  a separate solid. `lip_off=` moves the lip plane that far behind the centre; `foot=surface` stands the
+  mound on the floor so far (cones included); `mound_cap=true` stops the mound at the equator height (a
+  hood owns the sphere above); `end_deg=` ends the mound in front of the lip in straight banks of that
+  slope falling away from the lip edges; `inner=shell` puts the floor behind the lip on the mid-shell
+  sphere (hidden inside a hood that owns the inner face); `bowl_flat=` makes the bowl section a flat of
+  that width plus side arcs ending vertical at `radius`. `mouth_z_top=` adds a mouth: in front of the
+  lip a trough of `radius` along `open`, its bottom flat for `mouth_flat` from the centre then an S-step
+  (`mouth_radius`, `mouth_radius_top`) up to `mouth_z_top`, ended past the step by a quarter sphere (or
+  the bowl section). The mouth only carves.
 
 **Carve walls by run.** `wall select=[…] bank= [radius=]` statements split the rim: every outline
 segment whose midpoint lies inside a `select` polygon (the first that holds it) belongs to that wall,
 which banks straight at `bank` degrees, with an optional toe fillet, down to the floor under each
 point, carved from its own run of the rim; `wall select= radius=` without `bank` instead gives the run
 the carve's transition profile with that constant radius. `ext=e` with `bank` starts the bank `e` below the rim
-behind a vertical face of that height. `carve=false` gives the run no wall of its own (a short jog that only
+behind a vertical face of that height, and `end_cut=true` ends a bank on the perpendicular through each
+free end of its run (no cone around the end point). On a radius run `toe=t` anchors the transition's foot
+`t` inside the rim, and `depth=d` gives the run a constant depth below the rim and no solid past its toe
+or its free ends. `carve=false` gives the run no wall of its own (a short jog that only
 joins two lips): the other runs' walls carry on across it. The remaining segments keep the carve's own
 profile. The
 wall solids are combined as a union, so a hip between a bank and a transition wall is a crisp
@@ -1629,6 +1660,16 @@ a rim that changes quickly along it; `foot_smooth=none` skips the blur, so each 
 constant-radius profile), and past the foot the profile hands over to the local floor
 over 1.5σ. `radius_by_depth` then reads the foot depth. The foot maps are computed on the region's
 lattice padded by eight samples, so neighbouring tiles agree.
+`run_feet=true` gives every radius run (`wall select= radius=` and the carve's own segments) its own
+foot map: distance, normals, rim and radius of that run only, its foot at its `toe=` when given, so
+runs of unlike radius keep their own profile down to their own floor.
+
+**Depth by rim position and transition height.** `rim_depth=[(x, y, d), …]` sets the wall depth by rim
+position instead of the floor under each point: each point is projected on the outline and the depth
+runs linearly along it between them (periodic), `radius_by_depth` reading it; past the toe the local
+floor carries on. `trans_h=h` caps the transition: where the depth exceeds h the arc covers only h
+above the floor and the rest is a vertical extension at the rim, so a rim that changes height along a
+wall changes only the extension, and the foot's plan width follows the capped height.
 
 **Raised floors, levels and caps.** `floor_above_rim=true` makes the floor inside the outline solid,
 so where it rises above the rim (a roller crest above the deck) it is added instead of being capped,
@@ -1684,7 +1725,7 @@ in the same order.
 Statement-level mistakes are parse errors: two spellings of one value, or two members of an
 either/or group (`floor` / `depth`, `radius` / `bank`, `at` / `path` / `outline`, a `base` on a
 mound inside a carve) are `PWMODEL_FIELD_CONFLICT`; a missing one is `PWSRC_MISSING_PARAM`; anything
-but `flat`, `raise`, `cradle`, `mound` or `wall` inside `carve` (no `wall` inside `prism`), and any of
+but `flat`, `toe`, `level`, `raise`, `cone`, `cradle`, `mound` or `wall` inside `carve` (no `wall` inside `prism`), and any of
 them except `mound` anywhere else, is `PWSRC_UNKNOWN_OP`; `rim` with `rim_smooth`, `outline` with
 `path` on a raise, and a `raise` with neither `bank` nor a radius are refused too; an outline under three points or a region with
 `x1 <= x0` is `PWSRC_BAD_VALUE`. An unreadable grid, an empty result or an oversized lattice fails the

@@ -1072,3 +1072,180 @@ bool FPwModelSdfFilterOutlineTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("the selected area is the outline's area"), Area, Expected, 1e-3 * Expected);
     return true;
 }
+
+// toe runs split a flat's toe by the nearest point of its outline: an S-step to z_top that stops at its
+// width (east), a flat that carries on to w_max then stops (west), and the flat's own arc elsewhere (north).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFlatToeTest,
+    "PinWright.Model.Sdf.FlatToeRunsAndZTop",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFlatToeTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=2 region=(-160, -20, 160, 170)");
+    UE::Geometry::FDynamicMesh3 Runs, Top;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            flat outline=%s z=-200 radius=50\n")
+            TEXT("            toe select=%s radius=20 radius_top=20 z_top=-150\n")
+            TEXT("            toe select=%s flat=true w_max=30\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), *SdfTest_Square(-100, -100, 100, 100),
+            *SdfTest_Square(90, -500, 500, 500), *SdfTest_Square(-500, -500, -90, 500))), Runs)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            flat outline=%s z=-200 z_top=-150 radius=20 radius_top=20\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), *SdfTest_Square(-100, -100, 100, 100))), Top))
+    {
+        return false;
+    }
+    // S-step 50 high on 20 / 20: concave, vertical, convex; at d = 10 and d = 30.
+    TestNearlyEqual(TEXT("east run: concave foot"), SdfTest_SurfaceZ(Runs, 110, 0), -200.0 + 20.0 - FMath::Sqrt(300.0), 1.0);
+    TestNearlyEqual(TEXT("east run: convex top"), SdfTest_SurfaceZ(Runs, 130, 0), -170.0 + FMath::Sqrt(300.0), 1.0);
+    TestNearlyEqual(TEXT("east run: past its width the base"), SdfTest_SurfaceZ(Runs, 150, 0), -100.0, 1.0);
+    TestNearlyEqual(TEXT("west run: the flat carries on"), SdfTest_SurfaceZ(Runs, -120, 0), -200.0, 1.0);
+    TestNearlyEqual(TEXT("west run: past w_max the base"), SdfTest_SurfaceZ(Runs, -140, 0), -100.0, 1.0);
+    TestNearlyEqual(TEXT("north: the flat's own radius"), SdfTest_SurfaceZ(Runs, 0, 110), -150.0 - FMath::Sqrt(2400.0), 1.0);
+    TestNearlyEqual(TEXT("flat z_top: convex top"), SdfTest_SurfaceZ(Top, 0, 130), -170.0 + FMath::Sqrt(300.0), 1.0);
+    TestNearlyEqual(TEXT("flat z_top: past its width the base"), SdfTest_SurfaceZ(Top, 0, 150), -100.0, 1.0);
+    return true;
+}
+
+// cone: straight flanks whose slope the plan ellipse at zref sets (zref defaults to the base under the
+// apex), elliptic along angle; s_profile: an S hump of radius / radius_top from the floor to the apex.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfConeTest,
+    "PinWright.Model.Sdf.ConeFlanksAndSProfile",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfConeTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Cone)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-20, -20, 170, 170)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n            cone %s\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), Cone));
+    };
+    UE::Geometry::FDynamicMesh3 Flank, S;
+    if (!SdfTest_Generate(*this, Doc(TEXT("at=(0, 0, -20) axes=(200, 100) angle=90")), Flank)
+        || !SdfTest_Generate(*this, Doc(TEXT("at=(0, 0, -20) axes=(1, 1) radius=40 radius_top=40 s_profile=true")), S))
+    {
+        return false;
+    }
+    // 80 high over b = 100: slope 0.8 in the short-axis metric; along +Y (axis a = 200) half as steep.
+    TestNearlyEqual(TEXT("cone: across the axis"), SdfTest_SurfaceZ(Flank, 50, 0), -60.0, 1.0);
+    TestNearlyEqual(TEXT("cone: along the long axis"), SdfTest_SurfaceZ(Flank, 0, 100), -60.0, 1.0);
+    TestNearlyEqual(TEXT("cone: the floor past the foot"), SdfTest_SurfaceZ(Flank, 150, 0), -100.0, 1.0);
+    TestNearlyEqual(TEXT("s_profile: half way out, half way up"), SdfTest_SurfaceZ(S, 40, 0), -60.0, 1.0);
+    TestNearlyEqual(TEXT("s_profile: crest"), SdfTest_SurfaceZ(S, 3, 0), -20.0 - (40.0 - FMath::Sqrt(1600.0 - 9.0)), 1.0);
+    return true;
+}
+
+// cradle extras: lip_off moves the lip plane back, inner=shell drops the floor to the mid-shell sphere,
+// mound_cap stops the mound at the equator, end_deg banks its ends in front of the lip, bowl_flat
+// flattens the bowl, and a mouth carves an S-stepped trough in front.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfCradleExtrasTest,
+    "PinWright.Model.Sdf.CradleLipOffShellCapEndsBowlAndMouth",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfCradleExtrasTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Extra)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-70, -20, 60, 70)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-70 radius=20 {\n")
+            TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30 %s\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), Extra));
+    };
+    UE::Geometry::FDynamicMesh3 Plain, LipOff, Shell, Cap, Ends, Bowl, Mouth;
+    if (!SdfTest_Generate(*this, Doc(TEXT("")), Plain) || !SdfTest_Generate(*this, Doc(TEXT("lip_off=20")), LipOff)
+        || !SdfTest_Generate(*this, Doc(TEXT("inner=shell")), Shell) || !SdfTest_Generate(*this, Doc(TEXT("mound_cap=true")), Cap)
+        || !SdfTest_Generate(*this, Doc(TEXT("end_deg=45")), Ends) || !SdfTest_Generate(*this, Doc(TEXT("bowl_flat=20")), Bowl)
+        || !SdfTest_Generate(*this, Doc(TEXT("mouth_z_top=-60 mouth_flat=20 mouth_radius=20 mouth_radius_top=20")), Mouth))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("plain: the mound just behind the lip"), SdfTest_SurfaceZ(Plain, -10, 52), -40.0 + FMath::Sqrt(3600.0 - 100.0 - 2704.0), 1.0);
+    TestNearlyEqual(TEXT("lip_off: in front of the moved lip, the floor"), SdfTest_SurfaceZ(LipOff, -10, 52), -70.0, 1.0);
+    TestNearlyEqual(TEXT("inner=shell: the mid-shell sphere"), SdfTest_SurfaceZ(Shell, -30, 0), -40.0 - FMath::Sqrt(3025.0 - 900.0), 1.0);
+    TestNearlyEqual(TEXT("mound_cap: the mound stops at the equator"), SdfTest_SurfaceZ(Cap, -52, 0), -40.0, 1.0);
+    TestNearlyEqual(TEXT("end_deg: 45 deg down from the lip edge"), SdfTest_SurfaceZ(Ends, 25, 52), -65.0, 1.0);
+    TestNearlyEqual(TEXT("bowl_flat: side arc of radius 40"), SdfTest_SurfaceZ(Bowl, -30, 0), -50.0 - FMath::Sqrt(1200.0), 1.0);
+    TestNearlyEqual(TEXT("mouth: concave foot of the step"), SdfTest_SurfaceZ(Mouth, 30, 0), -90.0 + 20.0 - FMath::Sqrt(300.0), 1.0);
+    TestNearlyEqual(TEXT("without mouth: the sphere there"), SdfTest_SurfaceZ(Plain, 30, 0), -80.0, 1.0);
+    return true;
+}
+
+// trans_h, wall toe and depth, rim_depth, run_feet: the wall profile's own extras.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfWallExtrasTest,
+    "PinWright.Model.Sdf.TransHToeDepthRimDepthRunFeet",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfWallExtrasTest::RunTest(const FString& Parameters)
+{
+    const FString Header = TEXT("voxel=2 region=(-300, -20, 300, 20)");
+    const FString Pit = SdfTest_Square(-300, -300, 300, 300);
+    const FString East = SdfTest_Square(250, -400, 400, 400);
+    UE::Geometry::FDynamicMesh3 TransH, Toe, Depth, RimDepth, Feet, NoFeet;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-150 radius=100 trans_h=50\n"), *Pit)), TransH)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-150 radius=100 {\n            wall select=%s radius=50 toe=120\n        }\n"), *Pit, *East)), Toe)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-150 radius=100 {\n            wall select=%s radius=50 depth=80\n        }\n"), *Pit, *East)), Depth)
+        || !SdfTest_Generate(*this, SdfTest_Doc(Header, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-200 radius=50 rim_depth=[(300, 0, 100), (-300, 0, 60)]\n"), *Pit)), RimDepth))
+    {
+        return false;
+    }
+    // trans_h: a 100 vertical, then 50 of the radius-100 arc (plan width 86.6) to the floor.
+    TestNearlyEqual(TEXT("trans_h: partial arc 40 in"), SdfTest_SurfaceZ(TransH, 260, 0), -50.0 - FMath::Sqrt(10000.0 - FMath::Square(86.6025 - 40.0)), 1.0);
+    TestNearlyEqual(TEXT("trans_h: the floor past the arc"), SdfTest_SurfaceZ(TransH, 200, 0), -150.0, 1.0);
+    // toe: the radius-50 arc ends 120 in, so it runs from 70 to 120 in.
+    TestNearlyEqual(TEXT("toe: arc anchored at the toe"), SdfTest_SurfaceZ(Toe, 200, 0), -100.0 - FMath::Sqrt(2500.0 - 400.0), 1.0);
+    TestNearlyEqual(TEXT("toe: floor past the toe"), SdfTest_SurfaceZ(Toe, 170, 0), -150.0, 1.0);
+    // depth: an 80-deep wall (30 vertical + radius 50), nothing past its toe.
+    TestNearlyEqual(TEXT("depth: constant-depth wall"), SdfTest_SurfaceZ(Depth, 275, 0), -30.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
+    TestNearlyEqual(TEXT("depth: the floor past its toe"), SdfTest_SurfaceZ(Depth, 240, 0), -150.0, 1.0);
+    // rim_depth: 100 deep at the east rim, 60 at the west; the floor past the toe.
+    TestNearlyEqual(TEXT("rim_depth: east wall 100 deep"), SdfTest_SurfaceZ(RimDepth, 275, 0), -50.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
+    TestNearlyEqual(TEXT("rim_depth: west wall 60 deep"), SdfTest_SurfaceZ(RimDepth, -275, 0), -10.0 - FMath::Sqrt(2500.0 - 625.0), 1.0);
+    TestNearlyEqual(TEXT("rim_depth: the floor past the toe"), SdfTest_SurfaceZ(RimDepth, 200, 0), -200.0, 1.0);
+
+    // run_feet: floor rising toward the east wall (-200 + 0.2 x); the east run (radius 30) reads its depth
+    // at its own foot 30 in (146) instead of at the carve's 100 (160).
+    const FString FeetHeader = TEXT("voxel=2 region=(150, -20, 300, 20)");
+    auto FeetDoc = [&](const TCHAR* Extra)
+    {
+        return SdfTest_Doc(FeetHeader, FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor_plane=(-200, 0.2, 0) radius=100 foot=100 %s {\n")
+            TEXT("            wall select=%s radius=30\n        }\n"), *Pit, Extra, *East));
+    };
+    if (!SdfTest_Generate(*this, FeetDoc(TEXT("run_feet=true")), Feet) || !SdfTest_Generate(*this, FeetDoc(TEXT("")), NoFeet))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("run_feet: the run's own foot depth"), SdfTest_SurfaceZ(Feet, 280, 0), -116.0 - FMath::Sqrt(800.0), 1.5);
+    TestNearlyEqual(TEXT("shared foot: the carve's foot depth"), SdfTest_SurfaceZ(NoFeet, 280, 0), -130.0 - FMath::Sqrt(800.0), 1.5);
+    return true;
+}
+
+// level: a second shaped surface joined to the one it sits in, the higher (with=max) or the lower (with=min);
+// here top = max(-100, min(-20, max(-60, a 45 deg ridge at 0 along x = 0))).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfLevelTest,
+    "PinWright.Model.Sdf.LevelsJoinShapedSurfaces",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfLevelTest::RunTest(const FString& Parameters)
+{
+    UE::Geometry::FDynamicMesh3 Mesh;
+    if (!SdfTest_Generate(*this, SdfTest_Doc(TEXT("voxel=2 region=(-20, -20, 130, 20)"), FString::Printf(
+            TEXT("        heightfield z=-200\n        prism outline=%s top=-100 replace=true {\n")
+            TEXT("            level z=-20 {\n                level z=-60 with=min {\n")
+            TEXT("                    raise path=[(0, -300), (0, 300)] z=0 bank=45\n                }\n            }\n        }\n"),
+            *SdfTest_Square(-300, -300, 300, 300))), Mesh))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("the ridge capped by the outer level"), SdfTest_SurfaceZ(Mesh, 5, 0), -20.0, 1.0);
+    TestNearlyEqual(TEXT("the ridge flank below the cap"), SdfTest_SurfaceZ(Mesh, 50, 0), -50.0, 1.0);
+    TestNearlyEqual(TEXT("the inner level's own base"), SdfTest_SurfaceZ(Mesh, 100, 0), -60.0, 1.0);
+    return true;
+}

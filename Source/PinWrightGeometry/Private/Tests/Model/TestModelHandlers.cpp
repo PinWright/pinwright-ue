@@ -439,6 +439,7 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
             { TEXT("carve"), TEXT(" floor=-50 radius=20") },
             { TEXT("mound"), TEXT(" at=(5, 5)") },
             { TEXT("flat"), TEXT(" z=-60") },
+            { TEXT("level"), TEXT(" z=-60") },
             { TEXT("raise"), TEXT(" path=[(0, 0), (50, 50)] z=10 bank=30") },
             { TEXT("wall"), TEXT(" select=[(0, 0), (100, 0), (100, 100)] bank=30") },
         };
@@ -452,13 +453,18 @@ FString ModelHandlersTest_BuildDocumentForOp(const TSharedPtr<FJsonObject>& Op, 
     {
         Statement += !bSdfContext ? TEXT(" {\n        box size=(50, 50, 50)\n    }")
             : Name == TEXT("carve") || Name == TEXT("prism") ? TEXT(" {\n        mound at=(5, 5) height=10 radius=5\n    }")
+            : Name == TEXT("level") ? TEXT(" {\n        raise path=[(0, 0), (50, 50)] z=10 bank=30\n    }")
             : TEXT(" {\n        sphere at=(0, 0, 0) radius=10\n    }");
     }
 
     if (bSdfContext)
     {
-        // flat, raise, cradle and wall are legal only inside a carve block.
-        if (Name == TEXT("flat") || Name == TEXT("raise") || Name == TEXT("cradle") || Name == TEXT("wall"))
+        // flat, toe, raise, cone, cradle and wall are legal only inside a carve block; a toe follows a flat.
+        if (Name == TEXT("toe"))
+        {
+            Statement = TEXT("flat outline=[(0, 0), (10, 0), (10, 10)] z=-60 radius=10\n        ") + Statement;
+        }
+        if (Name == TEXT("flat") || Name == TEXT("level") || Name == TEXT("toe") || Name == TEXT("raise") || Name == TEXT("cone") || Name == TEXT("cradle") || Name == TEXT("wall"))
         {
             Statement = FString::Printf(TEXT("carve outline=[(0, 0), (100, 0), (100, 100)] floor=-50 radius=20 {\n        %s\n    }"), *Statement);
         }
