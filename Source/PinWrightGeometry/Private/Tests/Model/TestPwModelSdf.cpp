@@ -1121,6 +1121,27 @@ bool FPwModelSdfFlatToeTest::RunTest(const FString& Parameters)
         return false;
     }
     TestNearlyEqual(TEXT("sliver between runs: the nearest run's step"), SdfTest_SurfaceZ(Gap, 130, 0), -170.0 + FMath::Sqrt(300.0), 1.0);
+
+    // A flat=true run (south of y = 0) hands over to the flat's own arc (radius 50) within end=40 of its free end at
+    // (100, 0): 20 along the toe from the end, half way, so half the arc's rise; 50 along, none; past the end the arc.
+    auto EndDoc = [&](const TCHAR* End)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(110, -70, 150, 40)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            flat outline=%s z=-200 radius=50\n")
+            TEXT("            toe select=%s flat=true w_max=100 %s\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), *SdfTest_Square(-100, -100, 100, 100), *SdfTest_Square(-500, -500, 500, 0), End));
+    };
+    UE::Geometry::FDynamicMesh3 Handover, Crisp;
+    if (!SdfTest_Generate(*this, EndDoc(TEXT("end=40")), Handover) || !SdfTest_Generate(*this, EndDoc(TEXT("")), Crisp))
+    {
+        return false;
+    }
+    const double Arc30 = 50.0 - FMath::Sqrt(2500.0 - 900.0);
+    TestNearlyEqual(TEXT("end: half way through the hand-over, half the arc"), SdfTest_SurfaceZ(Handover, 130, -20), -200.0 + 0.5 * Arc30, 1.0);
+    TestNearlyEqual(TEXT("end: past the hand-over, the flat"), SdfTest_SurfaceZ(Handover, 130, -50), -200.0, 1.0);
+    TestNearlyEqual(TEXT("end: past the run, the arc"), SdfTest_SurfaceZ(Handover, 130, 20), -200.0 + Arc30, 1.0);
+    TestNearlyEqual(TEXT("without end: the flat up to the run's end"), SdfTest_SurfaceZ(Crisp, 130, -20), -200.0, 1.0);
     return true;
 }
 
@@ -1169,11 +1190,12 @@ bool FPwModelSdfCradleExtrasTest::RunTest(const FString& Parameters)
             TEXT("            cradle at=(0, 0, -40) radius=50 shell=10 open=(1, 0) radius_foot=30 %s\n        }\n"),
             *SdfTest_Square(-400, -400, 400, 400), Extra));
     };
-    UE::Geometry::FDynamicMesh3 Plain, LipOff, Shell, Cap, Ends, Bowl, Mouth;
+    UE::Geometry::FDynamicMesh3 Plain, LipOff, Shell, Cap, Ends, Bowl, Mouth, All;
     if (!SdfTest_Generate(*this, Doc(TEXT("")), Plain) || !SdfTest_Generate(*this, Doc(TEXT("lip_off=20")), LipOff)
         || !SdfTest_Generate(*this, Doc(TEXT("inner=shell")), Shell) || !SdfTest_Generate(*this, Doc(TEXT("mound_cap=true")), Cap)
         || !SdfTest_Generate(*this, Doc(TEXT("end_deg=45")), Ends) || !SdfTest_Generate(*this, Doc(TEXT("bowl_flat=20")), Bowl)
-        || !SdfTest_Generate(*this, Doc(TEXT("mouth_z_top=-60 mouth_flat=20 mouth_radius=20 mouth_radius_top=20")), Mouth))
+        || !SdfTest_Generate(*this, Doc(TEXT("mouth_z_top=-60 mouth_flat=20 mouth_radius=20 mouth_radius_top=20")), Mouth)
+        || !SdfTest_Generate(*this, Doc(TEXT("mound_all=true")), All))
     {
         return false;
     }
@@ -1185,6 +1207,8 @@ bool FPwModelSdfCradleExtrasTest::RunTest(const FString& Parameters)
     TestNearlyEqual(TEXT("bowl_flat: side arc of radius 40"), SdfTest_SurfaceZ(Bowl, -30, 0), -50.0 - FMath::Sqrt(1200.0), 1.0);
     TestNearlyEqual(TEXT("mouth: concave foot of the step"), SdfTest_SurfaceZ(Mouth, 30, 0), -90.0 + 20.0 - FMath::Sqrt(300.0), 1.0);
     TestNearlyEqual(TEXT("without mouth: the sphere there"), SdfTest_SurfaceZ(Plain, 30, 0), -80.0, 1.0);
+    TestNearlyEqual(TEXT("mound_all: in front of the lip the mound, stopped at the equator"), SdfTest_SurfaceZ(All, 10, 55), -40.0, 1.0);
+    TestNearlyEqual(TEXT("without mound_all: the floor there"), SdfTest_SurfaceZ(Plain, 10, 55), -70.0, 1.0);
     return true;
 }
 
@@ -1319,5 +1343,64 @@ bool FPwModelSdfReduceNoFoldTest::RunTest(const FString& Parameters)
     }
     TestTrue(TEXT("the region reduced"), Mesh.TriangleCount() > 0 && Mesh.TriangleCount() < 20000);
     TestEqual(TEXT("no edge joins two triangles folded onto each other"), Folds, 0);
+    return true;
+}
+
+// fillet: a spine (roller along x) crossing an S-profile volcano, both cresting at -40 over the origin. The fillet
+// only adds material, rounds the crossing valleys (smaller second differences across them than the crisp
+// intersection) and never lifts the crossing crest itself (the case a gradient-scaled heightfield fillet spiked at).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelSdfFilletTest,
+    "PinWright.Model.Sdf.FilletRoundsCrossingsWithoutSpikes",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelSdfFilletTest::RunTest(const FString& Parameters)
+{
+    auto Doc = [](const TCHAR* Fillet)
+    {
+        return SdfTest_Doc(TEXT("voxel=2 region=(-40, -40, 140, 90)"), FString::Printf(
+            TEXT("        heightfield z=0\n        carve outline=%s floor=-100 radius=20 {\n")
+            TEXT("            raise path=[(-300, 0), (300, 0)] z=-40 radius=40 radius_top=20 foot=floor %s\n")
+            TEXT("            cone at=(0, 0, -40) axes=(1, 1) radius=40 radius_top=40 s_profile=true %s\n        }\n"),
+            *SdfTest_Square(-400, -400, 400, 400), Fillet, Fillet));
+    };
+    UE::Geometry::FDynamicMesh3 Crisp, Zero, Fil;
+    if (!SdfTest_Generate(*this, Doc(TEXT("")), Crisp) || !SdfTest_Generate(*this, Doc(TEXT("fillet=0")), Zero)
+        || !SdfTest_Generate(*this, Doc(TEXT("fillet=50")), Fil))
+    {
+        return false;
+    }
+    TestNearlyEqual(TEXT("fillet=0 is the crisp intersection"), SdfTest_SurfaceZ(Zero, 60, 40), SdfTest_SurfaceZ(Crisp, 60, 40), 0.01);
+    double MaxCrest = -1.0e9;
+    for (int32 I = -30; I <= 30; I += 5)
+    {
+        for (int32 J = -30; J <= 30; J += 5)
+        {
+            MaxCrest = FMath::Max(MaxCrest, SdfTest_SurfaceZ(Fil, I, J));
+        }
+    }
+    TestTrue(FString::Printf(TEXT("no spike over the crossing crest (highest %.2f, crest -40)"), MaxCrest), MaxCrest <= -40.0 + 0.6);
+    // Along y = 40 the line crosses the valley between the spine flank and the volcano flank.
+    TArray<double> ZC, ZF;
+    double MaxAdd = -1.0e9, MinAdd = 1.0e9;
+    for (int32 X = 20; X <= 130; X += 2)
+    {
+        ZC.Add(SdfTest_SurfaceZ(Crisp, X, 40));
+        ZF.Add(SdfTest_SurfaceZ(Fil, X, 40));
+        MaxAdd = FMath::Max(MaxAdd, ZF.Last() - ZC.Last());
+        MinAdd = FMath::Min(MinAdd, ZF.Last() - ZC.Last());
+    }
+    auto MaxSecond = [](const TArray<double>& Z)
+    {
+        double M = 0.0;
+        for (int32 K = 1; K + 1 < Z.Num(); ++K)
+        {
+            M = FMath::Max(M, FMath::Abs(Z[K - 1] - 2.0 * Z[K] + Z[K + 1]));
+        }
+        return M;
+    };
+    TestTrue(FString::Printf(TEXT("the fillet fills the valley (up to %.2f)"), MaxAdd), MaxAdd > 0.6);
+    TestTrue(FString::Printf(TEXT("the fillet only adds (lowest %.2f)"), MinAdd), MinAdd > -0.6);
+    TestTrue(FString::Printf(TEXT("the valley is rounded (second difference %.2f, crisp %.2f)"), MaxSecond(ZF), MaxSecond(ZC)),
+        MaxSecond(ZF) < 0.6 * MaxSecond(ZC));
     return true;
 }

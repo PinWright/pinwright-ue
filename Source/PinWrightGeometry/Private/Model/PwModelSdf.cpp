@@ -248,6 +248,7 @@ struct FFlatRun
     bool bZTop = false;
     bool bFlat = false;            // flat=true: no rise; the flat carries on for WMax, then the item has no effect
     double WMax = 1.0e12;
+    double End = 0.0;              // flat=true: hand over to the neighbouring toe's rise within End of the run's free end
 };
 
 // One run of a carve's rim: the outline segments one wall profile carves from (segment I joins
@@ -315,8 +316,11 @@ struct FNode
     bool bCradleInnerShell = false;// cradle inner=shell: behind the lip inside R the floor is the mid-shell sphere
     bool bCradleMouth = false;     // cradle mouth_*: a trough of radius R along open= that S-steps up to mouth_z_top
     double MouthFlat = 0.0, MouthR = 0.0, MouthRTop = 0.0, MouthZTop = 0.0;
+    double Fillet = 0.0;           // raise / cone / cradle fillet: C1 concave blend of this radius into the floor so far
+    bool bCradleMoundAll = false;  // cradle mound_all: the mound goes all round; in front of the lip it stops at the equator
     double CradleBowlFlat = -1.0;  // cradle bowl_flat=: the lower bowl is a flat this wide plus side arcs (< 0: a sphere)
     TArray<FFlatRun> FlatRuns;     // flat: toe runs
+    TArray<TPair<FVector2d, FVector2d>> NonFlatToe;   // flat: the outline pieces outside every flat=true run's select
     FField ZTop;                   // flat z_top: the rise is an S-step up to this level, no effect beyond its width
     bool bZTop = false;
     FVector3d ConeApex = FVector3d::ZeroVector;  // cone
@@ -480,43 +484,15 @@ FVector2d NearestBoundaryPoint(const FOutline& O, double X, double Y)
 // A rise far above anything: the flat has no effect at this point.
 const double NoRise = 1.0e12;
 
-// Rise of a flat with toe runs or z_top above its level Z at distance D outside it. The point takes the run whose
-// select polygon holds its nearest toe point (else the flat's own values); z_top: an S-step up to z_top and no
-// effect beyond the step's width; else up to the base level (radius_top: S-curve; neither: arc, then no effect).
-// Toe points this close outside every run's select polygon still take the nearest run (units; park_geo 2 cm).
+// A toe point in a sliver between two runs' select polygons, within this of both, takes the nearer run (units;
+// park_geo 2 cm).
 constexpr double RunGap = 2.0;
 
-double PitRise(const FNode& M, double X, double Y, double D, double Z, double Base)
+// Rise of the flat's own step (Run = INDEX_NONE) or of a non-flat toe run at distance D outside the flat: z_top, an
+// S-step up to z_top and no effect beyond the step's width; else up to the base level (radius_top: S-curve; neither:
+// arc, then no effect).
+double RunRise(const FNode& M, int32 Run, double X, double Y, double D, double Z, double Base)
 {
-    int32 Run = INDEX_NONE;
-    if (D > 0.0 && M.FlatRuns.Num())
-    {
-        const FVector2d Q = NearestBoundaryPoint(M.Outline, X, Y);
-        double Nearest = RunGap;
-        for (int32 K = 0; K < M.FlatRuns.Num() && Run == INDEX_NONE; ++K)
-        {
-            if (M.FlatRuns[K].Select.Signed(Q.X, Q.Y) > -1.0e-6)
-            {
-                Run = K;
-            }
-        }
-        // A toe point in a sliver between two runs' select polygons takes the nearest run within
-        // RunGap, so the joint between runs stays crisp instead of growing an unassigned ridge.
-        if (Run == INDEX_NONE)
-        {
-            int32 Best = INDEX_NONE;
-            for (int32 K = 0; K < M.FlatRuns.Num(); ++K)
-            {
-                const double Out = -M.FlatRuns[K].Select.Signed(Q.X, Q.Y);
-                if (Out < Nearest)
-                {
-                    Nearest = Out;
-                    Best = K;
-                }
-            }
-            Run = Best;
-        }
-    }
     double R = M.StepRadius;
     bool bRTop = M.bRadiusTop;
     double RTop = M.RadiusTop;
@@ -525,10 +501,6 @@ double PitRise(const FNode& M, double X, double Y, double D, double Z, double Ba
     if (Run != INDEX_NONE)
     {
         const FFlatRun& T = M.FlatRuns[Run];
-        if (T.bFlat)
-        {
-            return D < T.WMax ? 0.0 : NoRise;
-        }
         R = T.bR ? T.R : R;
         if (T.bRTop)
         {
@@ -553,8 +525,101 @@ double PitRise(const FNode& M, double X, double Y, double D, double Z, double Ba
     return bZTop ? (D < W ? Rise : NoRise) : Rise;
 }
 
+// Rise of a flat with toe runs or z_top above its level Z at distance D outside it. The point takes the run whose
+// select holds its nearest toe point Q; a Q in a sliver between two runs (within RunGap of both) takes the nearer.
+// A flat=true run hands over to the rise of its neighbouring toe within End of its free end (1 - smoothstep), so the
+// floor stays C1 across the run's end.
+double PitRise(const FNode& M, double X, double Y, double D, double Z, double Base)
+{
+    int32 Run = INDEX_NONE;
+    FVector2d Q(X, Y);
+    if (D > 0.0 && M.FlatRuns.Num())
+    {
+        Q = NearestBoundaryPoint(M.Outline, X, Y);
+        for (int32 K = 0; K < M.FlatRuns.Num() && Run == INDEX_NONE; ++K)
+        {
+            if (M.FlatRuns[K].Select.Signed(Q.X, Q.Y) > -1.0e-6)
+            {
+                Run = K;
+            }
+        }
+        if (Run == INDEX_NONE && M.FlatRuns.Num() > 1)
+        {
+            double D1 = TNumericLimits<double>::Max(), D2 = D1;
+            int32 Best = INDEX_NONE;
+            for (int32 K = 0; K < M.FlatRuns.Num(); ++K)
+            {
+                const double Out = -M.FlatRuns[K].Select.Signed(Q.X, Q.Y);
+                if (Out < D1)
+                {
+                    D2 = D1;
+                    D1 = Out;
+                    Best = K;
+                }
+                else if (Out < D2)
+                {
+                    D2 = Out;
+                }
+            }
+            Run = D2 < RunGap ? Best : INDEX_NONE;
+        }
+    }
+    if (Run == INDEX_NONE || !M.FlatRuns[Run].bFlat)
+    {
+        return RunRise(M, Run, X, Y, D, Z, Base);
+    }
+    const FFlatRun& T = M.FlatRuns[Run];
+    if (!(D < T.WMax))
+    {
+        return NoRise;
+    }
+    if (!(T.End > 0.0) || M.NonFlatToe.IsEmpty())
+    {
+        return 0.0;
+    }
+    // Distance from Q to the toe outside every flat run, and the nearest point there.
+    double U2 = TNumericLimits<double>::Max();
+    FVector2d Qn = Q;
+    for (const TPair<FVector2d, FVector2d>& Piece : M.NonFlatToe)
+    {
+        const FVector2d E = Piece.Value - Piece.Key;
+        const double L2 = E.SquaredLength();
+        const double Tq = L2 > 0.0 ? FMath::Clamp((Q - Piece.Key).Dot(E) / L2, 0.0, 1.0) : 0.0;
+        const FVector2d C = Piece.Key + Tq * E;
+        const double C2 = FVector2d::DistSquared(Q, C);
+        if (C2 < U2)
+        {
+            U2 = C2;
+            Qn = C;
+        }
+    }
+    const double U = FMath::Sqrt(U2);
+    if (!(U < T.End))
+    {
+        return 0.0;
+    }
+    int32 Next = INDEX_NONE;
+    for (int32 K = 0; K < M.FlatRuns.Num() && Next == INDEX_NONE; ++K)
+    {
+        if (!M.FlatRuns[K].bFlat && M.FlatRuns[K].Select.Signed(Qn.X, Qn.Y) > -RunGap)
+        {
+            Next = K;
+        }
+    }
+    const double Target = RunRise(M, Next, X, Y, D, Z, Base);
+    if (!(Target < 0.5 * NoRise))
+    {
+        return 0.0;
+    }
+    const double Tt = FMath::Clamp(U / T.End, 0.0, 1.0);
+    return (1.0 - Tt * Tt * (3.0 - 2.0 * Tt)) * Target;
+}
+
 // An elliptic cone (or S-profile hump) standing on the floor Bf after the flats: the higher of F and its surface.
-double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, double F)
+using FUnion = TFunctionRef<double(double, double)>;
+double MaxUnion(double A, double B) { return FMath::Max(A, B); }
+
+double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, double F, FUnion Union = MaxUnion)
 {
     const FVector3d& Apex = M.ConeApex;
     if (!(Apex.Z > Bf))
@@ -571,7 +636,7 @@ double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, doub
         const double H = FMath::Max(Apex.Z - Bf, 0.0);
         const double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
         const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
-        return FMath::Max(F, Bf + SRise(W - D, H, M.StepRadius, M.RadiusTop));
+        return Union(F, Bf + SRise(W - D, H, M.StepRadius, M.RadiusTop));
     }
     const double H0 = FMath::Max(Apex.Z - ZRef, 1.0e-4);
     const double Al = FMath::Atan2(H0, Bb);
@@ -582,11 +647,11 @@ double ConeOver(const FNode& M, double X, double Y, double Bf, double ZRef, doub
     {
         Z = Apex.Z - Rt / FMath::Cos(Al) + FMath::Sqrt(FMath::Max(Rt * Rt - D * D, 0.0));
     }
-    return FMath::Max(F, Z);
+    return Union(F, Z);
 }
 
 // A spherical cradle over the floor F (AfterFlats: the floor after the flats).
-double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double F)
+double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double F, FUnion Union = MaxUnion)
 {
     const FVector2d Off(X - M.CradleAt.X, Y - M.CradleAt.Y);
     const FVector2d& N = M.CradleOpen;
@@ -618,15 +683,19 @@ double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double 
     const double RS = FMath::Max(M.CradleFoot + Ro, 1.0e-9);
     const double Ac = FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0));
     double Mound = SRise(RS * FMath::Sin(Ac) - D, H, M.CradleFoot, Ro);
-    if (M.bCradleMoundCap && D < Ro * FMath::Sin(Ac))
+    if (M.bCradleMoundCap && bBack && D < Ro * FMath::Sin(Ac))
     {
         Mound = FMath::Min(Mound, FMath::Max(Cz - Bf, 0.0));
     }
-    if (bBack && !bInside)
+    if (M.bCradleMoundAll && !bBack)
     {
-        F = FMath::Max(F, Bf + Mound);
+        Mound = FMath::Min(Mound, FMath::Max(Cz - Bf, 0.0));   // in front no shell: the flanks stop at the equator height
     }
-    if (M.bCradleEnd)
+    if ((bBack || M.bCradleMoundAll) && !bInside)
+    {
+        F = Union(F, Bf + Mound);
+    }
+    if (M.bCradleEnd && !M.bCradleMoundAll)
     {
         // The mound ends in straight banks falling away from the lip edges (crisp start lines) in front of the lip.
         double Edges[2];
@@ -690,81 +759,237 @@ double CradleOver(const FNode& M, double X, double Y, double AfterFlats, double 
     return F;
 }
 
+// A raise applied to F: the union of F and the raise's surface, by Union (the plain maximum, or a fillet).
+double RaiseOver(const FNode& M, double X, double Y, double Base, double AfterFlats, double F, FUnion Union = MaxUnion)
+{
+    const double D = M.MoundDistance(X, Y);
+    const double Z = M.Z.Eval(X, Y);
+    // foot=floor: a filleted bank or roller stands on the floor after the flats, so a spine
+    // between two floor levels gets its own foot on each side and fills no pit beyond it.
+    const double Foot = M.bOnFloor ? AfterFlats : Base;
+    if (M.bBank && !M.bStepRadius)
+    {
+        return Union(F, Z - FMath::Tan(FMath::DegreesToRadians(M.Bank)) * D);
+    }
+    if (M.bBank)
+    {
+        return Union(F, Z + BankDrop(D, Z - Foot, M.Bank, M.StepRadius));
+    }
+    const double H = FMath::Max(Z - Foot, 0.0);
+    const double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
+    const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
+    return Union(F, Foot + SRise(W - D, H, M.StepRadius, M.RadiusTop));
+}
+
+bool AnyFillet(const TArray<FNode>& Mods)
+{
+    return Mods.ContainsByPredicate([](const FNode& M) { return M.Fillet > 0.0; });
+}
+
 // A height field shaped by the modifiers in a prism's or carve's block, measured from Base (the
 // statement's own field; BaseAt evaluates it elsewhere): every flat lowers it, then every raise lifts
-// it, then the cones and cradles, then the highest mound adds to it.
-double ModifiedHeight(const TArray<FNode>& Mods, double X, double Y, double Base, TFunctionRef<double(double, double)> BaseAt)
+// it, then the cones and cradles, then the levels, then the highest mound adds to it.
+//
+// fillet=r on a raise, cone or cradle joins its own surface G (where it rises above its foot) to the floor so far F
+// with a concave blend instead of the crisp maximum: max(F, G) + h^2 / 4k, h = max(k - |F - G|, 0),
+// k = min(r |grad F - grad G|^2 / 2, r), a curvature radius of about r across the crossing line that vanishes where
+// the two surfaces are tangent; k fades in over the first r/10 of G's rise, so the blend starts smoothly at the
+// item's footprint and never fills the joints F already has with the floor. The gradients come from F and G
+// carried at four stencil points beside the column. Where the crossing runs over a crest (a spine meeting a
+// volcano crest) the blend is capped at the lower of F's and G's highest points within its width, so it never
+// rises above the crests. StopAt: return F right before (bBefore) or right after that modifier, crisp.
+double ModifiedHeightImpl(const TArray<FNode>& Mods, double X0, double Y0, double Base0, TFunctionRef<double(double, double)> BaseAt,
+                          const FNode* StopAt, bool bBefore, bool bFillets, double* OutItem = nullptr)
 {
-    double F = Base;
+    double MaxR = 0.0;
     for (const FNode& M : Mods)
     {
-        if (M.Kind == EKind::Flat)
+        MaxR = FMath::Max(MaxR, M.Fillet);
+    }
+    const int32 N = (bFillets && MaxR > 0.0) ? 5 : 1;
+    double X[5], Y[5], Base[5], F[5], AfterFlats[5];
+    double E = 0.0;
+    X[0] = X0;
+    Y[0] = Y0;
+    Base[0] = Base0;
+    if (N == 5)
+    {
+        E = FMath::Max(0.02 * MaxR, 1.0e-3);
+        const double DX[5] = { 0.0, E, -E, 0.0, 0.0 };
+        const double DY[5] = { 0.0, 0.0, 0.0, E, -E };
+        for (int32 I = 1; I < 5; ++I)
         {
-            const double D = FMath::Max(-M.Outline.Signed(X, Y), 0.0);
-            const double Z = M.Z.Eval(X, Y);
+            X[I] = X0 + DX[I];
+            Y[I] = Y0 + DY[I];
+            Base[I] = BaseAt(X[I], Y[I]);
+        }
+    }
+    for (int32 I = 0; I < N; ++I)
+    {
+        double Fi = Base[I];
+        for (const FNode& M : Mods)
+        {
+            if (M.Kind != EKind::Flat)
+            {
+                continue;
+            }
+            const double D = FMath::Max(-M.Outline.Signed(X[I], Y[I]), 0.0);
+            const double Z = M.Z.Eval(X[I], Y[I]);
             const double R = M.StepRadius;
             if (M.FlatRuns.Num() || M.bZTop)
             {
-                F = FMath::Min(F, Z + PitRise(M, X, Y, D, Z, Base));
+                Fi = FMath::Min(Fi, Z + PitRise(M, X[I], Y[I], D, Z, Base[I]));
             }
             else if (M.bRadiusTop)
             {
-                F = FMath::Min(F, Z + SRise(D, Base - Z, R, M.RadiusTop));
+                Fi = FMath::Min(Fi, Z + SRise(D, Base[I] - Z, R, M.RadiusTop));
             }
             else if (D < R)
             {
-                F = FMath::Min(F, Z + R - FMath::Sqrt(R * R - D * D));
+                Fi = FMath::Min(Fi, Z + R - FMath::Sqrt(R * R - D * D));
             }
         }
+        F[I] = Fi;
+        AfterFlats[I] = Fi;
     }
-    const double AfterFlats = F;
+
+    auto FootOf = [&](const FNode& M, int32 I)
+    {
+        if (M.Kind == EKind::Raise && !M.bOnFloor)
+        {
+            return Base[I];
+        }
+        return (M.Kind == EKind::Cradle && M.bCradleOnSurface) ? F[I] : AfterFlats[I];
+    };
+
+    // One raise / cone / cradle at every stencil point: Over(I, F, Union) applies it to F at point I.
+    auto Apply = [&](const FNode& M, TFunctionRef<double(int32, double, FUnion)> Over)
+    {
+        if (&M == StopAt && OutItem)
+        {
+            double G = -TNumericLimits<double>::Max();
+            Over(0, F[0], [&G](double A, double B) { G = B; return FMath::Max(A, B); });
+            *OutItem = G;
+        }
+        if (N == 1 || !(M.Fillet > 0.0))
+        {
+            for (int32 I = 0; I < N; ++I)
+            {
+                F[I] = Over(I, F[I], MaxUnion);
+            }
+            return;
+        }
+        double G[5];
+        bool bHas[5];
+        for (int32 I = 0; I < 5; ++I)
+        {
+            bHas[I] = false;
+            G[I] = 0.0;
+            Over(I, F[I], [&](double A, double B) { G[I] = B; bHas[I] = true; return FMath::Max(A, B); });
+        }
+        double B[5];
+        for (int32 I = 0; I < 5; ++I)
+        {
+            B[I] = bHas[I] ? FMath::Max(F[I], G[I]) : F[I];
+        }
+        const double Rise = bHas[0] ? G[0] - FootOf(M, 0) : 0.0;
+        if (Rise > 0.0 && bHas[1] && bHas[2] && bHas[3] && bHas[4])
+        {
+            const FVector2d Gf((F[1] - F[2]) / (2.0 * E), (F[3] - F[4]) / (2.0 * E));
+            const FVector2d Gg((G[1] - G[2]) / (2.0 * E), (G[3] - G[4]) / (2.0 * E));
+            const double S = (Gf - Gg).Length();
+            const double T = FMath::Clamp(Rise / (0.1 * M.Fillet), 0.0, 1.0);
+            const double K = FMath::Min(0.5 * M.Fillet * S * S, M.Fillet) * T * T * (3.0 - 2.0 * T);
+            if (K > 1.0e-9)
+            {
+                for (int32 I = 0; I < 5; ++I)
+                {
+                    const double H = FMath::Max(K - FMath::Abs(F[I] - G[I]), 0.0);
+                    B[I] += H * H / (4.0 * K);
+                }
+                const double Crisp0 = FMath::Max(F[0], G[0]);
+                if (B[0] > Crisp0 + 1.0e-9 && S > 1.0e-9)
+                {
+                    // Cap: no higher than the lower of F's and G's highest points within the blend's width.
+                    const double W = K / S;
+                    double MaxF = F[0], MaxG = G[0];
+                    for (int32 A = 0; A < 8; ++A)
+                    {
+                        const double Ca = FMath::Cos(A * UE_DOUBLE_PI / 4.0), Sa = FMath::Sin(A * UE_DOUBLE_PI / 4.0);
+                        for (const double Fr : { 0.5, 1.0 })
+                        {
+                            const double QX = X0 + Fr * W * Ca, QY = Y0 + Fr * W * Sa;
+                            double Gq = -TNumericLimits<double>::Max();
+                            MaxF = FMath::Max(MaxF, ModifiedHeightImpl(Mods, QX, QY, BaseAt(QX, QY), BaseAt, &M, true, false, &Gq));
+                            MaxG = FMath::Max(MaxG, Gq);
+                        }
+                    }
+                    B[0] = FMath::Max(Crisp0, FMath::Min(B[0], FMath::Min(MaxF, MaxG)));
+                }
+            }
+        }
+        for (int32 I = 0; I < 5; ++I)
+        {
+            const double Bi = B[I];
+            F[I] = Over(I, F[I], [Bi](double, double) { return Bi; });
+        }
+    };
+
+    bool bStopped = false;
+    auto Visit = [&](const FNode& M, TFunctionRef<double(int32, double, FUnion)> Over)
+    {
+        if (bStopped)
+        {
+            return;
+        }
+        if (&M == StopAt && bBefore)
+        {
+            if (OutItem)
+            {
+                double G = -TNumericLimits<double>::Max();
+                Over(0, F[0], [&G](double A, double B) { G = B; return FMath::Max(A, B); });
+                *OutItem = G;
+            }
+            bStopped = true;
+            return;
+        }
+        Apply(M, Over);
+        bStopped = &M == StopAt;
+    };
     for (const FNode& M : Mods)
     {
         if (M.Kind == EKind::Raise)
         {
-            const double D = M.MoundDistance(X, Y);
-            const double Z = M.Z.Eval(X, Y);
-            // foot=floor: a filleted bank or roller stands on the floor after the flats, so a spine
-            // between two floor levels gets its own foot on each side and fills no pit beyond it.
-            const double Foot = M.bOnFloor ? AfterFlats : Base;
-            if (M.bBank && !M.bStepRadius)
-            {
-                F = FMath::Max(F, Z - FMath::Tan(FMath::DegreesToRadians(M.Bank)) * D);
-            }
-            else if (M.bBank)
-            {
-                F = FMath::Max(F, Z + BankDrop(D, Z - Foot, M.Bank, M.StepRadius));
-            }
-            else
-            {
-                const double H = FMath::Max(Z - Foot, 0.0);
-                const double RS = FMath::Max(M.StepRadius + M.RadiusTop, 1.0e-9);
-                const double W = RS * FMath::Sin(FMath::Acos(FMath::Clamp(1.0 - H / RS, 0.0, 1.0)));
-                F = FMath::Max(F, Foot + SRise(W - D, H, M.StepRadius, M.RadiusTop));
-            }
+            Visit(M, [&](int32 I, double Fi, FUnion U) { return RaiseOver(M, X[I], Y[I], Base[I], AfterFlats[I], Fi, U); });
         }
     }
     for (const FNode& M : Mods)
     {
         if (M.Kind == EKind::Cone)
         {
-            F = ConeOver(M, X, Y, AfterFlats, M.bConeZRef ? M.ConeZRef : BaseAt(M.ConeApex.X, M.ConeApex.Y), F);
+            const double ZRef = M.bConeZRef ? M.ConeZRef : BaseAt(M.ConeApex.X, M.ConeApex.Y);
+            Visit(M, [&](int32 I, double Fi, FUnion U) { return ConeOver(M, X[I], Y[I], AfterFlats[I], ZRef, Fi, U); });
         }
     }
     for (const FNode& M : Mods)
     {
         if (M.Kind == EKind::Cradle)
         {
-            F = CradleOver(M, X, Y, AfterFlats, F);
+            Visit(M, [&](int32 I, double Fi, FUnion U) { return CradleOver(M, X[I], Y[I], AfterFlats[I], Fi, U); });
         }
     }
+    if (bStopped)
+    {
+        return F[0];
+    }
+    double Out = F[0];
     // levels: another surface (its own field and modifiers) combined with this one, highest or lowest.
     for (const FNode& M : Mods)
     {
         if (M.Kind == EKind::Level)
         {
-            const double L = ModifiedHeight(M.Children, X, Y, M.Z.Eval(X, Y), [&M](double BX, double BY) { return M.Z.Eval(BX, BY); });
-            F = M.bLevelMin ? FMath::Min(F, L) : FMath::Max(F, L);
+            const double L = ModifiedHeightImpl(M.Children, X0, Y0, M.Z.Eval(X0, Y0), [&M](double BX, double BY) { return M.Z.Eval(BX, BY); }, nullptr, false, bFillets);
+            Out = M.bLevelMin ? FMath::Min(Out, L) : FMath::Max(Out, L);
         }
     }
     double Add = -TNumericLimits<double>::Max();
@@ -772,10 +997,15 @@ double ModifiedHeight(const TArray<FNode>& Mods, double X, double Y, double Base
     {
         if (M.Kind == EKind::Mound)
         {
-            Add = FMath::Max(Add, M.MoundHeight(M.MoundDistance(X, Y)));
+            Add = FMath::Max(Add, M.MoundHeight(M.MoundDistance(X0, Y0)));
         }
     }
-    return Add > -TNumericLimits<double>::Max() ? F + Add : F;
+    return Add > -TNumericLimits<double>::Max() ? Out + Add : Out;
+}
+
+double ModifiedHeight(const TArray<FNode>& Mods, double X, double Y, double Base, TFunctionRef<double(double, double)> BaseAt)
+{
+    return ModifiedHeightImpl(Mods, X, Y, Base, BaseAt, nullptr, false, true);
 }
 
 // A prism's top: its field shaped by its block.
@@ -2168,6 +2398,7 @@ struct FBuilder
                 T.RTop = FMath::Max(GetNumber(Child.Params, TEXT("radius_top"), 0.0), 0.0);
                 T.bFlat = GetBool(Child.Params, TEXT("flat"), false);
                 T.WMax = HasValue(Child.Params, TEXT("w_max")) ? FMath::Max(GetNumber(Child.Params, TEXT("w_max"), 0.0), 0.0) : 1.0e12;
+                T.End = FMath::Max(GetNumber(Child.Params, TEXT("end"), 0.0), 0.0);
                 if (CountSlot(Child, TEXT("z_top")) > 0)
                 {
                     if (!ReadField(Child, TEXT("z_top"), T.ZTop))
@@ -2232,6 +2463,7 @@ struct FBuilder
                 ChildNode.bConeZRef = HasValue(Child.Params, TEXT("zref"));
                 ChildNode.ConeZRef = GetNumber(Child.Params, TEXT("zref"), 0.0);
                 ChildNode.bConeSProfile = GetBool(Child.Params, TEXT("s_profile"), false);
+                ChildNode.Fillet = FMath::Max(GetNumber(Child.Params, TEXT("fillet"), 0.0), 0.0);
                 if (!(ChildNode.ConeAxes.X > 0.0 && ChildNode.ConeAxes.Y > 0.0 && ChildNode.ConeBack > 0.0))
                 {
                     return Fail(Child, TEXT("cone needs axes=(a, b) > 0 (and a_back > 0 when written)."));
@@ -2250,6 +2482,7 @@ struct FBuilder
                 ChildNode.StepRadius = FMath::Max(GetNumber(Child.Params, TEXT("radius"), 0.0), 0.0);
                 ChildNode.RadiusTop = FMath::Max(GetNumber(Child.Params, TEXT("radius_top"), 0.0), 0.0);
                 ChildNode.bOnFloor = GetIdentifier(Child.Params, TEXT("foot"), TEXT("base")) == TEXT("floor");
+                ChildNode.Fillet = FMath::Max(GetNumber(Child.Params, TEXT("fillet"), 0.0), 0.0);
                 if (ChildNode.bBank && !(ChildNode.Bank > 0.0 && ChildNode.Bank < 90.0))
                 {
                     return Fail(Child, TEXT("bank= is a slope in degrees and must lie strictly between 0 and 90."));
@@ -2305,6 +2538,8 @@ struct FBuilder
                 ChildNode.CradleEndDeg = GetNumber(Child.Params, TEXT("end_deg"), 0.0);
                 ChildNode.bCradleInnerShell = GetIdentifier(Child.Params, TEXT("inner"), TEXT("sphere")) == TEXT("shell");
                 ChildNode.bCradleMouth = HasValue(Child.Params, TEXT("mouth_z_top"));
+                ChildNode.bCradleMoundAll = GetBool(Child.Params, TEXT("mound_all"), false);
+                ChildNode.Fillet = FMath::Max(GetNumber(Child.Params, TEXT("fillet"), 0.0), 0.0);
                 ChildNode.CradleBowlFlat = HasValue(Child.Params, TEXT("bowl_flat")) ? FMath::Max(GetNumber(Child.Params, TEXT("bowl_flat"), 0.0), 0.0) : -1.0;
                 if (ChildNode.CradleBowlFlat >= 2.0 * ChildNode.CradleRadius && ChildNode.CradleRadius > 0.0)
                 {
@@ -2357,7 +2592,88 @@ struct FBuilder
                 return false;
             }
         }
+        for (FNode& Child : Node.Children)
+        {
+            if (Child.Kind == EKind::Flat)
+            {
+                BuildNonFlatToe(Child);
+            }
+        }
         return true;
+    }
+
+    // The flat's outline minus every flat=true run's select polygon, as segments (the toe a flat run hands over to).
+    static void BuildNonFlatToe(FNode& M)
+    {
+        M.NonFlatToe.Reset();
+        TArray<const FOutline*> Flats;
+        for (const FFlatRun& T : M.FlatRuns)
+        {
+            if (T.bFlat && T.End > 0.0)
+            {
+                Flats.Add(&T.Select);
+            }
+        }
+        if (Flats.IsEmpty())
+        {
+            return;
+        }
+        TArray<const FOutline*> AllFlat;
+        for (const FFlatRun& T : M.FlatRuns)
+        {
+            if (T.bFlat)
+            {
+                AllFlat.Add(&T.Select);
+            }
+        }
+        const TArray<FVector2d>& P = M.Outline.P;
+        const int32 N = P.Num();
+        for (int32 I = 0; I < N; ++I)
+        {
+            const FVector2d A = P[I];
+            const FVector2d B = P[(I + 1) % N];
+            const FVector2d E = B - A;
+            TArray<double> Ts = { 0.0, 1.0 };
+            for (const FOutline* F : AllFlat)
+            {
+                const int32 M2 = F->P.Num();
+                for (int32 J = 0; J < M2; ++J)
+                {
+                    const FVector2d C = F->P[J];
+                    const FVector2d G = F->P[(J + 1) % M2] - C;
+                    const double Den = E.X * G.Y - E.Y * G.X;
+                    if (FMath::Abs(Den) < 1.0e-12)
+                    {
+                        continue;
+                    }
+                    const FVector2d AC = C - A;
+                    const double Ta = (AC.X * G.Y - AC.Y * G.X) / Den;
+                    const double Tb = (AC.X * E.Y - AC.Y * E.X) / Den;
+                    if (Ta > 0.0 && Ta < 1.0 && Tb >= 0.0 && Tb <= 1.0)
+                    {
+                        Ts.Add(Ta);
+                    }
+                }
+            }
+            Ts.Sort();
+            for (int32 K = 0; K + 1 < Ts.Num(); ++K)
+            {
+                if (Ts[K + 1] - Ts[K] < 1.0e-9)
+                {
+                    continue;
+                }
+                const FVector2d Mid = A + 0.5 * (Ts[K] + Ts[K + 1]) * E;
+                bool bInFlat = false;
+                for (const FOutline* F : AllFlat)
+                {
+                    bInFlat = bInFlat || F->Signed(Mid.X, Mid.Y) > 0.0;
+                }
+                if (!bInFlat)
+                {
+                    M.NonFlatToe.Emplace(A + Ts[K] * E, A + Ts[K + 1] * E);
+                }
+            }
+        }
     }
 
     bool BuildMound(const FPwOp& Op, FNode& Node)
@@ -3141,6 +3457,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
                     TEXT("With bank: the toe fillet into the base. Without bank: a roller, the concave radius at its foot on the base.")),
                 Param(TEXT("radius_top"), T::Number, TEXT("0"),
                     TEXT("Roller only: the convex radius at its crest, tangent to the concave foot (a vertical between them when the height exceeds both radii).")),
+                Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
             };
             {
                 FPwModelParamSpec Foot = Param(TEXT("foot"), T::Enum, TEXT("base"),
@@ -3154,11 +3471,12 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
         }
         {
             TArray<FPwModelParamSpec> T2 = {
-                Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...]: points whose nearest flat-outline point lies inside take this run. The first toe that selects it wins; a point within 2 units outside every select polygon (a sliver between two) takes the nearest one."), true),
+                Param(TEXT("select"), T::PointList2, TEXT(""), TEXT("Polygon [(x, y), ...]: points whose nearest flat-outline point lies inside take this run. The first toe that selects it wins; a point in a sliver between two runs (within 2 units of both) takes the nearer one."), true),
                 Param(TEXT("radius"), T::Number, TEXT(""), TEXT("The run's concave radius; omitted, the flat's.")),
                 Param(TEXT("radius_top"), T::Number, TEXT(""), TEXT("The run's convex radius; omitted, the flat's.")),
                 Param(TEXT("flat"), T::Bool, TEXT("false"), TEXT("true: no step on this run; the flat continues up to w_max out from its outline and the floor beyond is not lowered.")),
                 Param(TEXT("w_max"), T::Number, TEXT(""), TEXT("With flat=true: how far the flat continues past the outline. Omitted, without limit.")),
+                Param(TEXT("end"), T::Number, TEXT("0"), TEXT("With flat=true: within this distance of the run's free end (along the toe from the nearest toe point outside every flat run) the flat hands over to that neighbouring toe's rise, scaled by 1 - smoothstep(u / end), so the floor stays C1 across the run's end instead of stepping. 0: a crisp end.")),
             };
             AppendFieldParams(T2, TEXT("z_top"), TEXT("The run's step top; omitted, the flat's z_top"));
             Ops.Add(SdfOp(TEXT("toe"),
@@ -3185,6 +3503,7 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("radius_top"), T::Number, TEXT("0"), TEXT("Crest arc, ending on the straight flank (s_profile: the convex crest).")),
             Param(TEXT("zref"), T::Number, TEXT(""), TEXT("Height where the plan section is the (a, b) ellipse, setting the flank slope; omitted, the block's base under the apex.")),
             Param(TEXT("s_profile"), T::Bool, TEXT("false"), TEXT("An S-profile hump of radius and radius_top from the floor up to the apex height, its crest clamped flat at the apex.")),
+            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
         }));
         Ops.Add(SdfOp(TEXT("cradle"),
             TEXT("Inside a carve or prism block, after flat and raise: a spherical cradle. Behind the lip plane through `at` (facing `open`) the floor inside the plan circle of `radius` is the lower inner hemisphere, and outside it a mound of revolution rises from the floor (concave `radius_foot`) to the outer sphere (`radius` + `shell`) as its crest; in front of the plane the inner sphere is carved below the floor, opening the pit to it. An overhanging shell (hood) is a separate solid."), {
@@ -3196,7 +3515,9 @@ void PwModelSdf::AppendOpSpecs(TArray<FPwModelOpSpec>& Ops)
             Param(TEXT("phi"), T::Vector2, TEXT(""), TEXT("(from, to) azimuths in degrees, counter-clockwise from +X: the back is this wedge instead of the half-plane behind the lip (a lip that flares past the great circle at its foot).")),
             Param(TEXT("lip_off"), T::Number, TEXT("0"), TEXT("The lip plane lies this far behind the centre (against open).")),
             Param(TEXT("foot"), T::Enum, TEXT("floor"), TEXT("What the mound stands on: floor (the floor after flats) or surface (the floor so far, cones included)."), false, { TEXT("floor"), TEXT("surface") }),
-            Param(TEXT("mound_cap"), T::Bool, TEXT("false"), TEXT("The mound stops at the sphere's equator height: no outer-sphere face above it (a hood owns it).")),
+            Param(TEXT("mound_cap"), T::Bool, TEXT("false"), TEXT("Behind the lip the mound stops at the sphere's equator height: no outer-sphere face above it (a hood owns it).")),
+            Param(TEXT("fillet"), T::Number, TEXT("0"), TEXT("Joins the surface to the floor so far with a C1 concave fillet of about this radius where the two cross at an angle (none where they are tangent); 0 keeps the crisp intersection. Where the crossing line runs over a crest the fillet is capped so it never rises above the crisp surfaces.")),
+            Param(TEXT("mound_all"), T::Bool, TEXT("false"), TEXT("The mound goes all round (no back wedge, no end_deg banks); in front of the lip it stops at the equator height, so its flanks sweep down into the floor.")),
             Param(TEXT("end_deg"), T::Number, TEXT(""), TEXT("In front of the lip the mound ends in straight banks of this slope (degrees) falling away from the lip edges.")),
             Param(TEXT("inner"), T::Enum, TEXT("sphere"), TEXT("Behind the lip inside the radius: sphere (the inner sphere is the floor) or shell (the floor lies on the mid-shell sphere, hidden inside a hood that owns the inner face)."), false, { TEXT("sphere"), TEXT("shell") }),
             Param(TEXT("bowl_flat"), T::Number, TEXT(""), TEXT("The bowl section is a flat this wide plus side arcs that end vertical at radius, instead of the sphere; the mouth's end cap follows it.")),

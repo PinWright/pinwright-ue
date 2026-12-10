@@ -1523,11 +1523,11 @@ mesh. The statements' coordinates are part-local, X-Y is the plan and Z is up.
 | `prism outline= top… [bottom…] [replace=] [grow=] [{ flat … raise … cradle … mound … }]` | the outline extruded between two fields; no `bottom` reaches down through the region | union; `replace=true` first clears the outline's whole column |
 | `carve outline= [rim…\|rim_smooth= [rim_smooth_along=]] floor…\|depth… radius…\|radius_outline=\|radius_by_depth=\|bank= [edge=] [foot= foot_blur= foot_smooth=] [rim_blend=] [floor_above_rim=] [cap=] [trans_h=] [run_feet=] [rim_depth= [rim_depth_ref…]] [{ flat … toe … raise … cone … cradle … mound … wall … }]` | the pocket below the rim | removes it |
 | `flat outline= z… radius= [radius_top=] [z_top…]` (inside `carve` or `prism`) | a flat terrace of the floor or top | lowers it |
-| `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
+| `toe select= [radius=] [radius_top=] [z_top…] [flat= [w_max=] [end=]]` (right after a `flat`) | a run of that flat's toe with its own step | its run of the step |
 | `level z… [with=] [{ flat … toe … raise … cone … cradle … level … }]` (inside `carve`, `prism` or `level`) | a second shaped surface | joins it: the higher (`with=max`) or the lower (`with=min`) |
-| `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
-| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
-| `cradle at= radius= open= [shell=] [radius_foot=] [phi=] [lip_off=] [foot=] [mound_cap=] [end_deg=] [inner=] [bowl_flat=] [mouth_z_top= mouth_flat= mouth_radius= mouth_radius_top=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
+| `cone at= axes= [a_back=] [angle=] [radius=] [radius_top=] [zref=] [s_profile=] [fillet=]` (inside `carve` or `prism`) | an elliptic cone or S-profile hump on the floor | lifts it |
+| `raise outline=\|path= z… bank=\|radius= [radius_top=] [foot=] [fillet=]` (inside `carve` or `prism`) | a banked mesa or spine, or a roller | lifts it |
+| `cradle at= radius= open= [shell=] [radius_foot=] [phi=] [lip_off=] [foot=] [mound_cap=] [mound_all=] [end_deg=] [inner=] [bowl_flat=] [mouth_z_top= mouth_flat= mouth_radius= mouth_radius_top=]` (inside `carve` or `prism`) | a spherical cradle | replaces it locally |
 | `wall select= bank= [radius=] [ext=] [end_cut=]`, `wall select= radius= [toe=] [depth=]` or `wall select= carve=false` (inside `carve` only) | a straight bank (behind an `ext` vertical face), a transition of its own radius, or no wall of its own, on a run of the rim | its own wall profile |
 | `mound at=\|path=\|outline= height= radius= [base…]` | a cosine-shouldered raise on `base` | union (inside `carve` or `prism`: raises the floor or top) |
 | `box at= size= [rotate=]`, `sphere at= radius=`, `capsule from= to= radius=` | exact distance shapes | union |
@@ -1589,8 +1589,18 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   run of the nearest point of the flat's outline (the first `select` polygon holding it), with that
   run's `radius`, `radius_top` and `z_top` (each defaulting to the flat's). `flat=true` gives the run no
   step: the flat carries on `w_max` past its outline and then has no effect (a wall drawn from the rim
-  stands there). Runs meet in a crisp line normal to the toe; a toe point within 2 units outside every
-  `select` polygon (a sliver left between two) takes the nearest run.
+  stands there). Runs meet in a crisp line normal to the toe; a toe point in a sliver between two runs (within
+  2 units of both `select` polygons) takes the nearer run. `end=e` on a `flat=true` run hands it over to the
+  neighbouring toe's rise within e of its free end (scaled by 1 − smoothstep(u / e), u the distance from the
+  nearest toe point outside every flat run), so the floor stays C1 across the run's end instead of stepping.
+- `fillet=r` on a `raise`, `cone` or `cradle` joins its own surface G (where it rises above its foot) to the
+  floor so far F with a concave blend instead of the crisp maximum: max(F, G) + h²/4k with
+  h = max(k − |F − G|, 0) and k = min(r·|∇F − ∇G|²/2, r), a curvature radius of about r across the crossing
+  line that vanishes where the surfaces are tangent. k fades in over the first r/10 of G's rise, so the blend
+  starts smoothly at the item's footprint and leaves the joints F already has with the floor alone. Where the
+  crossing runs over a crest (a spine meeting a volcano crest) the blend is capped at the lower of F's and G's
+  highest points within its width, so it never rises above the crests (there the surface is C0, not C1).
+  `fillet=0` (the default) keeps the crisp intersection.
 - `level z… [with=max|min] { … }` is a second surface: its own base field `z` shaped by its own block
   (flat, toe, raise, cone, cradle and nested levels, in the same order), joined to the surface it sits
   in as the higher of the two (`with=max`, a union of the solids under them) or the lower (`with=min`,
@@ -1616,8 +1626,9 @@ every `raise` lifts it (the highest wins), then every `cone` lifts it, then ever
   (degrees counter-clockwise from +X) makes the back the azimuth wedge from a0 to a1 instead of the
   half-plane, for a lip that flares past the great circle at its foot. An overhanging shell over it is
   a separate solid. `lip_off=` moves the lip plane that far behind the centre; `foot=surface` stands the
-  mound on the floor so far (cones included); `mound_cap=true` stops the mound at the equator height (a
-  hood owns the sphere above); `end_deg=` ends the mound in front of the lip in straight banks of that
+  mound on the floor so far (cones included); `mound_cap=true` stops the mound behind the lip at the equator height (a
+  hood owns the sphere above); `mound_all=true` takes the mound all round (no back wedge, no end banks),
+  stopped at the equator height in front of the lip; `end_deg=` ends the mound in front of the lip in straight banks of that
   slope falling away from the lip edges; `inner=shell` puts the floor behind the lip on the mid-shell
   sphere (hidden inside a hood that owns the inner face); `bowl_flat=` makes the bowl section a flat of
   that width plus side arcs ending vertical at `radius`. `mouth_z_top=` adds a mouth: in front of the

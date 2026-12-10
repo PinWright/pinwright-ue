@@ -205,13 +205,12 @@ bool FRideSurfaceSeamCounterpartTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("and nothing was paired with it"), Wall.SeamPairs, 0);
     TestTrue(TEXT("the rims were sampled"), Wall.RimSamples > 0);
 
-    // One mesh: a 10 x 10 grid deck and a floating box top 5 cm above it. The box top's open edge
-    // sees its own deck below, but the deck there is closed surface, not a patch edge: no seam.
+    // One mesh: a deck with a 5 cm box on it, its walls welded to the deck. From the box top the
+    // deck lies across the edge, but it is the same surface (one component): a ledge, not a seam.
     RideSurface::FAuditResult Own;
-    TArray<FVector2d> Row;
-    for (int32 X = 0; X <= 200; X += 10) { Row.Add(FVector2d(X, 0.0)); }
-    AuditMeshes({Merge(Strip(Row, 0.0, 100.0, 10), Strip({{50, 5}, {100, 5}}, 30.0, 70.0))}, Options, Own);
-    TestEqual(TEXT("a mesh's own closed surface across an open edge is not a seam"), Own.Findings.Num(), 0);
+    AuditMeshes({Strip({{0, 0}, {50, 0}, {50, 5}, {100, 5}, {100, 0}, {200, 0}}, 0.0, 100.0, 10)}, Options, Own);
+    TestEqual(TEXT("a ledge onto the mesh's own surface is not a seam"), Own.Findings.Num(), 0);
+    TestTrue(TEXT("its rims found their own surface across"), Own.FreeRimSamples > 0);
 
     // One mesh of two open patches meeting with a 2 cm step: a real seam inside the mesh.
     RideSurface::FAuditResult Patches;
@@ -259,6 +258,121 @@ bool FRideSurfaceSeamKinkTest::RunTest(const FString& Parameters)
     RideSurface::FAuditResult Crisp;
     Audit({{{0, 0}, {100, 0}}, {{100, 0}, {200, Steep}}}, Options, Crisp);
     TestEqual(TEXT("a crisp designed edge on a seam is not a finding"), Crisp.Findings.Num(), 0);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRideSurfaceSeamMaskTest,
+    "PinWright.Geometry.RideSurface.SeamFindsAFloorStepUnlessMasked",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FRideSurfaceSeamMaskTest::RunTest(const FString& Parameters)
+{
+    using namespace RideSurfaceTest;
+    // Two tiles with skirts down to z = -30 meeting at x = 100, the second floor 7 cm lower: a real
+    // floor step. Each floor's rim meets its own vertical skirt; the other tile's floor lies across.
+    const TArray<FDynamicMesh3> Tiles = {
+        Strip({{0, 0}, {100, 0}, {100, -30}}),
+        Strip({{200, -7}, {100, -7}, {100, -30}})};
+    RideSurface::FAuditOptions Options;
+    Options.Checks = PinWrightAudit::CheckBit(ECheck::Seam);
+
+    RideSurface::FAuditResult Step;
+    AuditMeshes(Tiles, Options, Step);
+    if (TestEqual(TEXT("a 7 cm floor step between skirted tiles is one seam"), Step.Findings.Num(), 1))
+    {
+        TestEqual(TEXT("step is 7 cm"), FMath::Abs(Step.Findings[0].StepCm), 7.0, 1e-3);
+        TestEqual(TEXT("no gap"), Step.Findings[0].GapCm, 0.0, 1e-3);
+    }
+
+    // Outside the ride area: counted, not reported.
+    RideSurface::FAuditOptions Area = Options;
+    Area.RideArea.Add({FVector2d(0, 0), FVector2d(60, 0), FVector2d(60, 100), FVector2d(0, 100)});
+    RideSurface::FAuditResult Outside;
+    AuditMeshes(Tiles, Area, Outside);
+    TestEqual(TEXT("a seam outside the ride area is not a finding"), Outside.Findings.Num(), 0);
+    TestTrue(TEXT("it is counted outside the ride area"), Tally(Outside, ECheck::Seam).OutsideRideArea > 0);
+
+    // Under a blocker (a solid plate 20 cm above the seam): counted, not reported.
+    RideSurface::FSurface Blockers;
+    Blockers.AddPiece(Strip({{80, 20}, {120, 20}}, -10.0, 110.0), TEXT("Blocker"), TEXT("/Test/Blocker"));
+    Blockers.Finalize(180.0);
+    RideSurface::FAuditOptions Covered = Options;
+    Covered.Blockers = &Blockers;
+    RideSurface::FAuditResult Blocked;
+    AuditMeshes(Tiles, Covered, Blocked);
+    TestEqual(TEXT("a seam under a blocker is not a finding"), Blocked.Findings.Num(), 0);
+    TestTrue(TEXT("it is counted as blocked"), Tally(Blocked, ECheck::Seam).Blocked > 0);
+
+    // A polyline with its own radius excludes it even when the shared radius is tiny.
+    RideSurface::FAuditOptions Line = Options;
+    Line.ExcludeRadiusCm = 0.1;
+    RideSurface::FPolyline Along;
+    Along.Points = {FVector3d(100, -20, 0), FVector3d(100, 120, 0)};
+    Along.RadiusCm = 12.0;
+    Line.Exclude.Add(Along);
+    RideSurface::FAuditResult Excluded;
+    AuditMeshes(Tiles, Line, Excluded);
+    TestEqual(TEXT("a seam on an excluded line is not a finding"), Excluded.Findings.Num(), 0);
+    TestTrue(TEXT("it is counted as excluded"), Tally(Excluded, ECheck::Seam).Excluded > 0);
+    return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRideSurfaceCrispEdgeTest,
+    "PinWright.Geometry.RideSurface.CrispEdgesReportModeFindsUndesignedCrispEdges",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FRideSurfaceCrispEdgeTest::RunTest(const FString& Parameters)
+{
+    using namespace RideSurfaceTest;
+    // A flat floor cut by a planar wall at 30 degrees with no tangent toe (x = 100), and a designed
+    // crisp wall top at x = 200 that the caller lists as an exclude line.
+    const double Rise = 100.0 * FMath::Tan(FMath::DegreesToRadians(30.0));
+    const TArray<FDynamicMesh3> Floor = {Strip({{0, 0}, {100, 0}, {200, Rise}, {300, Rise}}, 0.0, 100.0, 10)};
+    RideSurface::FPolyline Designed;
+    Designed.Points = {FVector3d(200, -20, 0), FVector3d(200, 120, 0)};
+    Designed.RadiusCm = 10.0;
+
+    RideSurface::FAuditOptions Options;
+    Options.Checks = PinWrightAudit::CheckBit(ECheck::Crease);
+    Options.Exclude.Add(Designed);
+    RideSurface::FAuditResult DesignedMode;
+    AuditMeshes(Floor, Options, DesignedMode);
+    TestEqual(TEXT("designed mode: crisp edges are designed"), DesignedMode.Findings.Num(), 0);
+    TestTrue(TEXT("designed mode: counted as designed features"), Tally(DesignedMode, ECheck::Crease).Feature > 0);
+
+    Options.bReportCrispEdges = true;
+    RideSurface::FAuditResult ReportMode;
+    AuditMeshes(Floor, Options, ReportMode);
+    if (TestEqual(TEXT("report mode: the undesigned 30 degree crease is one finding"), ReportMode.Findings.Num(), 1))
+    {
+        TestEqual(TEXT("at the floor/wall line"), ReportMode.Findings[0].Witness.X, 100.0, 1e-6);
+        TestEqual(TEXT("turning 30 degrees"), ReportMode.Findings[0].ExcessDeg, 30.0, 1.0);
+    }
+    TestTrue(TEXT("report mode: the designed crisp line is excluded"), Tally(ReportMode, ECheck::Crease).Excluded > 0);
+
+    // The same crease on a tile boundary: a seam kink.
+    const TArray<TArray<FVector2d>> Tiles = {{{0, 0}, {100, 0}}, {{100, 0}, {200, Rise}}};
+    RideSurface::FAuditOptions SeamOptions;
+    SeamOptions.Checks = PinWrightAudit::CheckBit(ECheck::Seam);
+    RideSurface::FAuditResult SeamDesigned;
+    Audit(Tiles, SeamOptions, SeamDesigned);
+    TestEqual(TEXT("designed mode: a crisp seam is designed"), SeamDesigned.Findings.Num(), 0);
+
+    SeamOptions.bReportCrispEdges = true;
+    RideSurface::FAuditResult SeamReport;
+    Audit(Tiles, SeamOptions, SeamReport);
+    if (TestEqual(TEXT("report mode: a crisp seam is one finding"), SeamReport.Findings.Num(), 1))
+    {
+        TestEqual(TEXT("kink is 30 deg"), SeamReport.Findings[0].KinkDeg, 30.0, 1e-3);
+        TestEqual(TEXT("flush"), SeamReport.Findings[0].StepCm, 0.0, 1e-3);
+    }
+
+    RideSurface::FPolyline OnSeam;
+    OnSeam.Points = {FVector3d(100, -20, 0), FVector3d(100, 120, 0)};
+    SeamOptions.Exclude.Add(OnSeam);
+    RideSurface::FAuditResult SeamExcluded;
+    Audit(Tiles, SeamOptions, SeamExcluded);
+    TestEqual(TEXT("report mode: a crisp seam on an exclude line is not a finding"), SeamExcluded.Findings.Num(), 0);
     return true;
 }
 

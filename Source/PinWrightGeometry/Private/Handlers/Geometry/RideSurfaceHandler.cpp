@@ -113,9 +113,27 @@ bool RideRpc_ParseBoundsPoint(FHandlerContext& Ctx, const TCHAR* Key, FVector& O
     return true;
 }
 
+// Which wire keys a selection reads: the surface's, or the blockers'. No bounds for blockers.
+struct FRideRpc_Keys
+{
+    const TCHAR* Actors;
+    const TCHAR* Folder;
+    const TCHAR* Tag;
+    const TCHAR* BoundsMin;
+    const TCHAR* BoundsMax;
+};
+const FRideRpc_Keys RideRpc_SurfaceKeys = {TEXT("actors"), TEXT("folder"), TEXT("tag"), TEXT("boundsMin"), TEXT("boundsMax")};
+const FRideRpc_Keys RideRpc_BlockerKeys = {TEXT("blockerActors"), TEXT("blockerFolder"), TEXT("blockerTag"), nullptr, nullptr};
+
+bool RideRpc_HasSelection(FHandlerContext& Ctx, const FRideRpc_Keys& Keys)
+{
+    return Ctx.GetArray(Keys.Actors) || !Ctx.GetString(Keys.Folder).TrimStartAndEnd().IsEmpty()
+        || !Ctx.GetString(Keys.Tag).TrimStartAndEnd().IsEmpty();
+}
+
 // Resolves the selectors (AND of every one given). Sends the error and returns false on a
 // malformed selection or none at all.
-bool RideRpc_Select(FHandlerContext& Ctx, FRideRpc_Selection& Out)
+bool RideRpc_Select(FHandlerContext& Ctx, const FRideRpc_Keys& Keys, FRideRpc_Selection& Out)
 {
     Out.World = McpActorUtils::ResolveQueryWorld(Ctx.GetString(TEXT("world"), TEXT("editor")), Out.WorldMode);
     if (!Out.World)
@@ -126,26 +144,27 @@ bool RideRpc_Select(FHandlerContext& Ctx, FRideRpc_Selection& Out)
     }
 
     TArray<FString> Names;
-    if (const TArray<TSharedPtr<FJsonValue>>* Array = Ctx.GetArray(TEXT("actors")))
+    if (const TArray<TSharedPtr<FJsonValue>>* Array = Ctx.GetArray(Keys.Actors))
     {
         for (const TSharedPtr<FJsonValue>& Value : *Array)
         {
             FString Name;
             if (!Value.IsValid() || !Value->TryGetString(Name) || Name.TrimStartAndEnd().IsEmpty())
             {
-                Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("'actors' entries are actor labels, names or paths."));
+                Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+                    FString::Printf(TEXT("'%s' entries are actor labels, names or paths."), Keys.Actors));
                 return false;
             }
             Names.AddUnique(Name.TrimStartAndEnd());
         }
     }
-    FString Folder = Ctx.GetString(TEXT("folder")).TrimStartAndEnd();
+    FString Folder = Ctx.GetString(Keys.Folder).TrimStartAndEnd();
     while (Folder.EndsWith(TEXT("/"))) { Folder.LeftChopInline(1); }
-    const FString Tag = Ctx.GetString(TEXT("tag")).TrimStartAndEnd();
+    const FString Tag = Ctx.GetString(Keys.Tag).TrimStartAndEnd();
     FVector Min, Max;
     bool bMin = false, bMax = false;
-    if (!RideRpc_ParseBoundsPoint(Ctx, TEXT("boundsMin"), Min, bMin)
-        || !RideRpc_ParseBoundsPoint(Ctx, TEXT("boundsMax"), Max, bMax))
+    if (Keys.BoundsMin && (!RideRpc_ParseBoundsPoint(Ctx, Keys.BoundsMin, Min, bMin)
+        || !RideRpc_ParseBoundsPoint(Ctx, Keys.BoundsMax, Max, bMax)))
     {
         return false;
     }
@@ -160,7 +179,8 @@ bool RideRpc_Select(FHandlerContext& Ctx, FRideRpc_Selection& Out)
         // No implicit whole level: a landscape, a sky sphere or a stray prop read as part of the
         // surface would fill the report with seams nobody built.
         Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
-            TEXT("Select the surface: give at least one of actors, folder, tag or boundsMin/boundsMax."));
+            FString::Printf(TEXT("Select the surface: give at least one of %s, %s, %s%s."), Keys.Actors, Keys.Folder,
+                Keys.Tag, Keys.BoundsMin ? TEXT(" or boundsMin/boundsMax") : TEXT("")));
         return false;
     }
 
@@ -185,6 +205,23 @@ bool RideRpc_Select(FHandlerContext& Ctx, FRideRpc_Selection& Out)
     {
         for (const FString& Name : Names)
         {
+            if (Name.Contains(TEXT("*")) || Name.Contains(TEXT("?")))
+            {
+                // A wildcard over labels and internal names, e.g. MR_*; matching nothing is unresolved.
+                bool bAny = false;
+                McpActorUtils::ForEachActor(Out.World, [&](AActor* Actor)
+                {
+                    if (Actor->GetActorLabel().MatchesWildcard(Name, ESearchCase::IgnoreCase)
+                        || Actor->GetName().MatchesWildcard(Name, ESearchCase::IgnoreCase))
+                    {
+                        bAny = true;
+                        if (Keep(Actor)) { Out.Actors.AddUnique(Actor); }
+                    }
+                    return true;
+                });
+                if (!bAny) { Out.Unresolved.Add(Name); }
+                continue;
+            }
             AActor* Actor = McpActorUtils::FindActorByName(Out.World, Name);
             if (!Actor) { Out.Unresolved.Add(Name); }
             else if (Keep(Actor)) { Out.Actors.AddUnique(Actor); }
@@ -376,7 +413,7 @@ bool RideRpc_Prepare(FHandlerContext& Ctx, FRideRpc_Selection& Selection, RideSu
         Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("maxSlopeDeg is an angle in (0, 180]."));
         return false;
     }
-    if (!RideRpc_Select(Ctx, Selection))
+    if (!RideRpc_Select(Ctx, RideRpc_SurfaceKeys, Selection))
     {
         return false;
     }
@@ -411,7 +448,28 @@ bool RideRpc_ParsePolylines(FHandlerContext& Ctx, const TCHAR* Key, TArray<RideS
     for (int32 LineIndex = 0; LineIndex < Lines->Num(); ++LineIndex)
     {
         const TArray<TSharedPtr<FJsonValue>>* Points = nullptr;
-        if (!(*Lines)[LineIndex].IsValid() || !(*Lines)[LineIndex]->TryGetArray(Points) || !Points || Points->Num() == 0)
+        double RadiusCm = -1.0;
+        const TSharedPtr<FJsonObject>* Entry = nullptr;
+        if ((*Lines)[LineIndex].IsValid() && (*Lines)[LineIndex]->TryGetObject(Entry) && Entry && Entry->IsValid())
+        {
+            // {points: [...], radiusCm?}: a polyline with its own radius.
+            FString Error;
+            if (!PinWrightImage::RejectUnknownKeys(*Entry, {TEXT("points"), TEXT("radiusCm")},
+                    FString::Printf(TEXT("%s[%d]"), Key, LineIndex), Error)
+                || !(*Entry)->TryGetArrayField(TEXT("points"), Points)
+                || ((*Entry)->HasField(TEXT("radiusCm"))
+                    && (!(*Entry)->TryGetNumberField(TEXT("radiusCm"), RadiusCm) || RadiusCm < 0.0)))
+            {
+                Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, FString::Printf(
+                    TEXT("%s[%d] is {points: [[x, y], ...], radiusCm?: >= 0}. %s"), Key, LineIndex, *Error));
+                return false;
+            }
+        }
+        else if (!(*Lines)[LineIndex].IsValid() || !(*Lines)[LineIndex]->TryGetArray(Points))
+        {
+            Points = nullptr;
+        }
+        if (!Points || Points->Num() == 0)
         {
             Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
                 FString::Printf(TEXT("%s[%d] is a polyline: an array of points [x, y] or [x, y, z]."), Key, LineIndex));
@@ -419,6 +477,7 @@ bool RideRpc_ParsePolylines(FHandlerContext& Ctx, const TCHAR* Key, TArray<RideS
         }
         RideSurface::FPolyline& Line = Out.AddDefaulted_GetRef();
         Line.bHasZ = true;
+        Line.RadiusCm = RadiusCm;
         for (int32 PointIndex = 0; PointIndex < Points->Num(); ++PointIndex)
         {
             const TSharedPtr<FJsonValue>& Value = (*Points)[PointIndex];
@@ -507,7 +566,7 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
     "collision is cooked from), transformed by the placed component; simple collision primitives "
     "are not read. A mesh that would not read is an unrunnable row and fails pass.",
     RPC_PARAMS(
-        RPC_PARAM_OPT("actors", "array", "Actor labels, internal names or paths. A name that resolves to nothing is an unrunnable row (ACTOR_NOT_FOUND)."),
+        RPC_PARAM_OPT("actors", "array", "Actor labels, internal names or paths; * and ? wildcards match labels and names. A name that resolves to nothing is an unrunnable row (ACTOR_NOT_FOUND)."),
         RPC_PARAM_OPT("folder", "string", "World Outliner folder; actors in it and its sub-folders match, e.g. Track/Tiles."),
         RPC_PARAM_OPT("tag", "string", "Actor tag (exact) the actors must carry."),
         RPC_PARAM_OPT("boundsMin", "array", "World box [x, y, z] cm, with boundsMax: actors whose bounds touch it match."),
@@ -518,6 +577,7 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
         RPC_PARAM_DEF("maxSlopeDeg", "number", "A triangle is drivable when its facing normal is within this angle of +Z. 89.5 keeps vertical side walls out; raise to 90+ to include a vertical extension.", "89.5"),
         RPC_PARAM_DEF("featureTurnDeg", "number", "A net turn of the surface of at least this across a kink stencil (or one stencil span turning twice this) is a designed feature - a rolled edge, fillet, bank toe or coping - and never a crease or curvature finding. Also the dihedral above which a drivable triangle meeting a non-drivable one is a rim where another mesh can join.", "20"),
         RPC_PARAM_DEF("creaseDeg", "number", "An isolated kink is flagged when the bend across an edge (normals kinkSpanCm either side) lies outside the range of the bends over the spans beside it by more than this many degrees. Also the seam normal-kink threshold. A facet of a tessellated curve bends like its neighbours and stays clean.", "12"),
+        RPC_PARAM_DEF("crispEdges", "string", "'designed' treats every crisp edge (a turn of featureTurnDeg or more at one edge, on a seam or inside a mesh) as designed. 'report' makes each one a finding unless an excludePolylines line covers it: pass every designed crisp line from your layout (outlines, rims, bank toes and tops, hips, lips) and the crisp edges nobody designed remain. Rolled edges, whose turn is spread over several facets, stay designed in both modes.", "designed"),
         RPC_PARAM_DEF("kinkSpanCm", "number", "Stencil step h of the crease check (normals at +-h and +-3h). Kinks within 2h of a rim, or with crease edges of total length 2.5h between 2h and 4.5h away (a crease line), are counted, not reported.", "8"),
         RPC_PARAM_DEF("maxStepCm", "number", "Seam step along the surface normal above this is flagged. Pick it from your wheel size; the default suits small-scale vehicles.", "0.5"),
         RPC_PARAM_DEF("maxGapCm", "number", "Seam gap (in the surface plane, across the seam) above this is flagged.", "1"),
@@ -529,7 +589,12 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
         RPC_PARAM_DEF("clusterRadiusCm", "number", "Flagged crease or curvature points within this distance of a finding join it (the finding reports how many).", "100"),
         RPC_PARAM_OPT("curvatureLines", "array", "Plan polylines to section, each [[x, y], ...] in world cm. Omit for a grid along X and Y over the surface's bounds."),
         RPC_PARAM_DEF("curvatureGridSpacingCm", "number", "Spacing of the default section grid.", "100"),
-        RPC_PARAM_OPT("excludePolylines", "array", "Intended edges to leave out (copings, rims, ridges): polylines of [x, y] (plan distance) or [x, y, z] (3D distance) points. A measurement within excludeRadiusCm of one is counted as excluded, not flagged."),
+        RPC_PARAM_OPT("excludePolylines", "array", "Intended edges to leave out (copings, rims, ridges, bank toes): each a polyline of [x, y] (plan distance) or [x, y, z] (3D distance) points, or {points, radiusCm} with its own radius. A measurement within the radius of one is counted as excluded, not flagged."),
+        RPC_PARAM_OPT("rideArea", "array", "Plan polygons of the RIDE zones only, each [[x, y], ...] (>= 3 points, world cm). Measurements outside every polygon are counted (outsideRideArea), not reported. Leave out terrain, berms, trails and site areas, or their features come back as findings."),
+        RPC_PARAM_OPT("blockerActors", "array", "Solid features that cover or shut off concrete (walls, coping, boxes, rails), by label, name or path; * and ? wildcards match labels and names (e.g. MR_*). Their meshes are traced: a measurement under one, or within blockerClearanceCm of one, is counted (blocked), not reported."),
+        RPC_PARAM_OPT("blockerFolder", "string", "Blockers by World Outliner folder (sub-folders included); combines with blockerActors / blockerTag like the surface selection."),
+        RPC_PARAM_OPT("blockerTag", "string", "Blockers by actor tag (exact)."),
+        RPC_PARAM_DEF("blockerClearanceCm", "number", "Distance from a blocker's triangles inside which a measurement is blocked.", "5"),
         RPC_PARAM_DEF("excludeRadiusCm", "number", "Distance from an exclude polyline inside which measurements are excluded.", "5"),
         RPC_PARAM_DEF("maxFindings", "integer", "Cap on finding rows (1-2000), highest score first. Tallies stay exact; a clipped list reports findingsTruncated and cannot pass.", "200"),
         RPC_PARAM_DEF("failOn", "string", "Severity that makes pass false: error | any | none. Seams and creases are errors, curvature jumps warnings.", "error"),
@@ -589,6 +654,14 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
 
     RideSurface::FAuditOptions Options;
     Options.Checks = Selected;
+    const FString CrispEdges = Ctx.GetString(TEXT("crispEdges"), TEXT("designed")).ToLower();
+    if (CrispEdges != TEXT("designed") && CrispEdges != TEXT("report"))
+    {
+        Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT,
+            FString::Printf(TEXT("Unknown crispEdges '%s'. Valid: designed, report."), *CrispEdges.Left(40)));
+        return true;
+    }
+    Options.bReportCrispEdges = CrispEdges == TEXT("report");
     double GridSpacing = 100.0;
     if (!RideRpc_ReadPositive(Ctx, TEXT("featureTurnDeg"), 20.0, Options.FeatureTurnDeg)
         || !RideRpc_ReadPositive(Ctx, TEXT("creaseDeg"), 12.0, Options.CreaseDeg)
@@ -607,6 +680,24 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
         return true;
     }
     if (!RideRpc_ParsePolylines(Ctx, TEXT("excludePolylines"), Options.Exclude))
+    {
+        return true;
+    }
+    TArray<RideSurface::FPolyline> Area;
+    if (!RideRpc_ParsePolylines(Ctx, TEXT("rideArea"), Area))
+    {
+        return true;
+    }
+    for (const RideSurface::FPolyline& Polygon : Area)
+    {
+        if (Polygon.Points.Num() < 3)
+        {
+            Ctx.SendError(ErrorCodes::ERR_INVALID_ARGUMENT, TEXT("Each rideArea polygon needs at least three points."));
+            return true;
+        }
+        Options.RideArea.Add(RideRpc_Plan(Polygon));
+    }
+    if (!RideRpc_ReadPositive(Ctx, TEXT("blockerClearanceCm"), 5.0, Options.BlockerClearanceCm))
     {
         return true;
     }
@@ -635,6 +726,24 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
     if (!RideRpc_Prepare(Ctx, Selection, Surface, Build, MaxSlopeDeg))
     {
         return true;
+    }
+    // Blockers: traced, never audited. An actor in both selections stays surface.
+    RideSurface::FSurface Blockers;
+    FRideRpc_Selection BlockerSelection;
+    FRideRpc_Build BlockerBuild;
+    if (RideRpc_HasSelection(Ctx, RideRpc_BlockerKeys))
+    {
+        if (!RideRpc_Select(Ctx, RideRpc_BlockerKeys, BlockerSelection))
+        {
+            return true;
+        }
+        BlockerSelection.Actors.RemoveAll([&Selection](AActor* Actor) { return Selection.Actors.Contains(Actor); });
+        RideRpc_BuildSurface(BlockerSelection.Actors, Blockers, BlockerBuild);
+        Blockers.Finalize(180.0);
+        Options.Blockers = &Blockers;
+        // A blocker that was not read is a part of the audit that did not happen.
+        Build.Unreadable.Append(BlockerBuild.Unreadable);
+        Selection.Unresolved.Append(BlockerSelection.Unresolved);
     }
     const bool bGrid = Options.CurvatureLines.Num() == 0;
     if (bGrid && PinWrightAudit::HasCheck(Selected, RideSurface::ECheck::CurvatureJump))
@@ -676,6 +785,7 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
     TSharedPtr<FJsonObject> Settings = MakeShared<FJsonObject>();
     Settings->SetNumberField(TEXT("maxSlopeDeg"), MaxSlopeDeg);
     Settings->SetNumberField(TEXT("featureTurnDeg"), Options.FeatureTurnDeg);
+    Settings->SetStringField(TEXT("crispEdges"), Options.bReportCrispEdges ? TEXT("report") : TEXT("designed"));
     Settings->SetNumberField(TEXT("creaseDeg"), Options.CreaseDeg);
     Settings->SetNumberField(TEXT("kinkSpanCm"), Options.KinkSpanCm);
     Settings->SetNumberField(TEXT("maxStepCm"), Options.MaxStepCm);
@@ -690,6 +800,10 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
         ? FString::Printf(TEXT("grid every %.1f cm along X and Y"), GridSpacing) : TEXT("caller polylines"));
     Settings->SetNumberField(TEXT("excludePolylines"), Options.Exclude.Num());
     Settings->SetNumberField(TEXT("excludeRadiusCm"), Options.ExcludeRadiusCm);
+    Settings->SetNumberField(TEXT("rideAreaPolygons"), Options.RideArea.Num());
+    Settings->SetNumberField(TEXT("blockerActors"), BlockerSelection.Actors.Num());
+    Settings->SetNumberField(TEXT("blockerPieces"), Blockers.Pieces.Num());
+    Settings->SetNumberField(TEXT("blockerClearanceCm"), Options.BlockerClearanceCm);
     Result->SetObjectField(TEXT("settings"), Settings);
 
     TArray<TSharedPtr<FJsonValue>> CheckRows;
@@ -704,12 +818,18 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
         Row->SetNumberField(TEXT("measured"), Tally.Measured);
         Row->SetNumberField(TEXT("flagged"), Tally.Flagged);
         Row->SetNumberField(TEXT("excluded"), Tally.Excluded);
+        Row->SetNumberField(TEXT("outsideRideArea"), Tally.OutsideRideArea);
+        Row->SetNumberField(TEXT("blocked"), Tally.Blocked);
         // Where the measured candidates went, so a quiet check shows why it was quiet. For seams,
         // designedFeature / unmeasured count kink-only samples the three-bend rule cleared or
         // could not read.
         Row->SetNumberField(TEXT("designedFeature"), Tally.Feature);
         Row->SetNumberField(TEXT("unmeasured"), Tally.Unmeasured);
-        if (Info.Check != RideSurface::ECheck::Seam)
+        if (Info.Check == RideSurface::ECheck::Seam)
+        {
+            Row->SetNumberField(TEXT("singleSampleKinks"), Tally.Line);
+        }
+        else
         {
             Row->SetNumberField(TEXT("flaggedPoints"), Tally.Points);
             Row->SetNumberField(TEXT("onCreaseLine"), Tally.Line);
@@ -772,7 +892,13 @@ REGISTER_RPC_HANDLER("geometry.audit_ride_surface", "geometry",
             M->SetNumberField(TEXT("bendBeforeDeg"), RideRpc_Round(Finding.BendBeforeDeg));
             M->SetNumberField(TEXT("bendAfterDeg"), RideRpc_Round(Finding.BendAfterDeg));
             M->SetNumberField(TEXT("points"), Finding.Points);
-            if (Finding.Check == RideSurface::ECheck::Crease)
+            if (Finding.Check == RideSurface::ECheck::Crease && Options.bReportCrispEdges
+                && FMath::Abs(Finding.BendBeforeDeg + Finding.BendDeg + Finding.BendAfterDeg) >= Options.FeatureTurnDeg)
+            {
+                Message = FString::Printf(TEXT("Crisp edge in %s turning %.1f deg, on no excludePolylines line (crispEdges=report; %d flagged point(s))."),
+                    *RideRpc_PieceLabel(Surface, Finding.PieceA), Finding.ExcessDeg, Finding.Points);
+            }
+            else if (Finding.Check == RideSurface::ECheck::Crease)
             {
                 Message = FString::Printf(TEXT("Isolated kink in %s: bends %.1f deg where its neighbours bend %.1f and %.1f (%.1f deg outside their range; %d flagged point(s) within clusterRadiusCm)."),
                     *RideRpc_PieceLabel(Surface, Finding.PieceA), Finding.BendDeg, Finding.BendBeforeDeg,
@@ -865,7 +991,7 @@ REGISTER_RPC_HANDLER("geometry.compare_section", "geometry",
         RPC_PARAM_REQ("profile", "array", "Reference profile: [[s, z], ...] along the line, in profileUnit. z is height above zDatum."),
         RPC_PARAM_DEF("profileUnit", "string", "Unit of profile values: cm, mm or m.", "cm"),
         RPC_PARAM_DEF("zDatum", "number", "World Z (cm) of the profile's z = 0.", "0"),
-        RPC_PARAM_OPT("actors", "array", "Actor labels, internal names or paths. One that resolves to nothing is an error here."),
+        RPC_PARAM_OPT("actors", "array", "Actor labels, internal names or paths; * and ? wildcards match labels and names. One that resolves to nothing is an error here."),
         RPC_PARAM_OPT("folder", "string", "World Outliner folder; actors in it and its sub-folders match."),
         RPC_PARAM_OPT("tag", "string", "Actor tag (exact) the actors must carry."),
         RPC_PARAM_OPT("boundsMin", "array", "World box [x, y, z] cm, with boundsMax."),

@@ -47,6 +47,7 @@ namespace RideSurface
 
         UE::Geometry::FDynamicMesh3 Mesh;
         TArray<int32> TriPiece;
+        TArray<int32> TriComponent; // edge-connected component (all triangles), set by Finalize
         TArray<FVector3d> TriNormal;
         TArray<bool> Drivable;
         TArray<FPiece> Pieces;
@@ -61,6 +62,7 @@ namespace RideSurface
     {
         TArray<FVector3d> Points;
         bool bHasZ = false;
+        double RadiusCm = -1.0; // < 0: the caller's shared radius
     };
 
     // ---- vertical sections ----
@@ -117,11 +119,22 @@ namespace RideSurface
         double CurvatureExcessDeg = 12.0;
         double CurvatureStepCm = 2.0;
         double CurvatureWindowCm = 20.0;
+        // crispEdges "report": a turn of FeatureTurnDeg or more concentrated at one edge (seam or
+        // crease) is a finding unless an Exclude line covers it; rolled edges stay designed. The
+        // caller passes every designed crisp line, and what is left is crisp and not designed.
+        bool bReportCrispEdges = false;
         // Flagged points of one check within this distance of a finding join it.
         double ClusterRadiusCm = 100.0;
         TArray<TArray<FVector2d>> CurvatureLines; // plan polylines to section
         TArray<FPolyline> Exclude;
         double ExcludeRadiusCm = 5.0;
+        // Plan polygons the ride surface lies in; empty means everywhere. Measurements outside are
+        // counted, not reported.
+        TArray<TArray<FVector2d>> RideArea;
+        // Solid features that cover or shut off concrete (walls, coping, boxes). A measurement under
+        // one, or within BlockerClearanceCm of one, is counted, not reported. Not owned.
+        const FSurface* Blockers = nullptr;
+        double BlockerClearanceCm = 5.0;
     };
 
     struct FFinding
@@ -163,6 +176,8 @@ namespace RideSurface
         int32 Line = 0;       // on a crease line (dense crease edges around it)
         int32 NearRim = 0;    // within 2h of a mesh rim
         int32 Unmeasured = 0; // the stencil left the drivable surface
+        int32 OutsideRideArea = 0;
+        int32 Blocked = 0;    // under or against a blocker
     };
 
     struct FAuditResult

@@ -47,11 +47,76 @@ bool RideSurface_IsExcluded(const FAuditOptions& Options, const FVector3d& Point
         {
             const FVector3d A = Flatten(Line.Points[Index]);
             const FVector3d B = Flatten(Line.Points[FMath::Min(Index + 1, Line.Points.Num() - 1)]);
-            if (RideSurface_PointSegmentDistance(P, A, B) <= Options.ExcludeRadiusCm)
+            if (RideSurface_PointSegmentDistance(P, A, B) <= (Line.RadiusCm >= 0.0 ? Line.RadiusCm : Options.ExcludeRadiusCm))
             {
                 return true;
             }
         }
+    }
+    return false;
+}
+
+bool RideSurface_InPolygon(const TArray<FVector2d>& Polygon, const FVector2d& P)
+{
+    bool bInside = false;
+    for (int32 I = 0, J = Polygon.Num() - 1; I < Polygon.Num(); J = I++)
+    {
+        const FVector2d& A = Polygon[I];
+        const FVector2d& B = Polygon[J];
+        if ((A.Y > P.Y) != (B.Y > P.Y) && P.X < (B.X - A.X) * (P.Y - A.Y) / (B.Y - A.Y) + A.X)
+        {
+            bInside = !bInside;
+        }
+    }
+    return bInside;
+}
+
+// Under a blocker (a solid feature over the concrete), or within BlockerClearanceCm of one.
+bool RideSurface_IsBlocked(const FAuditOptions& Options, const FVector3d& P)
+{
+    const FSurface* Blockers = Options.Blockers;
+    if (!Blockers || !Blockers->Tree.IsValid())
+    {
+        return false;
+    }
+    double DistanceSquared = 0.0;
+    const IMeshSpatial::FQueryOptions Near(Options.BlockerClearanceCm);
+    if (Blockers->Tree->FindNearestTriangle(P, DistanceSquared, Near) != FDynamicMesh3::InvalidID)
+    {
+        return true;
+    }
+    double RayT = 0.0;
+    int32 Hit = FDynamicMesh3::InvalidID;
+    return Blockers->Tree->FindNearestHitTriangle(FRay3d(P + FVector3d(0.0, 0.0, 0.5), FVector3d::UnitZ(), true),
+        RayT, Hit, IMeshSpatial::FQueryOptions());
+}
+
+// Outside the ride area, under or against a blocker, or near an exclusion polyline: counted in the
+// tally and not measured further.
+bool RideSurface_Masked(const FAuditOptions& Options, const FVector3d& P, FCheckTally& Tally)
+{
+    if (Options.RideArea.Num() > 0)
+    {
+        bool bInside = false;
+        for (const TArray<FVector2d>& Polygon : Options.RideArea)
+        {
+            bInside |= RideSurface_InPolygon(Polygon, FVector2d(P.X, P.Y));
+        }
+        if (!bInside)
+        {
+            ++Tally.OutsideRideArea;
+            return true;
+        }
+    }
+    if (RideSurface_IsBlocked(Options, P))
+    {
+        ++Tally.Blocked;
+        return true;
+    }
+    if (RideSurface_IsExcluded(Options, P))
+    {
+        ++Tally.Excluded;
+        return true;
     }
     return false;
 }
@@ -129,20 +194,19 @@ TArray<FVector2d> RideSurface_Resample(const TArray<FVector2d>& Points, double S
     return Out;
 }
 
-struct FRideSurface_SeamPair
+struct FRideSurface_SeamSample
 {
-    int32 Samples = 0;
-    int32 Flagged = 0;
-    double BestScore = 0.0;
-    double MaxAbsStep = -1.0;
-    double SignedStep = 0.0;
-    double MaxGap = 0.0;
-    double MaxKink = 0.0;
-    double MaxKinkExcess = 0.0;
-    int32 WitnessPiece = INDEX_NONE;
-    int32 OtherPiece = INDEX_NONE;
-    FVector3d Witness = FVector3d::Zero();
-    FVector3d WitnessOther = FVector3d::Zero();
+    FVector3d P;       // the rim side, at the boundary
+    FVector3d Q;       // the other side, where it starts
+    int32 Piece;
+    int32 OtherPiece;
+    int32 Component;   // the rim side's component
+    double Step;
+    double Gap;
+    double Kink;
+    double KinkExcess;
+    double StepGapScore;
+    double KinkScore;
 };
 
 // Points in a uniform 3D hash, each with a weight; answers "how much weight lies between R0 and R1
@@ -323,41 +387,148 @@ void RideSurface_ClassifyEdges(const FSurface& Surface, const FAuditOptions& Opt
     }
 }
 
-// Seams. Along every rim a sample every SeamSampleSpacingCm looks ACROSS the rim: the drivable
-// surface is cut with the plane through the sample perpendicular to the rim edge, and the cut point
-// nearest the sample is the counterpart. Taking the nearest point anywhere instead found the
-// neighbour BESIDE the sample at a tile corner and read the diagonal as a step.
+// Seams, measured the way a reviewer compares two tiles: at the same plan point either side of the
+// boundary.
 //
-// Only drivable triangles facing within FeatureTurnDeg of the rim's DRIVABLE SIDE answer - the
-// surface normal h inside the rim, not the rim triangle, which at a bevelled wall top already leans
-// towards the wall and used to pair with the wall face below (a "step" of tens of cm). A wider
-// turn than that across a boundary is a designed edge, not a seam. Triangles sharing a vertex with
-// the rim triangle never answer. The rim's own mesh takes part: when it is nearest, a wall rim has
-// its own surface beyond it (a box top over its own ground), which is no seam, and an open rim has
-// a seam inside its own mesh only when the triangle across is itself on an open edge (two patches
-// meeting). An own-mesh point behind the rim (gap < -0.5 cm) is the rim's own surface folding back.
+// For every SeamSampleSpacingCm along a rim, in plan, the rim's own surface (its edge-connected
+// component) is read 0.1 cm inside it and any OTHER component's drivable surface is looked for
+// outwards, from 0.1 cm to SeamSearchRadiusCm, at the height nearest the rim's (within that radius).
+// The first plan distance where one is found is the gap; the height difference there is the step.
+// If the rim's own component is found across first, the surface simply continues there (a ledge
+// or box over its own ground) and it is no seam.
 //
-// A sample whose step and gap are within tolerance counts its normal kink only when the three-bend
-// rule (RideSurface_Classify over normals at +-h and +-3h across the seam) calls it an isolated
-// kink: two independently tessellated meshes disagree facet by facet at their boundary, and that
-// disagreement vanishes a stencil step away.
+// A seam measured next to an edge that crosses the boundary (a wall, ledge, box side, rim or crisp
+// toe/crest) compares points on either side of THAT edge, not of the seam. So each sample is
+// measured only where both sides are smooth over a SeamStencil stencil: heights across the boundary
+// (0.1..6 cm into each side) and along it (+-6 cm), each fitted by a least-squares quadratic; a
+// missing height, a slope steeper than SeamMaxSlope between neighbours, or a fit that misses a height
+// by more than SeamMaxResidualCm skips the sample (counted unmeasured / designedFeature).
+//
+// The kink is the angle between the two sides' fitted slopes at the seam. It scores only when the
+// three-bend rule, with the turn inside each side's stencil as the neighbours, calls it an isolated
+// kink; a turn of FeatureTurnDeg or more is a designed crisp edge that happens to lie on a boundary.
+constexpr double RideSurface_SeamStencil = 6.0;
+constexpr double RideSurface_SeamMaxSlope = 1.5;
+constexpr double RideSurface_SeamMaxResidualCm = 0.3;
+
+// Height of a side's drivable surface at plan point XY, nearest RefZ within Window.
+bool RideSurface_HeightAt(const FSurface& Surface, const FVector2d& XY, double RefZ, double Window,
+    TFunctionRef<bool(int32)> Side, double& OutZ)
+{
+    bool bFound = false;
+    double Best = Window;
+    FDynamicMeshAABBTree3::FTreeTraversal Traversal;
+    Traversal.NextBoxF = [&XY, RefZ, Window](const FAxisAlignedBox3d& Box, int)
+    {
+        return XY.X >= Box.Min.X && XY.X <= Box.Max.X && XY.Y >= Box.Min.Y && XY.Y <= Box.Max.Y
+            && Box.Max.Z >= RefZ - Window && Box.Min.Z <= RefZ + Window;
+    };
+    Traversal.NextTriangleF = [&](int T)
+    {
+        if (!Surface.Drivable[T] || !Side(T))
+        {
+            return;
+        }
+        FVector3d A, B, C;
+        Surface.Mesh.GetTriVertices(T, A, B, C);
+        const double Den = (B.Y - C.Y) * (A.X - C.X) + (C.X - B.X) * (A.Y - C.Y);
+        if (FMath::Abs(Den) < 1e-12)
+        {
+            return;
+        }
+        const double L1 = ((B.Y - C.Y) * (XY.X - C.X) + (C.X - B.X) * (XY.Y - C.Y)) / Den;
+        const double L2 = ((C.Y - A.Y) * (XY.X - C.X) + (A.X - C.X) * (XY.Y - C.Y)) / Den;
+        const double L3 = 1.0 - L1 - L2;
+        if (L1 < -1e-9 || L2 < -1e-9 || L3 < -1e-9)
+        {
+            return;
+        }
+        const double Z = L1 * A.Z + L2 * B.Z + L3 * C.Z;
+        if (FMath::Abs(Z - RefZ) <= Best)
+        {
+            Best = FMath::Abs(Z - RefZ);
+            OutZ = Z;
+            bFound = true;
+        }
+    };
+    Surface.Tree->DoTraversal(Traversal);
+    return bFound;
+}
+
+enum class ERideSurface_Profile : uint8 { Smooth, Rough, Missing };
+
+// Heights along a plan line at offsets U. Smooth when every height exists, no neighbour pair is
+// steeper than SeamMaxSlope and a least-squares quadratic misses none by more than
+// SeamMaxResidualCm. OutSlope0 / OutSlope1 are the fitted slopes dz/du at U0 / U1.
+ERideSurface_Profile RideSurface_Profile(const FSurface& Surface, const FVector2d& Origin, const FVector2d& Dir,
+    TConstArrayView<double> U, double RefZ, double Window, TFunctionRef<bool(int32)> Side,
+    double U0, double U1, double& OutSlope0, double& OutSlope1, double* OutFirstZ = nullptr, double* OutLastZ = nullptr)
+{
+    TArray<double, TInlineAllocator<8>> Z;
+    for (const double Offset : U)
+    {
+        double Height = 0.0;
+        if (!RideSurface_HeightAt(Surface, Origin + Dir * Offset, RefZ, Window, Side, Height))
+        {
+            return ERideSurface_Profile::Missing;
+        }
+        Z.Add(Height);
+    }
+    for (int32 Index = 0; Index + 1 < U.Num(); ++Index)
+    {
+        if (FMath::Abs(Z[Index + 1] - Z[Index]) > RideSurface_SeamMaxSlope * FMath::Abs(U[Index + 1] - U[Index]))
+        {
+            return ERideSurface_Profile::Rough;
+        }
+    }
+    // z = a + b u + c u^2 by normal equations (Cramer's rule).
+    double S[5] = {0, 0, 0, 0, 0};
+    double T[3] = {0, 0, 0};
+    for (int32 Index = 0; Index < U.Num(); ++Index)
+    {
+        double P = 1.0;
+        for (int32 K = 0; K < 5; ++K) { S[K] += P; if (K < 3) { T[K] += P * Z[Index]; } P *= U[Index]; }
+    }
+    auto Det = [](double A, double B, double C, double D, double E, double F, double G, double H, double I)
+    {
+        return A * (E * I - F * H) - B * (D * I - F * G) + C * (D * H - E * G);
+    };
+    const double D = Det(S[0], S[1], S[2], S[1], S[2], S[3], S[2], S[3], S[4]);
+    if (FMath::Abs(D) < 1e-12)
+    {
+        return ERideSurface_Profile::Missing;
+    }
+    const double A = Det(T[0], S[1], S[2], T[1], S[2], S[3], T[2], S[3], S[4]) / D;
+    const double B = Det(S[0], T[0], S[2], S[1], T[1], S[3], S[2], T[2], S[4]) / D;
+    const double C = Det(S[0], S[1], T[0], S[1], S[2], T[1], S[2], S[3], T[2]) / D;
+    for (int32 Index = 0; Index < U.Num(); ++Index)
+    {
+        if (FMath::Abs(A + B * U[Index] + C * U[Index] * U[Index] - Z[Index]) > RideSurface_SeamMaxResidualCm)
+        {
+            return ERideSurface_Profile::Rough;
+        }
+    }
+    OutSlope0 = B + 2.0 * C * U0;
+    OutSlope1 = B + 2.0 * C * U1;
+    if (OutFirstZ) { *OutFirstZ = Z[0]; }
+    if (OutLastZ) { *OutLastZ = Z.Last(); }
+    return ERideSurface_Profile::Smooth;
+}
+
 void RideSurface_Seams(const FSurface& Surface, const FRideSurface_Edges& Edges, const FAuditOptions& Options,
     FAuditResult& Out)
 {
     const FDynamicMesh3& Mesh = Surface.Mesh;
-    const double CosCounterpart = FMath::Cos(FMath::DegreesToRadians(Options.FeatureTurnDeg));
-    const double H = FMath::Max(Options.KinkSpanCm, 0.1);
-    const IMeshSpatial::FQueryOptions AnyDrivable(2.0 * H, [&Surface](int32 T) { return Surface.Drivable[T]; });
     const double Radius = Options.SeamSearchRadiusCm;
     const double Spacing = FMath::Max(Options.SeamSampleSpacingCm, 0.01);
+    const double W = RideSurface_SeamStencil;
     FCheckTally& Tally = Out.Tallies[static_cast<int32>(ECheck::Seam)];
-    TMap<uint64, FRideSurface_SeamPair> Pairs;
-    TArray<int32> Candidates;
+    TMap<uint64, TArray<FRideSurface_SeamSample>> Pairs;
     for (const FRideSurface_Edges::FRim& Rim : Edges.Rims)
     {
         const int32 Piece = Surface.TriPiece[Rim.Triangle];
+        const int32 Component = Surface.TriComponent[Rim.Triangle];
         const FVector3d Normal = Surface.TriNormal[Rim.Triangle];
-        const FIndex3i RimTri = Mesh.GetTriangle(Rim.Triangle);
         const FIndex2i Verts = Mesh.GetEdgeV(Rim.Edge);
         const FVector3d A = Mesh.GetVertex(Verts.A);
         const FVector3d B = Mesh.GetVertex(Verts.B);
@@ -366,201 +537,232 @@ void RideSurface_Seams(const FSurface& Surface, const FRideSurface_Edges& Edges,
         {
             continue;
         }
-        const FVector3d Along = (B - A) / Length;
-        // In the triangle's plane, perpendicular to the edge, pointing off the triangle.
-        FVector3d Outward = Along.Cross(Normal).GetSafeNormal();
+        FVector3d Outward = ((B - A) / Length).Cross(Normal).GetSafeNormal();
         if (Outward.Dot(Mesh.GetTriCentroid(Rim.Triangle) - (A + B) * 0.5) > 0.0)
         {
             Outward = -Outward;
         }
-
-        const IMeshSpatial::FQueryOptions OwnDrivable(2.0 * H,
-            [&Surface, Piece](int32 T) { return Surface.Drivable[T] && Surface.TriPiece[T] == Piece; });
-        auto NormalAt = [&Surface](const FVector3d& X, const IMeshSpatial::FQueryOptions& Query, FVector3d& OutNormal)
-        {
-            double DistanceSquared = 0.0;
-            const int32 Hit = Surface.Tree->FindNearestTriangle(X, DistanceSquared, Query);
-            if (Hit == FDynamicMesh3::InvalidID)
-            {
-                return false;
-            }
-            OutNormal = Surface.TriNormal[Hit];
-            return true;
-        };
-
+        FVector2d Out2(Outward.X, Outward.Y);
         const int32 Count = FMath::Max(1, FMath::CeilToInt(Length / Spacing));
+        if (Out2.Length() < 0.5)
+        {
+            // The rim runs along a steep face: no plan boundary to compare across.
+            Out.RimSamples += Count;
+            Tally.Feature += Count;
+            continue;
+        }
+        Out2 = Out2.GetSafeNormal();
+        const FVector2d Along2(-Out2.Y, Out2.X);
+        auto Own = [&Surface, Component](int32 T) { return Surface.TriComponent[T] == Component; };
+        auto Other = [&Surface, Component](int32 T) { return Surface.TriComponent[T] != Component; };
+
         for (int32 Sample = 0; Sample < Count; ++Sample)
         {
             const FVector3d P = A + (B - A) * ((Sample + 0.5) / Count);
+            const FVector2d P2(P.X, P.Y);
             ++Out.RimSamples;
-            FVector3d Inside = Normal;
-            NormalAt(P - Outward * H, OwnDrivable, Inside);
-            Candidates.Reset();
-            FDynamicMeshAABBTree3::FTreeTraversal Traversal;
-            Traversal.NextBoxF = [&P, Radius](const FAxisAlignedBox3d& Box, int) { return Box.DistanceSquared(P) <= Radius * Radius; };
-            Traversal.NextTriangleF = [&Candidates](int T) { Candidates.Add(T); };
-            Surface.Tree->DoTraversal(Traversal);
-
-            int32 Best = INDEX_NONE;
-            double BestDistance = Radius;
-            FVector3d BestPoint = P;
-            for (const int32 T : Candidates)
+            if (RideSurface_Masked(Options, P, Tally))
             {
-                if (!Surface.Drivable[T] || Surface.TriNormal[T].Dot(Inside) < CosCounterpart)
-                {
-                    continue;
-                }
-                const FIndex3i Tri = Mesh.GetTriangle(T);
-                if (Tri.Contains(RimTri.A) || Tri.Contains(RimTri.B) || Tri.Contains(RimTri.C))
-                {
-                    continue;
-                }
-                if (Surface.TriPiece[T] == Piece && Rim.bOpen)
-                {
-                    // A seam inside one mesh is two patches meeting: the triangle across must be on
-                    // an open edge of its own.
-                    const FIndex3i TriEdges = Mesh.GetTriEdges(T);
-                    if (!Mesh.IsBoundaryEdge(TriEdges.A) && !Mesh.IsBoundaryEdge(TriEdges.B)
-                        && !Mesh.IsBoundaryEdge(TriEdges.C))
-                    {
-                        continue;
-                    }
-                }
-                FVector3d V[3];
-                double D[3];
-                for (int32 J = 0; J < 3; ++J)
-                {
-                    V[J] = Mesh.GetVertex(Tri[J]);
-                    D[J] = (V[J] - P).Dot(Along);
-                }
-                FVector3d Cut[2];
-                int32 Cuts = 0;
-                for (int32 J = 0; J < 3 && Cuts < 2; ++J)
-                {
-                    const int32 K = (J + 1) % 3;
-                    if ((D[J] <= 0.0) == (D[K] <= 0.0))
-                    {
-                        continue;
-                    }
-                    Cut[Cuts++] = V[J] + (V[K] - V[J]) * (D[J] / (D[J] - D[K]));
-                }
-                if (Cuts < 2)
-                {
-                    continue;
-                }
-                const FVector3d Segment = Cut[1] - Cut[0];
-                const double Length2 = Segment.SquaredLength();
-                const double U = Length2 > 0.0 ? FMath::Clamp((P - Cut[0]).Dot(Segment) / Length2, 0.0, 1.0) : 0.0;
-                const FVector3d Q = Cut[0] + Segment * U;
-                const double Distance = FVector3d::Distance(P, Q);
-                if (Distance > BestDistance
-                    || (Surface.TriPiece[T] == Piece && (Q - P).Dot(Outward) < -0.5))
-                {
-                    continue;
-                }
-                Best = T;
-                BestDistance = Distance;
-                BestPoint = Q;
+                continue;
             }
-            if (Best == INDEX_NONE || (Surface.TriPiece[Best] == Piece && !Rim.bOpen))
+            double ZA = P.Z;
+            RideSurface_HeightAt(Surface, P2 - Out2 * 0.1, P.Z, Radius, Own, ZA);
+
+            // Outwards to the first surface across; refine the gap between the last miss and it.
+            static const double Probes[] = {0.1, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0, 15.0, 20.0};
+            double Miss = 0.0;
+            double Hit = -1.0;
+            double ZB = 0.0;
+            bool bOwnAcross = false;
+            for (const double Probe : Probes)
+            {
+                if (Probe > FMath::Max(Radius, 0.1))
+                {
+                    break;
+                }
+                double ZOwn = 0.0;
+                double ZOther = 0.0;
+                const bool bOwn = RideSurface_HeightAt(Surface, P2 + Out2 * Probe, ZA, Radius, Own, ZOwn);
+                const bool bOther = RideSurface_HeightAt(Surface, P2 + Out2 * Probe, ZA, Radius, Other, ZOther);
+                if (bOwn && (!bOther || FMath::Abs(ZOwn - ZA) <= FMath::Abs(ZOther - ZA)))
+                {
+                    bOwnAcross = true;
+                    break;
+                }
+                if (bOther)
+                {
+                    Hit = Probe;
+                    ZB = ZOther;
+                    break;
+                }
+                Miss = Probe;
+            }
+            if (bOwnAcross || Hit < 0.0)
             {
                 ++Out.FreeRimSamples;
                 continue;
             }
-            if (RideSurface_IsExcluded(Options, P))
+            if (Hit > 0.1)
             {
-                ++Tally.Excluded;
+                for (int32 Iteration = 0; Iteration < 16; ++Iteration)
+                {
+                    const double Mid = 0.5 * (Miss + Hit);
+                    double ZMid = 0.0;
+                    if (RideSurface_HeightAt(Surface, P2 + Out2 * Mid, ZA, Radius, Other, ZMid))
+                    {
+                        Hit = Mid;
+                        ZB = ZMid;
+                    }
+                    else
+                    {
+                        Miss = Mid;
+                    }
+                }
+            }
+
+            // Both sides smooth across and along the boundary, or the sample is next to an edge.
+            const double AcrossA[] = {-W, -W * 2.0 / 3.0, -W / 3.0, -0.1};
+            const double AcrossB[] = {Hit, Hit + W / 3.0, Hit + W * 2.0 / 3.0, Hit + W};
+            const double AlongU[] = {-W, -W * 2.0 / 3.0, -W / 3.0, 0.0, W / 3.0, W * 2.0 / 3.0, W};
+            double SlopeA = 0.0, SlopeAFar = 0.0, SlopeB = 0.0, SlopeBFar = 0.0, Unused0 = 0.0, Unused1 = 0.0;
+            double FarZA = ZA, FarZB = ZB;
+            const ERideSurface_Profile Profiles[4] = {
+                RideSurface_Profile(Surface, P2, Out2, AcrossA, ZA, Radius, Own, -0.1, -W, SlopeA, SlopeAFar, &FarZA, nullptr),
+                RideSurface_Profile(Surface, P2, Out2, AcrossB, ZB, Radius, Other, Hit, Hit + W, SlopeB, SlopeBFar, nullptr, &FarZB),
+                RideSurface_Profile(Surface, P2 - Out2 * 1.0, Along2, AlongU, ZA, Radius, Own, 0.0, 0.0, Unused0, Unused1),
+                RideSurface_Profile(Surface, P2 + Out2 * (Hit + 1.0), Along2, AlongU, ZB, Radius, Other, 0.0, 0.0, Unused0, Unused1)};
+            bool bMissing = false;
+            bool bRough = false;
+            for (const ERideSurface_Profile Profile : Profiles)
+            {
+                bMissing |= Profile == ERideSurface_Profile::Missing;
+                bRough |= Profile == ERideSurface_Profile::Rough;
+            }
+            if (bMissing || bRough)
+            {
+                ++(bRough ? Tally.Feature : Tally.Unmeasured);
                 continue;
             }
-            const FVector3d Delta = BestPoint - P;
-            const double Step = Delta.Dot(Normal);
-            const double Gap = Delta.Dot(Outward);
-            const double Kink = RideSurface_AngleDeg(Normal, Surface.TriNormal[Best]);
-            // The kink's share of the score: only an isolated kink at stencil scale counts.
+
+            // Both sides carried to the boundary (A 0.1 cm out, B back to where it starts), so a
+            // slope either side of a flush seam does not read as a step.
+            const double Gap = Hit > 0.1 ? Hit : 0.0;
+            const double ZSeamA = ZA + SlopeA * 0.1;
+            const double ZSeamB = ZB - SlopeB * (Hit - Gap);
+            const double Step = ZSeamB - ZSeamA;
+            const double AngleA = FMath::RadiansToDegrees(FMath::Atan(SlopeA));
+            const double AngleB = FMath::RadiansToDegrees(FMath::Atan(SlopeB));
+            const double SignedKink = AngleB - AngleA;
+            const double Kink = FMath::Abs(SignedKink);
+            // How far the seam sits off the straight line between the two stencil ends: a kink whose
+            // sag is under maxStepCm is facet-scale disagreement no wheel feels.
+            const double Sag = FMath::Abs(ZSeamA - (FarZA + (FarZB - FarZA) * W / (2.0 * W + Hit)));
             double KinkExcess = 0.0;
-            if (Kink > Options.CreaseDeg)
+            if (Kink > Options.CreaseDeg && Sag >= Options.MaxStepCm)
             {
-                FVector3d N[4];
-                const double Offsets[4] = {-3.0 * H, -H, H, 3.0 * H};
-                bool bMeasured = true;
-                for (int32 K = 0; K < 4 && bMeasured; ++K)
+                const double TurnA = AngleA - FMath::RadiansToDegrees(FMath::Atan(SlopeAFar));
+                const double TurnB = FMath::RadiansToDegrees(FMath::Atan(SlopeBFar)) - AngleB;
+                const ERideSurface_Kink Kind = RideSurface_Classify(TurnA, SignedKink, TurnB,
+                    Options.FeatureTurnDeg, Options.CreaseDeg, KinkExcess);
+                if (Kind == ERideSurface_Kink::Feature)
                 {
-                    bMeasured = NormalAt(P + Outward * Offsets[K], AnyDrivable, N[K]);
-                }
-                if (!bMeasured)
-                {
-                    ++Tally.Unmeasured;
-                }
-                else
-                {
-                    const ERideSurface_Kink Kind = RideSurface_Classify(RideSurface_Bend(N[0], N[1], Along),
-                        RideSurface_Bend(N[1], N[2], Along), RideSurface_Bend(N[2], N[3], Along),
-                        Options.FeatureTurnDeg, Options.CreaseDeg, KinkExcess);
-                    if (Kind == ERideSurface_Kink::Feature)
+                    // A crisp edge (the turn concentrated at the seam, not spread like a fillet) is
+                    // a finding in crispEdges "report" mode; otherwise a designed edge.
+                    if (Options.bReportCrispEdges && Kink >= 0.6 * FMath::Abs(TurnA + SignedKink + TurnB))
+                    {
+                        KinkExcess = Kink;
+                    }
+                    else
                     {
                         ++Tally.Feature;
-                    }
-                    if (Kind != ERideSurface_Kink::Kink)
-                    {
                         KinkExcess = 0.0;
                     }
                 }
+                else if (Kind != ERideSurface_Kink::Kink)
+                {
+                    KinkExcess = 0.0;
+                }
             }
-            const int32 Other = Surface.TriPiece[Best];
-            const uint64 Key = (static_cast<uint64>(FMath::Min(Piece, Other)) << 32)
-                | static_cast<uint32>(FMath::Max(Piece, Other));
-            FRideSurface_SeamPair& Pair = Pairs.FindOrAdd(Key);
+
+            // The other side's piece: the triangle under the measured point.
+            const FVector3d Across(P2.X + Out2.X * Hit, P2.Y + Out2.Y * Hit, ZB);
+            double DistanceSquared = 0.0;
+            const IMeshSpatial::FQueryOptions OtherQuery(1.0, [&Surface, Component](int32 T)
+            {
+                return Surface.Drivable[T] && Surface.TriComponent[T] != Component;
+            });
+            const int32 OtherTri = Surface.Tree->FindNearestTriangle(Across, DistanceSquared, OtherQuery);
+            const int32 OtherPiece = OtherTri != FDynamicMesh3::InvalidID ? Surface.TriPiece[OtherTri] : Piece;
+
+            const uint64 Key = (static_cast<uint64>(FMath::Min(Piece, OtherPiece)) << 32)
+                | static_cast<uint32>(FMath::Max(Piece, OtherPiece));
             ++Tally.Measured;
-            ++Pair.Samples;
-            const double Score = FMath::Max3(
-                FMath::Abs(Step) / FMath::Max(Options.MaxStepCm, 1e-6),
-                FMath::Max(Gap, 0.0) / FMath::Max(Options.MaxGapCm, 1e-6),
-                KinkExcess / FMath::Max(Options.CreaseDeg, 1e-6));
-            Pair.MaxKinkExcess = FMath::Max(Pair.MaxKinkExcess, KinkExcess);
-            if (FMath::Abs(Step) > Pair.MaxAbsStep)
-            {
-                Pair.MaxAbsStep = FMath::Abs(Step);
-                Pair.SignedStep = Step;
-            }
-            Pair.MaxGap = FMath::Max(Pair.MaxGap, Gap);
-            Pair.MaxKink = FMath::Max(Pair.MaxKink, Kink);
-            if (Score > 1.0)
-            {
-                ++Pair.Flagged;
-            }
-            if (Score > Pair.BestScore || Pair.WitnessPiece == INDEX_NONE)
-            {
-                Pair.BestScore = Score;
-                Pair.WitnessPiece = Piece;
-                Pair.OtherPiece = Other;
-                Pair.Witness = P;
-                Pair.WitnessOther = BestPoint;
-            }
+            Pairs.FindOrAdd(Key).Add({FVector3d(P.X, P.Y, ZSeamA),
+                FVector3d(P2.X + Out2.X * Gap, P2.Y + Out2.Y * Gap, ZSeamB), Piece, OtherPiece, Component,
+                Step, Gap, Kink, KinkExcess,
+                FMath::Max(FMath::Abs(Step) / FMath::Max(Options.MaxStepCm, 1e-6), Gap / FMath::Max(Options.MaxGapCm, 1e-6)),
+                KinkExcess / FMath::Max(Options.CreaseDeg, 1e-6)});
         }
     }
 
+    // A kink counts only where it persists: another kink-flagged sample on the same side of the
+    // same seam within 2.5 sample spacings. A single-sample kink is a facet-level disagreement
+    // between two independently tessellated meshes, not a crease along the seam.
     Out.SeamPairs = Pairs.Num();
-    for (const TPair<uint64, FRideSurface_SeamPair>& Entry : Pairs)
+    for (TPair<uint64, TArray<FRideSurface_SeamSample>>& Entry : Pairs)
     {
-        const FRideSurface_SeamPair& Pair = Entry.Value;
-        if (Pair.Flagged == 0)
+        TArray<FRideSurface_SeamSample>& Samples = Entry.Value;
+        for (FRideSurface_SeamSample& Sample : Samples)
         {
-            continue;
+            if (Sample.KinkScore <= 1.0)
+            {
+                continue;
+            }
+            bool bPersists = false;
+            for (const FRideSurface_SeamSample& Other : Samples)
+            {
+                const double Distance = FVector3d::Distance(Sample.P, Other.P);
+                bPersists |= &Other != &Sample && Other.KinkScore > 1.0 && Other.Component == Sample.Component
+                    && Distance > 0.25 * Spacing && Distance <= 2.5 * Spacing;
+            }
+            if (!bPersists)
+            {
+                Sample.KinkScore = 0.0;
+                Sample.KinkExcess = 0.0;
+                ++Tally.Line; // counted as a single-sample kink, not reported
+            }
         }
-        FFinding& Finding = Out.Findings.AddDefaulted_GetRef();
+
+        FFinding Finding;
         Finding.Check = ECheck::Seam;
-        Finding.Score = Pair.BestScore;
-        Finding.PieceA = Pair.WitnessPiece;
-        Finding.PieceB = Pair.OtherPiece;
-        Finding.Witness = Pair.Witness;
-        Finding.WitnessOther = Pair.WitnessOther;
-        Finding.StepCm = Pair.SignedStep;
-        Finding.GapCm = Pair.MaxGap;
-        Finding.KinkDeg = Pair.MaxKink;
-        Finding.ExcessDeg = Pair.MaxKinkExcess;
-        Finding.Samples = Pair.Samples;
-        Finding.FlaggedSamples = Pair.Flagged;
-        ++Tally.Flagged;
+        double MaxAbsStep = -1.0;
+        for (const FRideSurface_SeamSample& Sample : Samples)
+        {
+            const double Score = FMath::Max(Sample.StepGapScore, Sample.KinkScore);
+            ++Finding.Samples;
+            Finding.FlaggedSamples += Score > 1.0 ? 1 : 0;
+            if (FMath::Abs(Sample.Step) > MaxAbsStep)
+            {
+                MaxAbsStep = FMath::Abs(Sample.Step);
+                Finding.StepCm = Sample.Step;
+            }
+            Finding.GapCm = FMath::Max(Finding.GapCm, Sample.Gap);
+            Finding.KinkDeg = FMath::Max(Finding.KinkDeg, Sample.Kink);
+            Finding.ExcessDeg = FMath::Max(Finding.ExcessDeg, Sample.KinkExcess);
+            if (Score > Finding.Score || Finding.PieceA == INDEX_NONE)
+            {
+                Finding.Score = Score;
+                Finding.PieceA = Sample.Piece;
+                Finding.PieceB = Sample.OtherPiece;
+                Finding.Witness = Sample.P;
+                Finding.WitnessOther = Sample.Q;
+            }
+        }
+        if (Finding.FlaggedSamples > 0)
+        {
+            Out.Findings.Add(Finding);
+            ++Tally.Flagged;
+        }
     }
 }
 
@@ -635,16 +837,34 @@ void RideSurface_Creases(const FSurface& Surface, const FRideSurface_Edges& Edge
         const ERideSurface_Kink Kind = RideSurface_Classify(Before, Centre, After, Options.FeatureTurnDeg, Options.CreaseDeg, Excess);
         if (Kind == ERideSurface_Kink::Feature)
         {
-            ++Tally.Feature;
+            // In crispEdges "report" mode a crisp edge - the edge itself carries most of the turn - is
+            // a finding unless an exclude line covers it; a rolled edge (the turn spread over several
+            // facets) stays designed. A crisp line is a line by nature, so the crease-line test does
+            // not apply to it.
+            const double Turn = FMath::Abs(Before + Centre + After);
+            const double Dihedral = RideSurface_AngleDeg(Surface.TriNormal[Tris.A], Surface.TriNormal[Tris.B]);
+            if (!Options.bReportCrispEdges || Dihedral < 0.6 * Turn)
+            {
+                ++Tally.Feature;
+                continue;
+            }
+            if (Edges.RimPoints.SumWithin(P, 0.0, 2.0 * H) > 0.0)
+            {
+                ++Tally.NearRim;
+                continue;
+            }
+            if (!RideSurface_Masked(Options, P, Tally))
+            {
+                Points.Add({P, Turn, Before, Centre, After, Surface.TriPiece[Tris.A], INDEX_NONE, 0.0});
+            }
             continue;
         }
         if (Kind == ERideSurface_Kink::Clean || RideSurface_Suppressed(Edges, P, H, true, Tally))
         {
             continue;
         }
-        if (RideSurface_IsExcluded(Options, P))
+        if (RideSurface_Masked(Options, P, Tally))
         {
-            ++Tally.Excluded;
             continue;
         }
         Points.Add({P, Excess, Before, Centre, After, Surface.TriPiece[Tris.A], INDEX_NONE, 0.0});
@@ -704,14 +924,26 @@ void RideSurface_Curvature(const FSurface& Surface, const FRideSurface_Edges& Ed
         {
             continue;
         }
+        // A turn spread across the window is a tangent joint or a fillet (flat into a tight arc, an
+        // arc running vertical, an S-curve): designed. A kink, bump or dip concentrates its turn:
+        // most of the centre bend happens within two segments.
+        double Concentrated = 0.0;
+        for (int32 I = J - K; I + 2 <= J + K; ++I)
+        {
+            Concentrated = FMath::Max(Concentrated, FMath::Abs(Theta[I + 2] - Theta[I]));
+        }
+        if (Concentrated < 0.6 * FMath::Abs(Centre))
+        {
+            ++Tally.Feature;
+            continue;
+        }
         const FVector3d World = PlanToWorld(PlanLine, Samples[J].X, Samples[J].Y);
         if (RideSurface_Suppressed(Edges, World, H, false, Tally))
         {
             continue;
         }
-        if (RideSurface_IsExcluded(Options, World))
+        if (RideSurface_Masked(Options, World, Tally))
         {
-            ++Tally.Excluded;
             continue;
         }
         double DistanceSquared = 0.0;
@@ -820,6 +1052,35 @@ void FSurface::Finalize(double MaxSlopeDeg)
             DrivableBounds += Mesh.GetVertex(T.C);
         }
     }
+    // Edge-connected components over every triangle (walls included), so a box top welded to its
+    // ground through its walls is one component and two unwelded patches are two.
+    TriComponent.Init(INDEX_NONE, MaxID);
+    int32 Components = 0;
+    TArray<int32> Stack;
+    for (const int32 Seed : Mesh.TriangleIndicesItr())
+    {
+        if (TriComponent[Seed] != INDEX_NONE)
+        {
+            continue;
+        }
+        TriComponent[Seed] = Components;
+        Stack.Add(Seed);
+        while (Stack.Num() > 0)
+        {
+            const FIndex3i Neighbours = Mesh.GetTriNeighbourTris(Stack.Pop());
+            for (int32 K = 0; K < 3; ++K)
+            {
+                const int32 N = Neighbours[K];
+                if (N != FDynamicMesh3::InvalidID && TriComponent[N] == INDEX_NONE)
+                {
+                    TriComponent[N] = Components;
+                    Stack.Add(N);
+                }
+            }
+        }
+        ++Components;
+    }
+
     Tree.Reset();
     if (Mesh.TriangleCount() > 0)
     {

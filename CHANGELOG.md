@@ -20,8 +20,8 @@
   longer prints flutes down it.
   Also: `toe` runs after a `flat` (own radius, `z_top` S-step or `flat=true` up to `w_max`) and
   `flat z_top=`; `cone` (elliptic cone with toe fillet and crest arc, or `s_profile=true` hump);
-  `cradle lip_off= foot=surface mound_cap= end_deg= inner=shell bowl_flat= mouth_*=`; `wall toe= depth=`
-  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearest run for a toe point in a sliver of up to 2 units between select polygons; `level z… with=max|min
+  `cradle lip_off= foot=surface mound_cap= mound_all= end_deg= inner=shell bowl_flat= mouth_*=`; `wall toe= depth=`
+  on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearer run for a toe point in a sliver within 2 units of two select polygons, and a `flat=true` toe's `end=` hands it over to the neighbouring rise; `fillet=r` on `raise`, `cone` and `cradle` (a C1 concave blend into the floor so far, capped over crests); `level z… with=max|min
   { … }` joins a second shaped surface to a floor or top (nested for max/min trees).
 - Fixed: `sdf reduce=` no longer leaves a fold (two neighbouring triangles turned back onto each other in
   one plane). Its crossing check skipped the pair as neighbours, and a later `filter_outline` cut then
@@ -171,13 +171,15 @@
   `UNSAVED_CHANGES` and `dirtyPackages` (also by `level.delete`); `discard: true` deletes anyway.
 - Added: `geometry.audit_ride_surface` audits placed static-mesh actors (selected by actors, Outliner
   folder, tag or bounds) as one drivable surface. It reports seams between meshes (step, gap and
-  normal kink in cm and degrees, measured straight across the seam against surface facing the
-  rim's drivable side, with a witness point on each mesh; a kink counts only as an isolated kink),
+  normal kink in cm and degrees, compared in plan at the same point either side where both sides
+  are smooth, with a witness point on each mesh; a kink counts only as an isolated kink),
   isolated kinks inside a mesh and bumps or kinks along vertical sections. Rolled edges,
   fillets, bank toes and other designed features (a net turn of `featureTurnDeg` over a short
   stencil) and crease lines are counted, not reported, and a tangent change of radius never fires.
-  Findings are ranked by score, clustered, can be excluded near intended edges
-  (`excludePolylines`), and can be drawn on a top-down heat map PNG.
+  Findings are ranked by score and clustered. `rideArea` polygons, traced `blocker*` features
+  (walls, coping, boxes) and `excludePolylines` (with an optional radius per line) mask what is
+  reported. `crispEdges: "report"` turns every crisp edge not on an exclude line into a finding.
+  Findings can be drawn on a top-down heat map PNG.
 - Added: `geometry.compare_section` cuts the same kind of selection with the vertical plane(s)
   through a plan line and compares the cut with a reference `(s, z)` profile. It returns the cut
   polylines, vertical and normal deviation stats, coverage, holes and an optional plot PNG.
