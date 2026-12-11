@@ -19,6 +19,9 @@ editor launch (pinwright_supervisor: memory cap, priority, detach).
                                                                 = tool editor_instance_start
     pinwright_cli.py stop (--pid P | --name N | --port N) [--save | --discard] [--force]
                                                                 = tool editor_instance_stop
+    pinwright_cli.py unreal tools [<toolset|tool> ...]          = call toolset.list / toolset.describe
+    pinwright_cli.py unreal call <tool> [<args json>] [--toolset T]
+                                                                = call toolset.call
 
 No selector on `call` means the primary editor through gateway-port, exactly as MCP's `call`. Exit
 codes: 0 success, 1 the server or launch refused (a JSON-RPC error, a tool result with isError),
@@ -187,6 +190,25 @@ def cmd_tools(opts, proxy):
     return 0
 
 
+def cmd_unreal(opts, proxy):
+    # Epic's Unreal MCP toolsets, through the editor's toolset.* methods on PinWright's own
+    # transport: the same `call` tool an MCP client would use.
+    if opts.unreal_command == "tools":
+        method, args = ("toolset.describe", {"names": opts.names}) if opts.names \
+            else ("toolset.list", {})
+    else:
+        method, args = "toolset.call", {"toolName": opts.tool}
+        if opts.toolset:
+            args["toolsetName"] = opts.toolset
+        tool_args = _parse_args_value(opts.args)
+        if tool_args is not None:
+            args["arguments"] = tool_args
+    arguments = {"method": method, "args": args}
+    if _selector_arg(opts):
+        arguments["instance"] = _selector_arg(opts)
+    return _legacy_exit(_tool_call(proxy, "call", arguments), opts.raw)
+
+
 def _selector(parser):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--pid", type=int, help="instance by process id")
@@ -238,11 +260,24 @@ def build_parser():
     stop.add_argument("--save", action="store_true")
     stop.add_argument("--discard", action="store_true")
     stop.add_argument("--force", action="store_true", help="past EDITOR_IN_USE only")
+
+    unreal = sub.add_parser("unreal", help="Epic's Unreal MCP toolsets (ToolsetRegistry), via toolset.*")
+    unreal_sub = unreal.add_subparsers(dest="unreal_command", required=True)
+    unreal_tools = unreal_sub.add_parser("tools", help="toolsets and tool summaries; names = full schemas")
+    unreal_tools.add_argument("names", nargs="*", help="toolset or tool names to describe")
+    unreal_call = unreal_sub.add_parser("call", help="run one Unreal MCP tool")
+    unreal_call.add_argument("tool", help="<toolset>.<tool> as `unreal tools` lists it")
+    unreal_call.add_argument("args", nargs="?", help="tool arguments: JSON object, @file, or -")
+    unreal_call.add_argument("--toolset", help="toolset name, when <tool> is the bare tool name")
+    for parser_ in (unreal_tools, unreal_call):
+        _selector(parser_)
+        parser_.add_argument("--timeout", type=float, default=150.0, help="seconds (default 150)")
+        parser_.add_argument("--raw", action="store_true", help="print the whole tool result")
     return parser
 
 
 _COMMANDS = {"list": cmd_list, "call": cmd_call, "start": cmd_start, "stop": cmd_stop,
-             "tool": cmd_tool, "tools": cmd_tools}
+             "tool": cmd_tool, "tools": cmd_tools, "unreal": cmd_unreal}
 
 
 def main(argv=None):
@@ -255,7 +290,7 @@ def main(argv=None):
     try:
         proxy = mcp_proxy.project_proxy(
             resolve_project(opts.project),
-            opts.timeout if opts.command in ("call", "tool") else 150.0)
+            opts.timeout if opts.command in ("call", "tool", "unreal") else 150.0)
         return _COMMANDS[opts.command](opts, proxy)
     except UsageError as exc:
         sys.stderr.write("pinwright_cli: %s\n" % exc)

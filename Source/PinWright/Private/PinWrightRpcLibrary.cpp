@@ -65,7 +65,7 @@ namespace
     };
 }
 
-FString UPinWrightRpcLibrary::Call(const FString& Method, const FString& ParamsJson)
+FString UPinWrightRpcLibrary::Call(const FString& Method, const FString& ParamsJson, const FString& ClientId)
 {
     if (!IsInGameThread())
     {
@@ -94,7 +94,7 @@ FString UPinWrightRpcLibrary::Call(const FString& Method, const FString& ParamsJ
 
     const TSharedRef<FInProcessAnswer> Answer = MakeShared<FInProcessAnswer>();
     const FDateTime CallStart = FDateTime::UtcNow();
-    Subsystem->CallInProcess(Method, Params,
+    Subsystem->CallInProcess(Method, Params, ClientId,
         [Answer](bool bSuccess, const FString& Message, const TSharedPtr<FJsonObject>& Result,
                  const FString& ErrorCode)
         {
@@ -206,6 +206,7 @@ FString UPinWrightRpcLibrary::ListMethods()
             Method->SetStringField(TEXT("category"), Reg->Category);
             Method->SetStringField(TEXT("summary"), Reg->Summary);
             Method->SetBoolField(TEXT("mutating"), Reg->bMutating);
+            Method->SetBoolField(TEXT("readOnly"), Reg->bReadOnly);
             Method->SetArrayField(TEXT("params"), Params);
             Methods.Add(MakeShared<FJsonValueObject>(Method));
         }

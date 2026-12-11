@@ -9,6 +9,7 @@
 #include "Handlers/ErrorCodes.h"
 #include "PinWrightEditorHooks.h"
 #include "PinWrightSettings.h"
+#include "State/ClientActivity.h"
 #include "State/PluginState.h"
 #include "Transport/ModalStateProbe.h"
 #include "Transport/PortAdvertisement.h"
@@ -736,7 +737,8 @@ void UPinWrightRuntimeSubsystem::DeactivateForTesting()
 #endif
 
 FString UPinWrightRuntimeSubsystem::CallInProcess(
-    const FString& Method, const TSharedPtr<FJsonObject>& Params, FInProcessResponse OnResponse)
+    const FString& Method, const TSharedPtr<FJsonObject>& Params, const FString& ClientId,
+    FInProcessResponse OnResponse)
 {
     const FString RequestId = FString::Printf(
         TEXT("inprocess-%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
@@ -746,6 +748,9 @@ FString UPinWrightRuntimeSubsystem::CallInProcess(
     }
     if (Dispatcher.IsValid())
     {
+        // Parked as the socket transport parks the X-PinWright-Client header, so editor.quit
+        // can name this caller. See State/ClientActivity.h.
+        ClientActivity::NoteRequestClient(RequestId, ClientId);
         Dispatcher->ProcessRequest(RequestId, Method, Params, /*bNestedCall=*/true);
     }
     else

@@ -19,6 +19,7 @@
 #include "IntegrationGates.h"
 #include "Catalog/WikiDiskGenerator.h"
 #include "Catalog/WikiHandler.h"
+#include "Handlers/Toolset/UnrealToolsets.h"
 #include "Selection.h"
 #include "Transport/ModalStateProbe.h"
 #include "UnrealEdGlobals.h"
@@ -277,6 +278,10 @@ private:
         // paint. Registered here rather than per verb because the engine's own pre-compile
         // broadcast covers every route at once; the full argument is on the header.
         WidgetDesignerCompileGuard::RegisterPreCompileGuard();
+
+        // Epic's toolsets register from their init_unreal.py, so their wiki pages wait for
+        // Python's start-up scripts (WikiDiskGenerator ran long before, at catalog init).
+        UnrealToolsets::WriteWikiPagesAfterPythonStartup();
 
         if (!FSlateApplication::IsInitialized())
         {

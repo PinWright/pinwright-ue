@@ -13,6 +13,8 @@ Run it on Unreal's bundled Python (standard library only, like `mcp_proxy.py`): 
 | `list` | every live PinWright process of the project, each probed (`state`: `alive`, `not_ready`, `not_running`, `unresponsive`, `blocked_on_modal`, `protocol_stale`) |
 | `call [--pid P \| --name N \| --port N] <method> [<args>]` | one RPC. `<args>` is a JSON object, `@file` or `-` (stdin); pass `{}` for a method without parameters. Without `<args>` it returns the method's wiki page reference, as `call` does over MCP. No selector: the primary editor through `gateway-port`, exactly as MCP `call`. `= tool call {"method", "args"[, "instance": {pid\|name\|port}]}` |
 | `start --name N --mode visible\|offscreen\|headless --reason "<why>"` | launches an editor of this project on its own port and waits for readiness; optional `--game` (adds `-game`), `--port N` (default 0 = ephemeral), `--map`, `--timeout` (seconds, at most 3600), `--extra-arg=-Switch` (repeatable), `--display xvfb\|xephyr` (Linux, `--mode visible`: a private X server, as `editor_start`'s `display`). `= tool editor_instance_start` |
+| `unreal tools [<toolset\|tool> ...]` | Epic's Unreal MCP toolsets (ToolsetRegistry) registered in the editor: without names, each toolset with its tools' one-line summaries (`= call toolset.list {}`); with names, their full JSON schemas (`= call toolset.describe {"names": [...]}`). Selector, `--timeout` and `--raw` as for `call`. See [`toolset`](toolset.md) |
+| `unreal call <tool> [<args>] [--toolset T]` | runs one Unreal MCP tool, `<tool>` as `unreal tools` prints it (`<toolset>.<tool>`, or the bare name with `--toolset`); `<args>` as for `call`, the tool's input. `= call toolset.call {"toolName", "toolsetName", "arguments"}` |
 | `stop (--pid P \| --name N \| --port N)` | `editor.quit` (optional `--save`, `--discard`, `--force`, `--reason`), then waits up to 120 s for the endpoint to stop answering; never kills a process. `= tool editor_instance_stop` |
 
 Global option: `--project <.uproject or folder>` (default: the project the plugin is installed in).
@@ -55,6 +57,8 @@ CLI="<Project>/Plugins/PinWright/Content/Python/pinwright_cli.py"
 "$PY" "$CLI" call --name a system.identity '{}'
 "$PY" "$CLI" call system.identity '{}'          # the primary editor
 "$PY" "$CLI" call --name b actor.list @query.json
+"$PY" "$CLI" unreal tools                      # Epic's toolsets, when their plugins are enabled
+"$PY" "$CLI" unreal call --name a pinwright.PinWright.query '{"method": "system.identity", "params": "{}"}'
 "$PY" "$CLI" stop --name a --discard
 ```
 

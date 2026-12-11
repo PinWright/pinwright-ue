@@ -100,7 +100,13 @@ def call(method, params=None, **kwargs):
         if key.endswith("_") and keyword.iskeyword(key[:-1]):
             key = key[:-1]
         sent[key] = value
-    answer = json.loads(unreal.PinWrightRpcLibrary.call(method, json.dumps(sent)))
+    return _call(method, sent, "pinwright-python")
+
+
+def _call(method, params, client):
+    """call() with the caller id editor.quit's in-use guard reports (an HTTP caller's
+    X-PinWright-Client header)."""
+    answer = json.loads(unreal.PinWrightRpcLibrary.call(method, json.dumps(params), client))
     if not answer.get("success"):
         raise Error(answer.get("code") or "ERROR", answer.get("error") or "", answer.get("result"))
     if answer.get("pending"):
@@ -119,8 +125,8 @@ def _registry():
 
 
 def methods(prefix=""):
-    """Registry entries (name, category, summary, mutating, params) whose name is `prefix` or
-    starts with `prefix.`; every method when prefix is empty."""
+    """Registry entries (name, category, summary, mutating, readOnly, params) whose name is
+    `prefix` or starts with `prefix.`; every method when prefix is empty."""
     return [entry for entry in _registry()
             if not prefix or entry["name"] == prefix or entry["name"].startswith(prefix + ".")]
 
@@ -129,6 +135,8 @@ def _describe(entry):
     lines = [entry["name"], "", entry["summary"]]
     if entry.get("mutating"):
         lines += ["", "Mutating."]
+    if entry.get("readOnly"):
+        lines += ["", "Read-only: pinwright.PinWright.query may run it."]
     if entry["params"]:
         lines += ["", "Parameters:"]
         for param in entry["params"]:
@@ -202,3 +210,78 @@ def __getattr__(name):
 def __dir__():
     return sorted(set(globals()) | set(_root()))
 
+
+_TOOLSET = None
+
+
+def _answer(method, params, read_only):
+    """A pinwright.PinWright tool's answer as JSON text: the method's result, or its ticket when
+    it answers later. read_only (the query tool) refuses a method not marked read-only."""
+    if read_only and not any(entry["name"] == method and entry["readOnly"] for entry in _registry()):
+        raise Error("NOT_READ_ONLY", "pinwright.PinWright.query runs only methods marked read-only; "
+                    "%s is not, use pinwright.PinWright.call" % method)
+    result = _call(method, json.loads(params) if params.strip() else {}, "unreal-mcp")
+    if isinstance(result, Pending):
+        result = {"pending": True, "ticket": result.ticket, "method": result.method,
+                  "hint": "poll system.job_status with this ticket"}
+    return json.dumps(result)
+
+
+def register_toolset():
+    """Offer PinWright to Epic's ToolsetRegistry as toolset pinwright.PinWright with three tools:
+    query (methods marked read-only), call (any method) and methods (the registry). This
+    plugin's init_unreal.py calls it only when an enabled plugin provides the registry; PinWright
+    enables none. A method that answers later returns its ticket instead of blocking."""
+    global _TOOLSET
+    if _TOOLSET is not None:
+        return
+    import toolset_registry
+    from toolset_registry.registration import Registration
+
+    modes = getattr(unreal, "ToolAccessMode", None)  # access modes are 5.9+
+
+    def tool(mode):
+        if modes is None:
+            return toolset_registry.tool_call
+        return lambda func: toolset_registry.tool_call(func, mode=getattr(modes, mode))
+
+    @unreal.uclass()
+    class PinWright(unreal.ToolsetDefinition):
+        """PinWright: every registered PinWright editor method (actors, assets, levels,
+        Blueprints, materials, tests and more). pinwright.PinWright.methods lists them."""
+
+        @tool("READ")
+        @staticmethod
+        def query(method: str, params: str) -> str:
+            """Run one PinWright method marked read-only and return its JSON result. Refuses
+            every other method; use call for those.
+
+            Args:
+                method: Dotted method name, e.g. actor.list.
+                params: The method's parameters as a JSON object string; "" or "{}" for none.
+            """
+            return _answer(method, params, True)
+
+        @tool("WRITE")
+        @staticmethod
+        def call(method: str, params: str) -> str:
+            """Run any PinWright method, mutating ones included, and return its JSON result.
+
+            Args:
+                method: Dotted method name, e.g. actor.spawn.
+                params: The method's parameters as a JSON object string; "" or "{}" for none.
+            """
+            return _answer(method, params, False)
+
+        @tool("READ")
+        @staticmethod
+        def methods(prefix: str) -> str:
+            """List PinWright methods (name, summary, mutating, readOnly, params) as JSON.
+
+            Args:
+                prefix: A namespace such as actor or actor.list; "" for every method.
+            """
+            return json.dumps(globals()["methods"](prefix))
+
+    Registration([PinWright]).register()
+    _TOOLSET = PinWright

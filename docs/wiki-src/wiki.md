@@ -40,7 +40,7 @@ Pruning is fail-closed. It runs only in the canonical `Saved/PinWright/wiki/` ro
 
 ## Runtime marking
 
-Every method page carries `Runtime: true` (registered by the `PinWrightRuntime` module, so it answers in `-game` processes and packaged Development builds too) or `Runtime: false` (editor only; `UNKNOWN_ACTION` in a game), and `registry.json` publishes the same `runtime` boolean per method. The flag comes from which module registered the handler, not from hand-written text. Only the editor generates the wiki; a game process writes none. See `call("game-mode")`.
+Every method page carries `Runtime: true` (registered by the `PinWrightRuntime` module, so it answers in `-game` processes and packaged Development builds too) or `Runtime: false` (editor only; `UNKNOWN_ACTION` in a game), and `registry.json` publishes the same `runtime` boolean per method. The flag comes from which module registered the handler, not from hand-written text. Only the editor generates the wiki; a game process writes none. See `call("game-mode")`. Every method page also carries `Read-only: true` or `Read-only: false`: whether `pinwright.PinWright.query` (see `call("toolset")`) may run it; `registry.json` lists the `true` ones under `readOnlyMethods`.
 
 ## Why one tool
 

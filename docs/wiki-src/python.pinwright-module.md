@@ -10,17 +10,19 @@ import pinwright
 actors = pinwright.actor.list(limit=5)            # the method's result, a dict
 same = pinwright.call("actor.list", {"limit": 5})  # by name, params as a dict
 pinwright.methods("actor")                         # registry entries for actor.*
-help(pinwright.actor.spawn)                        # summary, parameters, mutating flag
+help(pinwright.actor.spawn)                        # summary, parameters, mutating and read-only flags
 ```
 
 - `pinwright.<namespace>.<method>(**params)` is built from the live registry the first time a namespace is touched, so every method this editor registered is there, including ones added after this page was written. Nested namespaces nest: `pinwright.niagara.graph.create_node(...)`.
 - A name segment or a parameter that is a Python keyword takes a trailing underscore: `pinwright.<ns>.import_(...)`, `class_="..."`. A params dict passed positionally is sent unchanged, which is the way to send a key that is not a Python identifier.
 - A failed call raises `pinwright.Error` with `code`, `message` and `result` (the same code an MCP caller would get).
-- `pinwright.methods(prefix)` returns `{name, category, summary, mutating, params}` entries; `help()` on a method shows the same registry text.
+- `pinwright.methods(prefix)` returns `{name, category, summary, mutating, readOnly, params}` entries; `help()` on a method shows the same registry text.
 
 ## What runs where
 
-The call runs in this editor through the dispatcher MCP callers use, via `unreal.PinWrightRpcLibrary.call(method, params_json)` (returns JSON text `{success, result}` or `{success: false, error, code}`) and `unreal.PinWrightRpcLibrary.list_methods()`. Parameter validation, the safe-point deferral of tick-unsafe verbs and the Saving/GC deferral all apply. The HTTP layer's bearer token, readiness and modal gates do not, because no HTTP request is made.
+The call runs in this editor through the dispatcher MCP callers use, via `unreal.PinWrightRpcLibrary.call(method, params_json, client_id="")` (returns JSON text `{success, result}` or `{success: false, error, code}`) and `unreal.PinWrightRpcLibrary.list_methods()`. Parameter validation, the safe-point deferral of tick-unsafe verbs and the Saving/GC deferral all apply. The HTTP layer's bearer token, readiness and modal gates do not, because no HTTP request is made.
+
+`client_id` is what an HTTP caller sends as `X-PinWright-Client`: `editor.quit` refuses with `EDITOR_IN_USE`, naming it as `lastClient`, while a different client drove the editor in the last 5 minutes. `pinwright` calls send `pinwright-python`, the `pinwright.PinWright` toolset's calls send `unreal-mcp`, and an empty id is the anonymous caller. A nested call counts as the request it runs inside.
 
 A call made from a script running inside `python.execute` runs at once, nested inside that request, rather than queueing behind it (it would wait for itself). The result is the editor this Python runs in: with two editors open, each one's `pinwright` drives its own.
 

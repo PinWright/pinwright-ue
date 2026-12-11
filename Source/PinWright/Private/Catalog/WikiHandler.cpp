@@ -728,6 +728,10 @@ namespace WikiHandler
                 Reg.bRuntime ? TEXT("true") : TEXT("false"),
                 Reg.bRuntime ? TEXT("also served by -game and packaged Development processes")
                              : TEXT("editor only"));
+            Out += FString::Printf(TEXT("Read-only: `%s` (%s)\n\n"),
+                Reg.bReadOnly ? TEXT("true") : TEXT("false"),
+                Reg.bReadOnly ? TEXT("pinwright.PinWright.query may run it")
+                              : TEXT("pinwright.PinWright.query refuses it; use pinwright.PinWright.call"));
             Out += MarkdownHelpers::EscapeMarkdownText(Reg.Summary);
             Out += TEXT("\n\n");
             Out += MarkdownHelpers::RenderParamList(Reg.Params);
@@ -911,10 +915,12 @@ namespace WikiHandler
         return NormalizeQuery(In);
     }
 
-    bool GetRegistryStats(TArray<FRegistryNamespaceStat>& OutNamespaces, int32& OutOperations)
+    bool GetRegistryStats(TArray<FRegistryNamespaceStat>& OutNamespaces, int32& OutOperations,
+                          TArray<FString>& OutReadOnlyMethods)
     {
         OutNamespaces.Reset();
         OutOperations = 0;
+        OutReadOnlyMethods.Reset();
 
         const TSharedPtr<FRpcDispatcher> Dispatcher = GetLiveDispatcher();
         if (!Dispatcher.IsValid())
@@ -939,6 +945,13 @@ namespace WikiHandler
                 continue;
             }
             CountsBySlug.FindOrAdd(TopLevel) += KV.Value.Num();
+            for (const FHandlerRegistration* Reg : KV.Value)
+            {
+                if (Reg->bReadOnly)
+                {
+                    OutReadOnlyMethods.Add(Reg->MethodName);
+                }
+            }
         }
 
         OutNamespaces.Reserve(CountsBySlug.Num());
@@ -960,6 +973,7 @@ namespace WikiHandler
         {
             return A.Slug < B.Slug;
         });
+        OutReadOnlyMethods.Sort();
         return true;
     }
 

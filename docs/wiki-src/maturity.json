@@ -62,6 +62,7 @@
     "static_mesh": "core",
     "system": "core",
     "texture": "core",
+    "toolset": "core",
     "ui": "core",
     "vehicle": "core",
     "volume": "core",

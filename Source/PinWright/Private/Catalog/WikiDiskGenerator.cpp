@@ -876,9 +876,9 @@ namespace WikiDiskGenerator
         // FJsonObject stores its fields in a TMap (arbitrary key order) and writes
         // every number through the double path, both of which would break the fixed,
         // byte-stable shape downstream consumers read. Slugs and tiers are lowercase
-        // identifiers, so no string escaping is needed.
+        // identifiers and method names dotted ones, so no string escaping is needed.
         FString WikiDiskGenerator_BuildRegistryJson(const TArray<WikiHandler::FRegistryNamespaceStat>& Namespaces,
-                                                    int32 Operations)
+                                                    int32 Operations, const TArray<FString>& ReadOnlyMethods)
         {
             FString Out = TEXT("{\n");
             Out += FString::Printf(TEXT("    \"operations\": %d,\n"), Operations);
@@ -890,6 +890,13 @@ namespace WikiDiskGenerator
                 Out += FString::Printf(TEXT("        { \"slug\": \"%s\", \"tier\": \"%s\", \"methods\": %d }%s\n"),
                                        *Ns.Slug, *Ns.Tier, Ns.Methods,
                                        (Index + 1 < Namespaces.Num()) ? TEXT(",") : TEXT(""));
+            }
+            Out += TEXT("    ],\n");
+            Out += TEXT("    \"readOnlyMethods\": [\n");
+            for (int32 Index = 0; Index < ReadOnlyMethods.Num(); ++Index)
+            {
+                Out += FString::Printf(TEXT("        \"%s\"%s\n"), *ReadOnlyMethods[Index],
+                                       (Index + 1 < ReadOnlyMethods.Num()) ? TEXT(",") : TEXT(""));
             }
             Out += TEXT("    ]\n}\n");
             return Out;
@@ -1013,7 +1020,8 @@ namespace WikiDiskGenerator
 
         TArray<WikiHandler::FRegistryNamespaceStat> Namespaces;
         int32 Operations = 0;
-        if (!WikiHandler::GetRegistryStats(Namespaces, Operations))
+        TArray<FString> ReadOnlyMethods;
+        if (!WikiHandler::GetRegistryStats(Namespaces, Operations, ReadOnlyMethods))
         {
             UE_LOG(LogWikiDiskGenerator, Error,
                 TEXT("Wiki generation could not build registry.json; no output was changed."));
@@ -1026,7 +1034,7 @@ namespace WikiDiskGenerator
             DesiredFiles.Add(Page.Key + TEXT(".md"), MoveTemp(Page.Value));
         }
         DesiredFiles.Add(RegistryFile,
-            WikiDiskGenerator_BuildRegistryJson(Namespaces, Operations));
+            WikiDiskGenerator_BuildRegistryJson(Namespaces, Operations, ReadOnlyMethods));
 
         WikiDiskGenerator_ReconcileOutput(
             OutDir,

@@ -106,12 +106,14 @@ public:
     // it is called before this returns when the method answers synchronously, else later on the
     // game thread (a deferred method, or one queued behind the active request). A call made from
     // inside a running RPC's handler runs at once in that request's scope (see
-    // FRpcDispatcher::ProcessRequest). Returns the request id it minted.
+    // FRpcDispatcher::ProcessRequest). ClientId is the caller id the HTTP path reads from the
+    // X-PinWright-Client header, parked the same way (empty: the anonymous bucket); a nested call
+    // keeps the active request's caller. Returns the request id it minted.
     using FInProcessResponse = TFunction<void(bool bSuccess, const FString& Message,
                                               const TSharedPtr<FJsonObject>& Result,
                                               const FString& ErrorCode)>;
     FString CallInProcess(const FString& Method, const TSharedPtr<FJsonObject>& Params,
-                          FInProcessResponse OnResponse);
+                          const FString& ClientId, FInProcessResponse OnResponse);
 
     // True when the streaming transport is active and the request holds an open SSE stream.
     bool IsStreamingRequest(const FString& RequestId) const;

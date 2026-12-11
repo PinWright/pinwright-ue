@@ -269,6 +269,22 @@ class ToolSubcommandTests(unittest.TestCase):
         self.assertEqual(calls[0][1]["params"], {"name": "editor_instance_stop", "arguments": {
             "instance": {"name": "p1"}, "reason": "pinwright_cli stop", "save": True}})
 
+    def test_unreal_maps_onto_the_toolset_methods_through_call(self):
+        ok = {"jsonrpc": "2.0", "id": 1, "result": {"isError": False, "content": [],
+                                                    "structuredContent": {"ok": True}}}
+        for argv, sent in (
+                (["unreal", "tools"], {"method": "toolset.list", "args": {}}),
+                (["unreal", "tools", "a.B", "a.B.c"],
+                 {"method": "toolset.describe", "args": {"names": ["a.B", "a.B.c"]}}),
+                (["unreal", "call", "a.B.c", '{"x": 1}', "--name", "p1"],
+                 {"method": "toolset.call", "args": {"toolName": "a.B.c", "arguments": {"x": 1}},
+                  "instance": {"name": "p1"}}),
+                (["unreal", "call", "c", "--toolset", "a.B"],
+                 {"method": "toolset.call", "args": {"toolName": "c", "toolsetName": "a.B"}})):
+            exit_code, calls, _ = self._run(argv, ok)
+            self.assertEqual(exit_code, 0)
+            self.assertEqual(calls[0][1]["params"], {"name": "call", "arguments": sent})
+
 
 if __name__ == "__main__":
     unittest.main()

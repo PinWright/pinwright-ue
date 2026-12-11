@@ -5,6 +5,7 @@
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ParamSpec.h"
+#include "IntegrationGates.h"
 
 // ============================================================================
 // Register two test-only handlers in this translation unit using __COUNTER__
@@ -226,5 +227,57 @@ bool FAutoRegParamDefDefaultTest::RunTest(const FString& Parameters)
         TestEqual(TEXT("Default is default_mode"), GammaReg->Params[0].Default, TEXT("default_mode"));
     }
 
+    return true;
+}
+
+// ============================================================================
+// Test: the read-only table (pinwright.PinWright.query's allowlist) names registered methods
+// ============================================================================
+
+// A misspelt or renamed entry marks nothing: the verb silently drops out of query. Every entry
+// must name a registered handler, which carries bReadOnly; an entry of a skipped integration
+// (its engine plugin disabled on this host) is the one allowed absence.
+//
+// Counterfactual: misspell any entry in Handlers/HandlerRegistration.cpp and this fails naming it.
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutoRegReadOnlyTableTest,
+    "PinWright.infra.auto_registration.ReadOnlyTableNamesRegisteredMethods",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FAutoRegReadOnlyTableTest::RunTest(const FString& Parameters)
+{
+    TMap<FString, const FHandlerRegistration*> ByName;
+    for (const FHandlerRegistration& Reg : FAutoRegisterHandler::GetPendingRegistrations())
+    {
+        ByName.Add(Reg.MethodName, &Reg);
+    }
+
+    const TArray<FString> ReadOnly = FAutoRegisterHandler::GetReadOnlyMethods();
+    TestTrue(TEXT("the read-only table is not empty"), ReadOnly.Num() > 0);
+    for (const FString& Method : ReadOnly)
+    {
+        const FHandlerRegistration* const* Reg = ByName.Find(Method);
+        if (!Reg)
+        {
+            if (IntegrationGates::FindSkippedByMethod(Method).IsEmpty())
+            {
+                AddError(FString::Printf(
+                    TEXT("The read-only table lists '%s', but no handler is registered under that "
+                         "name. Fix the spelling in Handlers/HandlerRegistration.cpp or drop the entry."),
+                    *Method));
+            }
+            continue;
+        }
+        TestTrue(FString::Printf(TEXT("'%s' carries bReadOnly"), *Method), (*Reg)->bReadOnly);
+    }
+
+    // The default is unmarked: a writer, an arbitrary-code runner and a fresh test verb stay out.
+    for (const TCHAR* Method : {TEXT("actor.spawn"), TEXT("python.execute"), TEXT("_test.alpha")})
+    {
+        const FHandlerRegistration* const* Reg = ByName.Find(Method);
+        if (TestNotNull(FString::Printf(TEXT("'%s' is registered"), Method), Reg))
+        {
+            TestFalse(FString::Printf(TEXT("'%s' is not read-only"), Method), (*Reg)->bReadOnly);
+        }
+    }
     return true;
 }

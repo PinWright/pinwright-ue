@@ -25,6 +25,7 @@ struct PINWRIGHTRUNTIME_API FHandlerRegistration
     bool bMutating = false;           // Shared dispatcher effect policy
     bool bTickUnsafe = false;         // REGISTER_RPC_HANDLER_TICK_UNSAFE: dispatcher defers it out of UWorld::Tick
     bool bRuntime = false;            // Registered by PinWrightRuntime: served in game processes too
+    bool bReadOnly = false;           // In HandlerRegistration.cpp's read-only table: pinwright.PinWright.query may run it
     FRpcHandlerFunc Func;
 };
 
@@ -39,6 +40,9 @@ struct PINWRIGHTRUNTIME_API FAutoRegisterHandler
 
     // Returns the global pending registrations array
     static TArray<FHandlerRegistration>& GetPendingRegistrations();
+
+    // The read-only table (bReadOnly), sorted. Every entry must name a registered method.
+    static TArray<FString> GetReadOnlyMethods();
 };
 
 // Macro for handler files -- uses __COUNTER__ (not __LINE__) for Unity build safety.

@@ -32,6 +32,7 @@ The end-user counterpart is `docs/wiki-src/level-review.evidence-and-provenance.
 - [ ] It is a batch verb, not a caller loop. An empty match set is an error, not a zero-item success.
 - [ ] Long operations use `Ctx.StartJob` with a real completion hook; if cancellation is impossible, the verb says so instead of faking it.
 - [ ] Tick-unsafe work is gated through `Dispatch/SafePoint.h` — table entry preferred over a hand-written gate.
+- [ ] A verb that changes nothing (or only captures, selects, moves the viewport camera, exports into `Saved/`, runs a read-only job or toggles a diagnostic) is in the read-only table in `Handlers/HandlerRegistration.cpp`, added after reading its body and helpers; anything else stays out, so `pinwright.PinWright.query` refuses it.
 - [ ] Global state the verb changed is restored before it returns.
 - [ ] A read verb leaves every package's dirty flag exactly as it found it — preserve, not clear (§11). A "Get"-named engine API is not automatically const.
 - [ ] Every emitted error code is declared in `Handlers/ErrorCodes.h`, and recovery information is in the structured payload.

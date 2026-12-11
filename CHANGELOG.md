@@ -198,6 +198,18 @@
   the dispatcher (`unreal.PinWrightRpcLibrary.call` / `list_methods`). A call made inside
   `python.execute` runs at once instead of queueing behind it; a method that answers later returns a
   `pinwright.Pending` with a `system.job_status` ticket (`poll()`, or `await` on an asyncio loop).
+- Added: `toolset.list`, `toolset.describe` and `toolset.call` reach Epic's Unreal MCP toolsets
+  (the experimental ToolsetRegistry plugin) through PinWright's own transport, and
+  `pinwright_cli.py unreal tools [<name>...]` / `unreal call <tool> '<json>'` wrap them. The registry
+  is found by reflection, so PinWright enables none of Epic's plugins and still loads without them;
+  without it the verbs fail with `PLUGIN_DISABLED` naming what to enable. With it, each toolset's
+  schema is written to `Saved/PinWright/wiki/unreal/<toolset>.md`, and PinWright registers itself in
+  the registry as `pinwright.PinWright` (`query` for methods marked read-only, `call`, `methods`).
+  The read-only mark is an allowlist in `HandlerRegistration.cpp`, shown as `readOnly` by
+  `list_methods`, `Read-only:` on method pages and `readOnlyMethods` in `registry.json`; `query`
+  refuses any other method, each new one included, with `NOT_READ_ONLY`. Its calls reach
+  `editor.quit`'s in-use guard as client `unreal-mcp`, and other `pinwright` module calls as
+  `pinwright-python` (`unreal.PinWrightRpcLibrary.call` takes the id as `client_id`).
 
 ## 1.1.0
 

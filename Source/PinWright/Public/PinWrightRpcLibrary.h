@@ -32,6 +32,10 @@ public:
      *
      * ParamsJson is the method's params object as JSON text; empty means {}.
      *
+     * ClientId names the caller to editor.quit's in-use guard, as the X-PinWright-Client header
+     * does for an HTTP caller: the pinwright module sends "pinwright-python", and its
+     * pinwright.PinWright toolset (Epic's MCP server) "unreal-mcp". Empty is the anonymous caller.
+     *
      * Never blocks the game thread. A method that has not answered when the call returns - one
      * the dispatcher deferred to a safe point, one that finishes in a later tick, or a
      * long-running job - comes back as {"success": true, "pending": true, "ticket": "<id>"}.
@@ -42,11 +46,11 @@ public:
      * inside that request instead of queueing behind it. Game thread only.
      */
     UFUNCTION(BlueprintCallable, Category = "PinWright|RPC")
-    static FString Call(const FString& Method, const FString& ParamsJson);
+    static FString Call(const FString& Method, const FString& ParamsJson, const FString& ClientId = TEXT(""));
 
     /**
      * Every registered method as JSON: {"methods": [{"name", "category", "summary", "mutating",
-     * "params": [{"name", "type", "description", "required", "default"?, "aliases"?}]}]},
+     * "readOnly", "params": [{"name", "type", "description", "required", "default"?, "aliases"?}]}]},
      * sorted by name.
      */
     UFUNCTION(BlueprintCallable, Category = "PinWright|RPC")

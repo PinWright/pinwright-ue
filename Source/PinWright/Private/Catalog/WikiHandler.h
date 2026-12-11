@@ -35,7 +35,8 @@ namespace WikiHandler
 
     // Aggregate the live registry into the counts the registry manifest publishes:
     // OutOperations is the total registered method count, OutNamespaces one row per
-    // top-level namespace sorted by slug.
+    // top-level namespace sorted by slug, OutReadOnlyMethods the sorted names of the methods
+    // marked read-only (FHandlerRegistration::bReadOnly).
     //
     // Namespaces come from each registration's Category, NOT from the first dotted
     // segment of the method name — e.g. sequence.* methods register under the
@@ -44,7 +45,8 @@ namespace WikiHandler
     // packages, so counting it would overstate what a customer receives.
     //
     // Returns false only when the live editor subsystem or dispatcher is unavailable.
-    bool GetRegistryStats(TArray<FRegistryNamespaceStat>& OutNamespaces, int32& OutOperations);
+    bool GetRegistryStats(TArray<FRegistryNamespaceStat>& OutNamespaces, int32& OutOperations,
+                          TArray<FString>& OutReadOnlyMethods);
 
     // Render the wiki page for OriginalPath, writing the markdown body into OutMarkdown.
     // Empty OriginalPath renders the root index. Unknown paths render a Not-Found page
