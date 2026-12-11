@@ -995,13 +995,16 @@ def _association_engine_roots(assoc, uproject=None):
     """Candidate engine roots for an EngineAssociation, best evidence first: the registry, the
     launcher install manifest, the Linux Install.ini, the C:\\UE_<version> convention, and an
     association written as a path relative to the project (how source/foreign projects name their
-    engine)."""
+    engine). An association spelled `UE_<version>` (the Install.ini key and launcher AppName of
+    that version) also gets the roots of `<version>`, the identifier the engine registers."""
     roots = [_registry_engine_root(assoc), _launcher_engine_root(assoc),
              _install_ini_engine_root(assoc)]
     if os.name == "nt":
         roots.append("C:\\UE_%s" % assoc)
     if uproject:
         roots.append(os.path.join(os.path.dirname(os.path.abspath(uproject)), assoc))
+    if assoc.startswith("UE_"):
+        roots += _association_engine_roots(assoc[3:])
     return [root for root in roots if root]
 
 

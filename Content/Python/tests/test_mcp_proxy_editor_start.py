@@ -370,6 +370,27 @@ class InstallIniEngineRootTest(unittest.TestCase):
         # association "5.8"; matching it here would diverge from what the engine itself resolves.
         self.assertIsNone(self._resolve("[Installations]\n5.8=<root>\n", "5.8")[0])
 
+    def test_ue_prefixed_association_resolves_to_its_version(self):
+        # UE_<version> is how Install.ini keys and launcher AppNames spell the engine whose
+        # identifier is <version>, so a project naming it that way gets that engine.
+        for assoc in ("5.8", "UE_5.8"):
+            with self.subTest(assoc=assoc), tempfile.TemporaryDirectory() as temp:
+                root = os.path.join(temp, "UE_5.8")
+                os.makedirs(root)
+                ini = os.path.join(temp, "Install.ini")
+                with open(ini, "w", encoding="utf-8") as fh:
+                    fh.write("[Installations]\nUE_5.8=%s\n" % root)
+                exe = _editor_exe_under(root)
+                with mock.patch("mcp_proxy._registry_engine_root", return_value=None), \
+                        mock.patch("mcp_proxy._launcher_engine_root", return_value=None), \
+                        mock.patch("mcp_proxy._install_ini_path", return_value=ini):
+                    got = mcp_proxy.resolve_engine_root_for_association(
+                        assoc, None, exists_fn=lambda p: _same(p, exe))
+                    other = mcp_proxy.resolve_engine_root_for_association(
+                        "UE_5.7", None, exists_fn=lambda p: _same(p, exe))
+                self.assertTrue(_same(got, root))
+                self.assertIsNone(other)
+
     def test_missing_directory_and_other_sections_are_skipped(self):
         self.assertIsNone(self._resolve("[Installations]\nUE_5.8=<root>\n", "5.8",
                                         make_root=False)[0])

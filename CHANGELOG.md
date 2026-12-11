@@ -210,6 +210,10 @@
   refuses any other method, each new one included, with `NOT_READ_ONLY`. Its calls reach
   `editor.quit`'s in-use guard as client `unreal-mcp`, and other `pinwright` module calls as
   `pinwright-python` (`unreal.PinWrightRpcLibrary.call` takes the id as `client_id`).
+- Fixed: a project whose `EngineAssociation` is written `UE_<version>` (the spelling of the
+  Install.ini key and the launcher AppName) no longer fails `editor_start`, `editor_build` and
+  `editor_run_tests` with `EDITOR_ENGINE_NOT_FOUND`: it resolves to the engine registered as
+  `<version>`.
 
 ## 1.1.0
 
