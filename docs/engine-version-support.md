@@ -395,9 +395,11 @@ disabled. `IsMetaSoundDocumentPreset` already carries exactly that shape — 5.8
 It is what has been found while doing other work. The only complete answer is a compile per
 version, run locally:
 
-- `.polyskill/skills/mcp-version-matrix/` — the per-version compile + suite loop over `5.5`…`5.9`.
-- `scripts/package-prebuilt.ps1 -EngineRoot C:\UE_5.x` — `RunUAT BuildPlugin -Rocket` per engine
-  (add `-StrictIncludes` for the unity-disabled, slow gate).
+- `.polyskill/skills/mcp-version-matrix/` — the per-version compile + suite loop over `5.5`…`5.9`, on
+  Windows or Linux, pushing only to a local hub repo until it passes.
+- `scripts/package-prebuilt.ps1 -EngineRoot C:\UE_5.x` (Linux: `scripts/package-prebuilt.sh`, same
+  parameters) — `RunUAT BuildPlugin -Rocket` per engine (add `-StrictIncludes` for the unity-disabled,
+  slow gate).
 
 When a change touches a version-sensitive API, run the version matrix against the oldest engine
 first, harvest the compiler errors, and extend the table above — the errors *are* the missing rows.

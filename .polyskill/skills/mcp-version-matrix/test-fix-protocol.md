@@ -45,7 +45,7 @@ For each failing test, identify the production code path it exercises:
 
 Read the production code that matches the assertion. If multiple production files are plausibly involved,
 read all of them — undersized investigation produces undersized fixes. For UE engine internals, grep the engine
-source under `C:\UE_<ver>\Engine\Source\`.
+source under `<engine root>/Engine/Source/`.
 
 ## Step 4 — Form a hypothesis
 

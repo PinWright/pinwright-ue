@@ -17,6 +17,8 @@
   Pass -BuildLogPath to tee the RunUAT output to a file (in addition to the
   console) so callers can scan the log for warnings.
 
+  package-prebuilt.sh is the Linux twin (same parameters, a -Linux.zip).
+
 .EXAMPLE
   .\package-prebuilt.ps1 -EngineRoot C:\UE_5.7
   .\package-prebuilt.ps1 -EngineRoot C:\UE_5.6
@@ -35,6 +37,9 @@ param(
     # Pass -StrictIncludes to BuildPlugin (NoPCH/NoSharedPCH/DisableUnity) to match
     # Epic's marketplace gate and surface IWYU/missing-include errors that unity hides.
     [switch]$StrictIncludes,
+    # Pass -NoTargetPlatforms to BuildPlugin: compile the editor target only, for an engine with no
+    # game-target binaries to link against (a source build that never built UnrealGame).
+    [switch]$EditorOnly,
     # Tee RunUAT output to this file (parent dir auto-created) so callers can scan the
     # log for warnings. Empty = console only.
     [string]$BuildLogPath = ''
@@ -83,7 +88,8 @@ $pkgDir = Join-Path $ScratchRoot $PluginName
 if (Test-Path -LiteralPath $ScratchRoot) { Remove-Item -LiteralPath $ScratchRoot -Recurse -Force }
 New-Item -ItemType Directory -Path $ScratchRoot | Out-Null
 Write-Host "[2/4] BuildPlugin against $EngineLabel ($EngineRoot)..."
-$buildArgs = @('BuildPlugin', "-Plugin=$stageUplugin", "-Package=$pkgDir", '-TargetPlatforms=Win64', '-Rocket')
+$buildArgs = @('BuildPlugin', "-Plugin=$stageUplugin", "-Package=$pkgDir", '-Rocket')
+$buildArgs += $(if ($EditorOnly) { '-NoTargetPlatforms' } else { '-TargetPlatforms=Win64' })
 if ($StrictIncludes) { $buildArgs += '-StrictIncludes' }
 
 if ($BuildLogPath) {

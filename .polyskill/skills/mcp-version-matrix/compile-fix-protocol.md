@@ -7,8 +7,10 @@ directory.
 
 ## What you have
 
-- The error lines verbatim (from the build log tail). Each cl.exe stderr line is prefixed with
-  ` Compile [x64] <file.cpp>: ` — strip that prefix to get the original diagnostic.
+- The error lines verbatim (from the build log tail). On Windows each cl.exe stderr line is prefixed with
+  ` Compile [x64] <file.cpp>: ` — strip that prefix to get the original diagnostic. On Linux clang prints
+  `FooHandler.cpp:42:5: error: use of undeclared identifier 'UndeclaredThing'` and ld.lld prints
+  `undefined symbol: ...`; the MSVC codes in the table below map onto the same clang messages.
 - The build log path, for surrounding context (rare; the listed errors usually suffice).
 
 ## Step 1 — Read your errors
@@ -40,9 +42,9 @@ Common patterns and the canonical fix for each:
 |---|---|---|
 | `C2065: 'X': undeclared identifier` on a UE type | Missing `#include` for the type's owning header | Add the include, ordered after `CoreMinimal.h` and any `.generated.h` rules. |
 | `C2061/C2062: syntax error: identifier 'X'` near a function param | Forward declaration insufficient, or include order issue | Replace forward decl with full include; or hoist include above the offending block. |
-| `C2039: 'Member': is not a member of 'X'` | UE API renamed/moved between minor versions | Search for the new spelling in the engine source (`C:\UE_<ver>\Engine\Source\`); swap the call site. Guard with `UE_VERSION_*` macros if the spelling differs across the matrix. Don't fall back to private API. |
+| `C2039: 'Member': is not a member of 'X'` | UE API renamed/moved between minor versions | Search for the new spelling in the engine source (`<engine root>/Engine/Source/`); swap the call site. Guard with `UE_VERSION_*` macros if the spelling differs across the matrix. Don't fall back to private API. |
 | `C2440/C2664: cannot convert 'A' to 'B'` | Signature drift in a UE delegate, getter, etc. | Read the new signature in engine headers; update the call site to match (version-guarded if it differs across versions). |
-| `LNK2019: unresolved external symbol` | Missing module dependency in `Build.cs`, OR a function declared but not defined | Check `Build.cs` first; only add a module dependency if the symbol genuinely belongs to another module. If the function is supposed to be defined in our cluster, add the missing definition. |
+| `LNK2019: unresolved external symbol` (clang/ld.lld: `undefined symbol`) | Missing module dependency in `Build.cs`, OR a function declared but not defined | Check `Build.cs` first; only add a module dependency if the symbol genuinely belongs to another module. If the function is supposed to be defined in our cluster, add the missing definition. |
 | `C2027: use of undefined type 'X'` | Pointer/reference compiles fine but the dereference needs a full type | Add the include that defines `X`. |
 | `C1060: compiler is out of heap space` | Build flags issue, not source | Not a source-fix. SKIP and report. |
 | ODR / multiple-definition errors | A Unity-build collision | Consolidate shared anonymous-namespace helpers into a per-cluster named-namespace header (the plugin's established workaround). If it is plainly a build-config drift, SKIP. |
@@ -84,6 +86,6 @@ Before moving on, re-read the file(s) you edited. Check:
 - Don't stub functions to satisfy the linker. Either define them properly or SKIP.
 - Don't modify `Build.cs` unless your error is unambiguously a missing module dependency, and you can name
   the symbol and the module that owns it.
-- A `.Build.cs` C# rules-compiler error (e.g. `error CS####`) is not a cl.exe source fix and may not appear
+- A `.Build.cs` C# rules-compiler error (e.g. `error CS####`) is not a C++ source fix and may not appear
   in the build-log tail — if the build fails with no C/LNK errors in the log, treat it as a critical/
   unrecoverable condition and surface it, do not guess.
