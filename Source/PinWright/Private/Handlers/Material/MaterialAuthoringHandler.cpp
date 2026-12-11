@@ -5,6 +5,7 @@
 // Implements: create_material, add expressions, connect nodes, material instances,
 // material functions, specialized materials (landscape, decal, post-process).
 
+#include "Misc/EngineVersionComparison.h"
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
 #include "PinWrightHelpers.h"
@@ -3315,16 +3316,24 @@ REGISTER_RPC_HANDLER("material.authoring.add_landscape_layer", "material.authori
         return true;
     }
 
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    LayerInfo->SetLayerName(FName(*LayerName), false);
+#else
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
     LayerInfo->LayerName = FName(*LayerName);
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
+#endif
 
     double Hardness = 0.5;
     if (Payload.IsValid() && Payload->TryGetNumberField(TEXT("hardness"), Hardness))
     {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+        LayerInfo->SetHardness(static_cast<float>(Hardness), false, EPropertyChangeType::ValueSet);
+#else
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
         LayerInfo->Hardness = static_cast<float>(Hardness);
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
+#endif
     }
 
     FString PhysMaterialPath = Ctx.GetString(TEXT("physicalMaterialPath"));
@@ -3333,9 +3342,13 @@ PRAGMA_ENABLE_DEPRECATION_WARNINGS
         UPhysicalMaterial* PhysMat = LoadObject<UPhysicalMaterial>(nullptr, *PhysMaterialPath);
         if (PhysMat)
         {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+            LayerInfo->SetPhysicalMaterial(PhysMat, false);
+#else
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
             LayerInfo->PhysMaterial = PhysMat;
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
+#endif
         }
     }
 

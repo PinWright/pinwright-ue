@@ -3,6 +3,7 @@
 // LandscapeHandler.cpp - Migrated from PinWright_LandscapeHandlers.cpp
 // Landscape creation, heightmap modification, sculpting, painting, material, and grass type handlers
 
+#include "Misc/EngineVersionComparison.h"
 #include "Handlers/HandlerRegistration.h"
 #include "Handlers/HandlerContext.h"
 #include "Handlers/ErrorCodes.h"
@@ -2959,7 +2960,11 @@ static void ScanLandscapeOrphanedWeightAllocations(ULandscapeInfo* LandscapeInfo
 PRAGMA_DISABLE_DEPRECATION_WARNINGS
     // LayerName is UE_DEPRECATED(5.7) in favour of a getter that does not exist on 5.5-5.6;
     // reading the member under the pragma is the shape this plugin already uses for it.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    Entry.LayerName = Pair.Key->GetLayerName();
+#else
     Entry.LayerName = Pair.Key->LayerName;
+#endif
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
     Entry.LayerInfoPath = Pair.Key->GetPathName();
     Entry.ComponentCount = Pair.Value;
@@ -3132,7 +3137,11 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
         // FWeightmapLayerAllocationInfo::GetLayerName() is not an option: the struct carries
         // no LANDSCAPE_API and that member is defined out of line (LandscapeComponent.cpp:20),
         // so calling it from this module would not link.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+        const FName AllocName = Alloc.LayerInfo->GetLayerName();
+#else
         const FName AllocName = Alloc.LayerInfo->LayerName;
+#endif
 PRAGMA_ENABLE_DEPRECATION_WARNINGS
         if (!AllocName.IsNone())
         {
