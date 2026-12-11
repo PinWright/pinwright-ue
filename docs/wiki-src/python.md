@@ -10,6 +10,10 @@ Use this sparingly. Almost everything has a typed handler somewhere in this wiki
 - You need an `unreal.*` API surface that has no typed wrapper (e.g. niche editor toolbox functions).
 - You're prototyping; once the operation stabilizes, consider promoting it to a typed handler.
 
+## Calling PinWright methods from Python
+
+`import pinwright` in a script exposes every registered PinWright method as a Python call (`pinwright.actor.list(limit=5)`), run in this editor without an HTTP round trip. See [`python.pinwright-module`](python.pinwright-module.md).
+
 ## Marking packages dirty from Python
 
 **On UE 5.8, `asset.mark_package_dirty()` does not exist in engine Python; `actor.mark_package_dirty()` and `set_dirty_flag` are also not exposed.** `UObjectBaseUtility::MarkPackageDirty` (`UObjectBaseUtility.h:527`) and `UPackage::SetDirtyFlag` (`Package.h:649`) are C++ APIs without `UFUNCTION`, and the Python exporter wraps a function only when it is flagged `BlueprintCallable`/`BlueprintEvent` (`PyGenUtil.cpp:1615`) — so those engine-style calls do not exist and `unreal.Package` is an empty wrapper with no dirty methods on it at all. Advice of the form "just dirty the package yourself from `python.execute`" is not actionable as written. This matters because **a save no-ops on a clean package**: an in-memory edit that never set the flag is silently lost when the editor closes.

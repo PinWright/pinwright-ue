@@ -48,9 +48,13 @@ public:
     // Access registered formatters (for tests / introspection)
     const TMap<FString, FRpcFormatterFunc>& GetFormatters() const { return Formatters; }
 
-    // Process a request (game thread, with reentrancy guard)
+    // Process a request (game thread, with reentrancy guard). bNestedCall marks an in-process
+    // call made from inside the active request's own handler (UPinWrightRuntimeSubsystem::
+    // CallInProcess): it runs at once in that request's scope instead of queueing behind it,
+    // which would never complete. Every other gate (identity, readiness, Saving/GC, tick safety)
+    // still applies, and one that defers it queues it as an ordinary request.
     void ProcessRequest(const FString& RequestId, const FString& Method,
-                        const TSharedPtr<FJsonObject>& Params);
+                        const TSharedPtr<FJsonObject>& Params, bool bNestedCall = false);
 
     // Process deferred requests (called on Tick)
     void ProcessPendingRequests();

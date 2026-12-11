@@ -100,6 +100,19 @@ public:
     // Actor lookup wrapper (delegates to McpActorUtils::FindActorByName)
     AActor* FindActorByName(const FString& Target);
 
+    // In-process caller (UPinWrightRpcLibrary, i.e. the editor's own Python): run Method through
+    // the dispatcher with no transport, so the HTTP layer's auth, readiness and modal checks do not
+    // apply but every dispatcher gate does. The answer goes to OnResponse instead of a socket;
+    // it is called before this returns when the method answers synchronously, else later on the
+    // game thread (a deferred method, or one queued behind the active request). A call made from
+    // inside a running RPC's handler runs at once in that request's scope (see
+    // FRpcDispatcher::ProcessRequest). Returns the request id it minted.
+    using FInProcessResponse = TFunction<void(bool bSuccess, const FString& Message,
+                                              const TSharedPtr<FJsonObject>& Result,
+                                              const FString& ErrorCode)>;
+    FString CallInProcess(const FString& Method, const TSharedPtr<FJsonObject>& Params,
+                          FInProcessResponse OnResponse);
+
     // True when the streaming transport is active and the request holds an open SSE stream.
     bool IsStreamingRequest(const FString& RequestId) const;
 
@@ -175,6 +188,10 @@ private:
     bool bEditorReady = false;
 
     TMap<FString, FString> StreamingJobRequests;
+
+    // CallInProcess requests still waiting for their answer, by request id.
+    FCriticalSection InProcessResponsesMutex;
+    TMap<FString, FInProcessResponse> InProcessResponses;
     FDelegateHandle JobEventHandle;
     FTSTicker::FDelegateHandle TickHandle;
 

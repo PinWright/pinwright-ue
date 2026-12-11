@@ -6,6 +6,7 @@
 #include "Dispatch/PinWrightWorld.h"
 #include "Dispatch/RpcDispatcher.h"
 #include "Dispatch/WorldPrecondition.h"
+#include "Handlers/ErrorCodes.h"
 #include "PinWrightEditorHooks.h"
 #include "PinWrightSettings.h"
 #include "State/PluginState.h"
@@ -25,6 +26,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformTime.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Guid.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeLock.h"
@@ -682,6 +684,17 @@ void UPinWrightRuntimeSubsystem::SendAutomationResponse(
     TSharedPtr<FJsonObject> ResponseResult = Result;
     DecorateAutomationResponse(RequestId, bSuccess, ResponseResult);
 
+    FInProcessResponse InProcessResponse;
+    {
+        FScopeLock Lock(&InProcessResponsesMutex);
+        InProcessResponses.RemoveAndCopyValue(RequestId, InProcessResponse);
+    }
+    if (InProcessResponse)
+    {
+        InProcessResponse(bSuccess, Message, ResponseResult, ErrorCode);
+        return;
+    }
+
     if (StreamingTransport.IsValid())
     {
         StreamingTransport->ResolveCompletion(
@@ -721,6 +734,27 @@ void UPinWrightRuntimeSubsystem::DeactivateForTesting()
     StopServing();
 }
 #endif
+
+FString UPinWrightRuntimeSubsystem::CallInProcess(
+    const FString& Method, const TSharedPtr<FJsonObject>& Params, FInProcessResponse OnResponse)
+{
+    const FString RequestId = FString::Printf(
+        TEXT("inprocess-%s"), *FGuid::NewGuid().ToString(EGuidFormats::Digits));
+    {
+        FScopeLock Lock(&InProcessResponsesMutex);
+        InProcessResponses.Add(RequestId, MoveTemp(OnResponse));
+    }
+    if (Dispatcher.IsValid())
+    {
+        Dispatcher->ProcessRequest(RequestId, Method, Params, /*bNestedCall=*/true);
+    }
+    else
+    {
+        SendAutomationError(RequestId, TEXT("PinWright's dispatcher is not running in this process."),
+                            ErrorCodes::ERR_INTERNAL_ERROR);
+    }
+    return RequestId;
+}
 
 void UPinWrightRuntimeSubsystem::SendAutomationError(
     const FString& RequestId, const FString& Message, const FString& ErrorCode)

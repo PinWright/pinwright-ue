@@ -193,6 +193,11 @@
 - Added: pwmodel `array_along_path spacing=` places one copy every N uu of arc length along
   `curve=` or `path=`, with `spacing_mode=start|center|fit`, `ends=false` and `closed=true`, up to
   4096 copies (an explicit frame list stays 1-100).
+- Added: the `pinwright` editor Python module. `import pinwright` exposes every registered method
+  as `pinwright.<namespace>.<method>(**params)`, built from the live registry, run in-process through
+  the dispatcher (`unreal.PinWrightRpcLibrary.call` / `list_methods`). A call made inside
+  `python.execute` runs at once instead of queueing behind it; a method that answers later returns a
+  `pinwright.Pending` with a `system.job_status` ticket (`poll()`, or `await` on an asyncio loop).
 
 ## 1.1.0
 

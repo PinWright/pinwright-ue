@@ -636,7 +636,7 @@ void FRpcDispatcher::RegisterResponsePolicyForRequest(
 }
 
 void FRpcDispatcher::ProcessRequest(const FString& RequestId, const FString& Method,
-                                    const TSharedPtr<FJsonObject>& Params)
+                                    const TSharedPtr<FJsonObject>& Params, const bool bNestedCall)
 {
     RegisterResponsePolicyForRequest(RequestId, Method);
 
@@ -811,8 +811,10 @@ void FRpcDispatcher::ProcessRequest(const FString& RequestId, const FString& Met
                *Method, *RequestId);
     }
 
-    // Reentrancy guard / enqueue
-    if (bProcessingRequest)
+    // Reentrancy guard / enqueue. A nested in-process call runs inside the active request's
+    // scope: its caller is that request's handler, waiting on this answer on the same stack.
+    const bool bRunInActiveScope = bNestedCall && bProcessingRequest;
+    if (bProcessingRequest && !bRunInActiveScope)
     {
         FDeferredRequest P;
         P.RequestId = RequestId;
@@ -827,25 +829,34 @@ void FRpcDispatcher::ProcessRequest(const FString& RequestId, const FString& Met
         return;
     }
 
-    bProcessingRequest = true;
     const double DispatchStartSeconds = FPlatformTime::Seconds();
 
-    // Publish what this thread is about to enter, so that if the handler never
-    // returns the socket I/O thread can still name it on `ping`. Two FString
-    // copies under a lock the game thread cannot be holding while wedged - the
-    // whole point is that this record survives the thread that wrote it going
-    // silent. See Transport/ModalStateProbe.h.
-    ModalStateProbe::NoteRpcDispatchBegin(RequestId, Method);
+    // A nested call leaves the active request's records as they are: the outer request is
+    // still what this thread is inside and who asked for it.
+    if (!bRunInActiveScope)
+    {
+        bProcessingRequest = true;
 
-    // Same moment, different question: the probe records WHAT the game thread is
-    // inside, this records WHO asked for it. editor.quit reads it back to refuse
-    // ending a process another client is still driving. See State/ClientActivity.h.
-    ClientActivity::NoteDispatch(RequestId, Method);
+        // Publish what this thread is about to enter, so that if the handler never
+        // returns the socket I/O thread can still name it on `ping`. Two FString
+        // copies under a lock the game thread cannot be holding while wedged - the
+        // whole point is that this record survives the thread that wrote it going
+        // silent. See Transport/ModalStateProbe.h.
+        ModalStateProbe::NoteRpcDispatchBegin(RequestId, Method);
+
+        // Same moment, different question: the probe records WHAT the game thread is
+        // inside, this records WHO asked for it. editor.quit reads it back to refuse
+        // ending a process another client is still driving. See State/ClientActivity.h.
+        ClientActivity::NoteDispatch(RequestId, Method);
+    }
 
     {
         ON_SCOPE_EXIT
         {
-            FinishActiveRequest();
+            if (!bRunInActiveScope)
+            {
+                FinishActiveRequest();
+            }
         };
 
         UE_LOG(LogRpcDispatcher, Verbose, TEXT("Dispatching '%s' (id=%s)"), *Method, *RequestId);
