@@ -28,6 +28,9 @@
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
 #include "Animation/AimOffsetBlendSpace.h"
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+#include "BlendSpaceController.h"
+#endif
 #include "Animation/AnimNotifies/AnimNotify.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "Engine/SkeletalMesh.h"
@@ -259,7 +262,15 @@ namespace PinWrightBlendSpaceSampleAdd
     static bool AddSampleOrReportRejection(const FHandlerContext& Ctx, UBlendSpace* BlendSpace,
         UAnimSequence* Animation, const FVector& SampleValue, const FString& AssetPath)
     {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+        // UBlendSpace::AddSample is deprecated in 5.9; the controller refuses an out-of-range
+        // value where AddSample grew the axis, so grow it first to keep the old contract.
+        BlendSpace->ExpandRangeForSample(SampleValue);
+        UBlendSpaceController* Controller = UBlendSpaceController::Get(BlendSpace);
+        if (Controller && Controller->AddAnimationSample(Animation, SampleValue, /*bSetupUndoRedo=*/false) != INDEX_NONE)
+#else
         if (BlendSpace->AddSample(Animation, SampleValue) != INDEX_NONE)
+#endif
         {
             return true;
         }

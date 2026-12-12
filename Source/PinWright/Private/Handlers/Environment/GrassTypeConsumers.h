@@ -352,7 +352,14 @@ namespace PinWright::GrassConsumers
 
         if (ULandscapeSubsystem* Subsystem = World->GetSubsystem<ULandscapeSubsystem>())
         {
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+            ULandscapeSubsystem::FRegenerateGrassParams RegenerateParams;
+            RegenerateParams.bFlushGrass = false;
+            RegenerateParams.bForceSync = true;
+            Subsystem->RegenerateGrass(RegenerateParams);
+#else
             Subsystem->RegenerateGrass(/*bInFlushGrass=*/false, /*bInForceSync=*/true);
+#endif
         }
 
         for (const ALandscapeProxy* Proxy : Consumers)

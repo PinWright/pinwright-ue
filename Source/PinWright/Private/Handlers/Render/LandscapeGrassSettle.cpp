@@ -132,8 +132,16 @@ FGrassBuildReport SettleGrassForCapturePose(UWorld* World, const FVector& Camera
     // instances exist when this function returns instead of a few frames later.
     TArray<FVector> CaptureCameras;
     CaptureCameras.Add(CameraLocation);
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    ULandscapeSubsystem::FRegenerateGrassParams RegenerateParams;
+    RegenerateParams.bFlushGrass = false;
+    RegenerateParams.bForceSync = true;
+    RegenerateParams.OptionalCameraLocations = CaptureCameras;
+    Subsystem->RegenerateGrass(RegenerateParams);
+#else
     Subsystem->RegenerateGrass(/*bInFlushGrass=*/false, /*bInForceSync=*/true,
         TArrayView<FVector>(CaptureCameras));
+#endif
     Report.BuildMs = (FPlatformTime::Seconds() - BuildStartSeconds) * 1000.0;
     Report.bBuiltForPose = true;
 

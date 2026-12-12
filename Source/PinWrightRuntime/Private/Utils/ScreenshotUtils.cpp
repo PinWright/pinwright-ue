@@ -195,7 +195,11 @@ namespace
             ReadbackGain = InView.GetLastEyeAdaptationExposure();
             ViewLocation = InView.ViewLocation;
             ViewRotation = InView.ViewRotation;
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 8, 0)
+            const FMatrix& Projection = InView.ViewMatrices.GetViewToClip();
+#else
             const FMatrix& Projection = InView.ViewMatrices.GetProjectionMatrix();
+#endif
             ViewSize = InView.UnscaledViewRect.Size();
             bPerspective = Projection.M[3][3] == 0.0;
             MeasuredLens = PinWrightCaptureShots::MeasureLens(Projection, ViewSize.X, ViewSize.Y);

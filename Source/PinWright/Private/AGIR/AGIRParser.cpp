@@ -263,16 +263,12 @@ bool StripAnnotations(FString& InOutLine, int32 LineNum, FAGIRInstruction& OutIn
 bool TryReadFirstToken(const FString& Line, FIrToken& OutToken)
 {
     const TArray<FIrToken> Tokens = FIrTokenizer::Tokenize(Line, FAGIRGrammar::Get());
-    for (const FIrToken& Token : Tokens)
+    if (Tokens.Num() == 0 || Tokens[0].Type == EIrTokenType::Comment)
     {
-        if (Token.Type == EIrTokenType::Comment)
-        {
-            return false;
-        }
-        OutToken = Token;
-        return true;
+        return false;
     }
-    return false;
+    OutToken = Tokens[0];
+    return true;
 }
 
 // Parse `entry anim_graph <name-token> {` opener. Returns false (with error pushed)

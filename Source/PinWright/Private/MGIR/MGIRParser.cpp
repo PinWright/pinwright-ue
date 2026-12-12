@@ -85,28 +85,21 @@ bool TryExpandShortSubstrateClassName(const FString& ClassName, FString& OutClas
 bool TryReadOpcodePrefix(const FString& Line, EMGIROpcode& OutOpcode, FString& OutRest)
 {
     const TArray<FIrToken> Tokens = FIrTokenizer::Tokenize(Line, FMGIRGrammar::Get());
-    for (const FIrToken& Token : Tokens)
+    if (Tokens.Num() == 0 || Tokens[0].Type != EIrTokenType::Keyword)
     {
-        if (Token.Type == EIrTokenType::Comment)
-        {
-            break;
-        }
-
-        if (Token.Type == EIrTokenType::Keyword)
-        {
-            int32 OpcodeValue = 0;
-            if (FMGIRGrammar::Get().TryGetOpcode(Token.Text, OpcodeValue))
-            {
-                OutOpcode = static_cast<EMGIROpcode>(OpcodeValue);
-                OutRest = Line.Mid(Token.Position + Token.Text.Len()).TrimStart();
-                return true;
-            }
-        }
-
-        break;
+        return false;
     }
 
-    return false;
+    const FIrToken& Token = Tokens[0];
+    int32 OpcodeValue = 0;
+    if (!FMGIRGrammar::Get().TryGetOpcode(Token.Text, OpcodeValue))
+    {
+        return false;
+    }
+
+    OutOpcode = static_cast<EMGIROpcode>(OpcodeValue);
+    OutRest = Line.Mid(Token.Position + Token.Text.Len()).TrimStart();
+    return true;
 }
 
 bool IsEntryLine(const FString& Line)

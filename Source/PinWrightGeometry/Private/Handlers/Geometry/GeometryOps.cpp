@@ -73,14 +73,8 @@ bool PrepareHoleFillAttributes(UDynamicMesh* Mesh, const TCHAR* OpName, FOpResul
 
     // With no boundary edge there is no loop and therefore no new triangle for the engine to
     // decorate. Do not turn a closed-mesh no-op into an attribute edit.
-    bool bHasBoundaryEdge = false;
-    for (const int32 EdgeID : Mesh->GetMeshRef().BoundaryEdgeIndicesItr())
-    {
-        (void)EdgeID;
-        bHasBoundaryEdge = true;
-        break;
-    }
-    if (!bHasBoundaryEdge)
+    auto BoundaryEdges = Mesh->GetMeshRef().BoundaryEdgeIndicesItr();
+    if (!(BoundaryEdges.begin() != BoundaryEdges.end()))
     {
         return true;
     }
