@@ -7,9 +7,9 @@ tags: [engine-compat, version-guards, build, packaging, honesty, crash-guards]
 
 # Engine version support
 
-**UE 5.5 through 5.9, Win64 and Linux.** UE 5.9 support is built and tested against UE 5.9 Preview
-(launcher build 5.9.0-60738873) and will be retested when 5.9 ships final. UE 5.3 and 5.4 were
-dropped on 2026-12-07 (PinWright 1.2.0); 1.1.x is the last release that supports them.
+**UE 5.5 through 5.9, Win64 and Linux.** UE 5.9 support is tested on UE 5.9.0 (final). UE 5.3 and 5.4
+were dropped on 2026-12-07 (PinWright 1.2.0); v1.0.0 is the last release that supports UE 5.3 and
+5.4.
 
 Green end to end means: clean compile, full automation suite, stdio-connector unit tests on that
 version's bundled Python, and a clean Rocket packaging gate, measured by the `mcp-version-matrix`
@@ -421,7 +421,7 @@ either direction:
 | Surface | Says | Note |
 |---|---|---|
 | `AGENTS.md` (overview, *UE version compat*) | 5.5-5.9 | Links here. |
-| `README.md` (Requirements) | 5.5-5.9, Windows or Linux, 5.9 Preview footnote | Links here. The end-user-facing statement. |
+| `README.md` (Requirements) | 5.5-5.9, Windows or Linux, 5.9.0 (final) footnote | Links here. The end-user-facing statement. |
 | `CONTRIBUTING.md`, `docs/runtime-module.md`, `docs/wiki-src/{sequencer,animation.authoring,mcp-transport}.md` | 5.5-5.9 | Per-surface restatements of the range. |
 | `.github/ISSUE_TEMPLATE/{compatibility_report,bug_report}.yml` | 5.5-5.9; dropdown `5.5`…`5.8`, `5.9 (preview)` | Drop the "(preview)" label when 5.9 ships final. |
 | `.polyskill/skills/mcp-version-matrix/` | candidates `5.5`…`5.9` | The local verification loop; the version to test is an argument, so a narrowed claim means narrowing the candidate list. |

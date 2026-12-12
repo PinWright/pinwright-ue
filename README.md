@@ -50,15 +50,15 @@ An editor-only Unreal Engine plugin that speaks MCP (Model Context Protocol) on 
 
 ### Install it yourself
 
-1. **Get the plugin.** Download the prebuilt zip for your engine version from [Releases](https://github.com/PinWright/pinwright-ue/releases) (Windows), install [from Fab](https://www.fab.com/listings/d9caf916-e5cf-435e-ab0e-a74cb8dcb253) through the Epic Launcher, or clone this repository and build it (Windows and Linux). All three are the same code under MIT:
+1. **Get the plugin.** Clone the latest release tag into your project's `Plugins` directory (Windows and Linux; MIT):
 
    ```
-   git clone https://github.com/PinWright/pinwright-ue.git <Project>/Plugins/PinWright
+   git clone --depth 1 --branch <tag> https://github.com/PinWright/pinwright-ue.git <Project>/Plugins/PinWright
    ```
 
-   If you cloned it elsewhere, move the `PinWright` folder into your project's `Plugins` directory or the engine's.
+   `<tag>` is the newest release on the [Releases](https://github.com/PinWright/pinwright-ue/releases) page, for example `v1.2.0`; `git ls-remote --tags --sort=-v:refname https://github.com/PinWright/pinwright-ue.git` lists the tags newest first. Clone a tag, not `master`. If you cloned it elsewhere, move the `PinWright` folder into your project's `Plugins` directory.
 
-2. **Build and open.** Regenerate project files if your project is a C++ source checkout, build the editor target if Unreal asks for a rebuild, then open the editor and confirm the plugin under **Editor Preferences -> Plugins -> PinWright**.
+2. **Build and open.** Open the project. Unreal reports the PinWright modules as missing and asks whether to rebuild them; answer **Yes** and it compiles the plugin. That needs a C++ compiler, even for a Blueprint-only project (which needs no C++ class of its own): on Windows, Visual Studio 2022 or 2026, or the Build Tools for Visual Studio, with the **Desktop development with C++** workload. Linux engines bundle their compiler. A C++ project can build its editor target from the IDE instead. Then confirm the plugin under **Editor Preferences -> Plugins -> PinWright**.
 
 3. **Click Install for your agent.** The **PinWright Setup** screen opens on startup (**Tools -> PinWright Setup** reopens it). One click writes that agent's project-local MCP config with the endpoint and token already filled in, so there is no file to edit and no port to look up.
 
@@ -1967,7 +1967,7 @@ Not listed: internal plumbing namespaces, not intended for direct use - `pipelin
 
 ## Requirements
 
-Unreal Engine 5.5-5.9 editor build with C++ plugin support, on Windows or Linux. UE 5.9 support is built and tested against UE 5.9 Preview (launcher build 5.9.0-60738873) and will be retested when 5.9 ships final. Per-version notes and known engine-specific caveats are in [docs/engine-version-support.md](docs/engine-version-support.md). Shipping builds contain no PinWright code. Debug, DebugGame and Development builds (editor, `-game`, packaged) include the `PinWrightRuntime` module, which stays idle in a game unless the game is launched with `-PinWright` or `-PinWrightPort` (see [Games and several instances](#games-and-several-instances)); everything else is editor-only. PinWright enables the standard Epic engine plugins it integrates with (Niagara, ControlRig, GeometryScripting, PCG, Enhanced Input, GameplayAbilities and others; the full list is in `PinWright.uplugin`).
+Unreal Engine 5.5-5.9 editor build with C++ plugin support, on Windows or Linux. UE 5.9 support is tested on UE 5.9.0 (final). Per-version notes and known engine-specific caveats are in [docs/engine-version-support.md](docs/engine-version-support.md). Shipping builds contain no PinWright code. Debug, DebugGame and Development builds (editor, `-game`, packaged) include the `PinWrightRuntime` module, which stays idle in a game unless the game is launched with `-PinWright` or `-PinWrightPort` (see [Games and several instances](#games-and-several-instances)); everything else is editor-only. PinWright enables the standard Epic engine plugins it integrates with (Niagara, ControlRig, GeometryScripting, PCG, Enhanced Input, GameplayAbilities and others; the full list is in `PinWright.uplugin`).
 
 ## How it works
 

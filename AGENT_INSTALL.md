@@ -6,12 +6,7 @@ Steps for an AI coding assistant installing PinWright into an Unreal project and
 
 The plugin goes in `<project>/Plugins/PinWright` and the folder must be named exactly that. Replace an existing copy only while the editor is closed.
 
-Read `EngineAssociation` in the `.uproject`. A value like `"5.8"` means a launcher engine of that version. A GUID or a path means a source-built engine.
-
-| Project | Method |
-|---|---|
-| C++ project (has `Source/` and a `"Modules"` array in the `.uproject`), **or** Linux, **or** source-built engine | Clone the latest release tag, not `master` |
-| Blueprint-only project on Windows with a launcher engine | Download the prebuilt zip |
+Install from source: clone the latest release tag, never `master`. There is no prebuilt download.
 
 Find the latest release tag:
 
@@ -27,7 +22,7 @@ Clone that tag:
 git clone --depth 1 --branch <tag> https://github.com/PinWright/pinwright-ue.git <project>/Plugins/PinWright
 ```
 
-The zip is `PinWright-<version>-UE<major.minor>-Win64.zip` from the latest release, for example `PinWright-1.2.0-UE5.8-Win64.zip`. Extract its `PinWright/` folder into `<project>/Plugins/`.
+The editor compiles the plugin the first time it opens the project (step 3), so the machine needs a C++ compiler. A Blueprint-only project needs nothing more: no `Source/` folder, no C++ class and no IDE project files. On Windows the compiler is Visual Studio 2022 or 2026, or the Build Tools for Visual Studio, with the **Desktop development with C++** workload (MSVC plus a Windows SDK); the IDE itself is never opened. Check for it with `"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`; if that prints nothing, ask the user to install it before step 3. Linux engines bundle their own clang toolchain.
 
 ## 2. Connect
 
@@ -78,8 +73,8 @@ tool_timeout_sec = 300.0
 
 ## 3. Finish
 
-Tell the user to restart you, the assistant, so it loads the new MCP server, and then to open the project in the Unreal Editor. On a C++ project or a source install, the editor compiles the plugin the first time it opens and asks to rebuild modules; the user answers yes. Once the editor is running, the `call` tool works. Call `call()` to get the namespace index.
+Tell the user to restart you, the assistant, so it loads the new MCP server, and then to open the project in the Unreal Editor. The first time, the editor lists the PinWright modules as missing and asks whether to rebuild them; the user answers yes and the editor compiles the plugin, Blueprint-only projects included. If it then says the project could not be compiled, the compiler is missing or too old (see step 1). A C++ project can build its editor target from the IDE instead. Once the editor is running, the `call` tool works. Call `call()` to get the namespace index.
 
 ## 4. Update
 
-Repeat step 1 with the latest release tag or zip, replacing the old `Plugins/PinWright` copy while the editor is closed. If the paths have not changed, the step 2 config stays valid.
+Repeat step 1 with the latest release tag, replacing the old `Plugins/PinWright` copy while the editor is closed. If the paths have not changed, the step 2 config stays valid.
