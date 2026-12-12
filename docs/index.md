@@ -15,7 +15,7 @@ This index catalogs the public documentation for the PinWright plugin. The live 
 | [architecture](arch.md) | Plugin architecture: MCP transport, JSON-RPC 2.0 envelope, dispatcher, catalog/wiki, handlers, jobs, and state. |
 | [MCP transport](wiki-src/mcp-transport.md) | Maintainer-level transport reference: envelope, protocol methods, the single `call` tool and its three argument shapes, result wrapping. Agents should use their MCP client, not raw HTTP calls. |
 | [reflection-invocation](reflection-invocation.md) | Rules for invoking a UFunction via ProcessEvent — FProperty init/destroy lifecycle, CPF_OutParm classification, CDO refusal, any-UObject path resolution. |
-| [engine version support](engine-version-support.md) | The supported range (UE 5.5-5.9, 5.9 on the Preview), the per-symbol version guards with call sites and first-available versions, and the latent engine crash sites recorded with their reachability precondition. |
+| [engine version support](engine-version-support.md) | The supported range (UE 5.5-5.9), the per-symbol version guards with call sites and first-available versions, and the latent engine crash sites recorded with their reachability precondition. |
 
 End-user installation and security guidance now live in the plugin [README](../README.md).
 

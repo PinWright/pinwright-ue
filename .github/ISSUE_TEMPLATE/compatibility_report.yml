@@ -14,7 +14,7 @@ body:
         [bug report](https://github.com/PinWright/pinwright-ue/issues/new?template=bug_report.yml)
         form instead.
 
-        Supported engines are **UE 5.5 through 5.9, on Windows or Linux** (5.9 is tested against the UE 5.9 Preview until it ships final). Reports from outside that range are
+        Supported engines are **UE 5.5 through 5.9, on Windows or Linux**. Reports from outside that range are
         still worth filing — they tell us what to support next — but they are not defects against a
         supported configuration.
 
@@ -30,7 +30,7 @@ body:
         - "5.6"
         - "5.7"
         - "5.8"
-        - "5.9 (preview)"
+        - "5.9"
         - "Other — not listed (5.4 or older, 6.x, or a custom fork)"
     validations:
       required: true

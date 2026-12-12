@@ -9,7 +9,7 @@
                        "5.9"
                    ],
     "uePreviewVersions":  [
-                              "5.9"
+
                           ],
     "operations":  1319,
     "operationsRounded":  "1,300+",
@@ -357,7 +357,7 @@
                            "methods":  4
                        }
                    ],
-    "tests":  6071,
+    "tests":  6093,
     "testsRounded":  "6,000+",
     "clientsOneClick":  [
                             "Claude Code",

@@ -244,7 +244,7 @@ def main():
         fail('The UE version list must hold at least two versions, found %d.' % len(ue_versions))
     ue_range = ue_versions[0] + '-' + ue_versions[-1]
     # Versions built and tested against an engine Preview only; retest each when it ships final.
-    ue_preview_versions = ['5.9']
+    ue_preview_versions = []
     if not set(ue_preview_versions) <= set(ue_versions):
         fail('ue_preview_versions %s must be a subset of ue_versions %s.' % (ue_preview_versions, ue_versions))
     preview_note = ''.join(

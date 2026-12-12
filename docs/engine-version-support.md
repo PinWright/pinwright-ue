@@ -1,6 +1,6 @@
 ---
 type: reference
-summary: "The supported engine range (UE 5.5-5.9, Win64 and Linux; 5.9 on the Preview), the per-symbol version guards that hold it together with call sites, first-available engine version and older-engine substitute, and the engine crash sites and deprecation traps found on the way."
+summary: "The supported engine range (UE 5.5-5.9, Win64 and Linux), the per-symbol version guards that hold it together with call sites, first-available engine version and older-engine substitute, and the engine crash sites and deprecation traps found on the way."
 date: 2026-09-16
 tags: [engine-compat, version-guards, build, packaging, honesty, crash-guards]
 ---
@@ -423,9 +423,9 @@ either direction:
 | `AGENTS.md` (overview, *UE version compat*) | 5.5-5.9 | Links here. |
 | `README.md` (Requirements) | 5.5-5.9, Windows or Linux, 5.9.0 (final) footnote | Links here. The end-user-facing statement. |
 | `CONTRIBUTING.md`, `docs/runtime-module.md`, `docs/wiki-src/{sequencer,animation.authoring,mcp-transport}.md` | 5.5-5.9 | Per-surface restatements of the range. |
-| `.github/ISSUE_TEMPLATE/{compatibility_report,bug_report}.yml` | 5.5-5.9; dropdown `5.5`…`5.8`, `5.9 (preview)` | Drop the "(preview)" label when 5.9 ships final. |
+| `.github/ISSUE_TEMPLATE/{compatibility_report,bug_report}.yml` | 5.5-5.9; dropdown `5.5`…`5.9` | One entry per supported version. |
 | `.polyskill/skills/mcp-version-matrix/` | candidates `5.5`…`5.9` | The local verification loop; the version to test is an argument, so a narrowed claim means narrowing the candidate list. |
-| `product-facts.json` (`ueRange`, `ueVersions`, `uePreviewVersions`) | `5.5-5.9`, preview `5.9` | **Generated** by `scripts/gen_product_facts.py` from the `ue_versions` and `ue_preview_versions` lists in that script (the preview list also writes the footnote into `dist/fab-listing.md`; empty it when 5.9 ships final) — editing the JSON alone is discarded. Changing the advertised range therefore means changing that list. |
+| `product-facts.json` (`ueRange`, `ueVersions`, `uePreviewVersions`) | `5.5-5.9`, no preview versions | **Generated** by `scripts/gen_product_facts.py` from the `ue_versions` and `ue_preview_versions` lists in that script (a version in the preview list gets a footnote in `dist/fab-listing.md`; empty it once that version ships final) — editing the JSON alone is discarded. Changing the advertised range therefore means changing that list. |
 | `PinWright.uplugin` | — | Carries **no** `EngineVersion` key, so it advertises nothing and needs no edit. |
 | `docs/arch.md` (diagram, file table) | "UE 5.5-5.9 compat" | Describes what `Misc/EngineVersionComparison.h` is for, not a support claim. |
 | `AGENTS.md` (Architecture → transport) | `SocketHttpServer` is "uniform across UE 5.5-5.9" | True of that file: it needs no guards on any supported version. A claim about one implementation, not about the plugin; left alone. |
