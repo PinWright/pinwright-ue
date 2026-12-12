@@ -1283,6 +1283,8 @@ TArray<FPwModelOpSpec> BuildOpTable()
             TEXT("Keep `spacing=` copies that land on the path's first or last point. false drops them - pickets between two posts. No effect on a closed path. Requires spacing.")),
         MakeParam(TEXT("closed"), EPwModelParamType::Bool, TEXT("false"),
             TEXT("Space the copies round a closed loop: the path runs on from its last point back to its first (a repeated last point is dropped), and no copy is doubled at the seam. Requires spacing.")),
+        MakeParam(TEXT("upright"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("Every copy keeps world up and only turns (yaws) to the path's plan direction: posts and pickets stay plumb where the path climbs. Default false: copies pitch with the path.")),
     }));
 
     // ---- Path-driven -------------------------------------------------------------
@@ -1322,6 +1324,8 @@ TArray<FPwModelOpSpec> BuildOpTable()
             TEXT("Sweep the path as a closed LOOP: the ring wraps from the last frame back to the first and shares the seam vertices, so the result is one watertight tube with no caps (`cap` is ignored). A last frame repeating the first is dropped. Needs at least 3 distinct frames, else it warns and sweeps open. Works with uv_world: V runs on to the full circumference in metres at the seam. Default false keeps the open sweep.")),
         MakeParam(TEXT("uv_world"), EPwModelParamType::Bool, TEXT("false"),
             TEXT("World-scaled UVs: U = metres around the profile, V = metres of arc length from the first path frame (caps: 1 UV per metre), so a material can repeat something every N metres ALONG the path - coping block seams, lane markings. Default false keeps the engine's normalised UVs (V runs 1 at the first frame to 0 at the last whatever the length), so existing models are unchanged.")),
+        MakeParam(TEXT("upright"), EPwModelParamType::Bool, TEXT("false"),
+            TEXT("Every frame keeps world up and only turns (yaws) to the path's plan direction, so the profile stays in a vertical plane where the path climbs: a wall on a grade keeps plumb faces and its top follows the path's height. Default false: the section tilts with the path.")),
     });
     Sweep.Params.Append(SamplingParams());
     AcceptMaterialSlot(Sweep);

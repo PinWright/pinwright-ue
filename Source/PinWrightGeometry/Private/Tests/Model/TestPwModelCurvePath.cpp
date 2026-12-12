@@ -408,3 +408,77 @@ bool FPwModelCurveRefusalsTest::RunTest(const FString& Parameters)
     }
     return true;
 }
+
+// ============================================================================
+// upright=true: copies and sweep sections keep world up on a climbing path
+// ============================================================================
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPwModelCurveUprightTest,
+    "PinWright.Model.CurvePath.UprightKeepsPostsPlumbAndSectionsVertical",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+
+bool FPwModelCurveUprightTest::RunTest(const FString& Parameters)
+{
+    // A straight run climbing 500 over 1000 (26.6 deg); posts 4 x 4 x 200 standing on their origin.
+    const TCHAR* const Climb = TEXT("[(0, 0, 0, 0), (1000, 0, 500, 0)]");
+    auto Posts = [Climb](const TCHAR* Extra)
+    {
+        return CurvePathTest_Validate(FString::Printf(
+            TEXT("pwmodel 0\npart posts {\n    box size=(4, 4, 200) at=(0, 0, 100)\n    array_along_path curve=%s spacing=500 spacing_mode=fit %s\n}\n"),
+            Climb, Extra), /*bKeepMesh=*/true);
+    };
+    // The widest copy along X: 4 when plumb, 4 cos a + 200 sin a = 93 when it pitches with the grade.
+    auto WidestX = [](const FPwModelCompileResult& Result)
+    {
+        UE::Geometry::FMeshConnectedComponents Components(Result.Mesh.Get());
+        Components.FindConnectedTriangles();
+        double Widest = 0.0;
+        for (int32 C = 0; C < Components.Num(); ++C)
+        {
+            double X0 = TNumericLimits<double>::Max(), X1 = -TNumericLimits<double>::Max();
+            for (const int32 Tid : Components[C].Indices)
+            {
+                FVector A, B, D;
+                Result.Mesh->GetTriVertices(Tid, A, B, D);
+                X0 = FMath::Min3(X0, A.X, FMath::Min(B.X, D.X));
+                X1 = FMath::Max3(X1, A.X, FMath::Max(B.X, D.X));
+            }
+            Widest = FMath::Max(Widest, X1 - X0);
+        }
+        return Widest;
+    };
+    const FPwModelCompileResult Pitched = Posts(TEXT("")), Upright = Posts(TEXT("upright=true"));
+    if (!TestTrue(*FString::Printf(TEXT("both arrays compile. %s / %s"), *CurvePathTest_Describe(Pitched), *CurvePathTest_Describe(Upright)),
+            Pitched.bSuccess && Upright.bSuccess && Pitched.Mesh.IsValid() && Upright.Mesh.IsValid()))
+    {
+        return false;
+    }
+    TestTrue(*FString::Printf(TEXT("default: the copies pitch with the climb (widest %g)"), WidestX(Pitched)), WidestX(Pitched) > 50.0);
+    TestNearlyEqual(TEXT("upright: every copy is plumb, 4 wide along X"), WidestX(Upright), 4.0, 0.01);
+
+    // A section 20 wide and 100 tall swept up the same climb: upright, its start face lies in the plane x = 0.
+    auto Wall = [Climb](const TCHAR* Extra)
+    {
+        return CurvePathTest_Validate(FString::Printf(
+            TEXT("pwmodel 0\npart wall {\n    procedural_mesh\n    sweep curve=%s profile=[(10, 0), (10, 100), (-10, 100), (-10, 0)] %s\n}\n"),
+            Climb, Extra), /*bKeepMesh=*/true);
+    };
+    auto MinX = [](const FPwModelCompileResult& Result)
+    {
+        double X0 = TNumericLimits<double>::Max();
+        for (const int32 Vid : Result.Mesh->VertexIndicesItr())
+        {
+            X0 = FMath::Min(X0, Result.Mesh->GetVertex(Vid).X);
+        }
+        return X0;
+    };
+    const FPwModelCompileResult Tilted = Wall(TEXT("")), Plumb = Wall(TEXT("upright=true"));
+    if (!TestTrue(*FString::Printf(TEXT("both sweeps compile. %s / %s"), *CurvePathTest_Describe(Tilted), *CurvePathTest_Describe(Plumb)),
+            Tilted.bSuccess && Plumb.bSuccess && Tilted.Mesh.IsValid() && Plumb.Mesh.IsValid()))
+    {
+        return false;
+    }
+    TestTrue(*FString::Printf(TEXT("default: the start section leans back with the climb (min x %g)"), MinX(Tilted)), MinX(Tilted) < -40.0);
+    TestNearlyEqual(TEXT("upright: the start section is vertical, in the plane x = 0"), MinX(Plumb), 0.0, 0.01);
+    return true;
+}

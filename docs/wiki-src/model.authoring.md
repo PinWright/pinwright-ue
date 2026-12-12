@@ -400,6 +400,7 @@ part rail {
     ```
 
     Posts, pickets and rails each go in their own part; the full example and the rules are in `docs/pwmodel-format.md`, section "Curves and spaced placement".
+- **`upright=true` keeps posts and wall sections vertical on a grade.** Use it with `array_along_path` or `sweep` along a sloping `curve=` or `path=`. Each frame keeps its position and yaw. Sweep twist applies afterward.
 
 `sweep` with no `path=` falls back to a vertical sweep through the mesh's own bounding box. That fallback used to be flat for the reason above — its own frames pointed across the path rather than along it — and now encloses volume at the same triangle count. A `path=` that is present but shorter than 2 frames is an error rather than a silent fall back to that shape, and `extrude_along_spline` requires `path=` (or `curve=`) outright — it has no fallback and produces nothing without one.
 

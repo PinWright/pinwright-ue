@@ -507,6 +507,33 @@ GeometryOps::FOpResult SampleCurve(const TMap<FString, FPwValue>& Params, bool b
     return GeometryOps::FOpResult::Ok();
 }
 
+// `upright=true` on array_along_path and sweep: every frame keeps world up and only yaws to its plan direction (its +X
+// with the climb removed), so fence posts and pickets stay plumb and a swept wall's section stays vertical on a grade.
+// A frame whose +X is vertical has no plan direction and takes the previous frame's yaw (the next one's at the start).
+void MakeFramesUpright(TArray<FTransform>& Frames)
+{
+    TArray<double> Yaw;
+    Yaw.Init(TNumericLimits<double>::Max(), Frames.Num());
+    for (int32 I = 0; I < Frames.Num(); ++I)
+    {
+        const FVector X = Frames[I].GetRotation().GetAxisX();
+        if (FVector2D(X.X, X.Y).SizeSquared() > 1.0e-12)
+        {
+            Yaw[I] = FMath::RadiansToDegrees(FMath::Atan2(X.Y, X.X));
+        }
+    }
+    double Last = 0.0;
+    for (int32 I = Frames.Num() - 1; I >= 0; --I)   // a vertical start takes the first defined yaw after it
+    {
+        Last = Yaw[I] != TNumericLimits<double>::Max() ? Yaw[I] : Last;
+    }
+    for (int32 I = 0; I < Frames.Num(); ++I)
+    {
+        Last = Yaw[I] != TNumericLimits<double>::Max() ? Yaw[I] : Last;
+        Frames[I].SetRotation(FRotator(0.0, Last, 0.0).Quaternion());
+    }
+}
+
 // `array_along_path spacing=`: one copy every `spacing` uu of arc length along `curve=` (exact
 // arcs) or `path=` (straight runs between the frames, rotations slerped). Bounded at
 // MaxAuthoredPathFrames copies rather than the 1..100 of an explicit frame list; the array's
@@ -3408,6 +3435,10 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
             }
             Params.Frames = GetFrameList(P, TEXT("path"));
         }
+        if (GetBool(P, TEXT("upright"), false))
+        {
+            MakeFramesUpright(Params.Frames);
+        }
         OutResult = GeometryOps::ArrayAlongPath(Mesh, Params);
         return true;
     }
@@ -3461,6 +3492,10 @@ bool FCompiler::DispatchModifier(const FPwOp& Op, UDynamicMesh* Mesh, GeometryOp
             {
                 return true;
             }
+        }
+        if (GetBool(P, TEXT("upright"), false))
+        {
+            MakeFramesUpright(Path.Samples);
         }
 
         GeometryOps::FSweepOutputs Outputs;

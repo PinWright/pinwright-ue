@@ -724,6 +724,14 @@ array's triangle budget applies. `spacing_mode=`:
 and no copy is doubled at the seam. `curve=` on `array_along_path` requires `spacing=`, and
 `closed`, `spacing_mode` and `ends` without `spacing=` are refused rather than ignored.
 
+**`upright=true`** on `array_along_path` and `sweep` keeps posts plumb and wall sections vertical
+on a grade. It keeps each frame's position and yaw, aligning local +Z with world +Z before any
+sweep twist. On `curve=` the yaw follows the tangent in plan. On `path=` it follows the supplied
+frame's +X projected onto the ground. If +X points straight up or down, the frame uses the
+previous yaw, the first available yaw at the start, or zero if none is available. Leave the
+option off for rails that should pitch with the slope. It has no effect on the default vertical
+sweep without a path or curve.
+
 ```
 # A curved fence run: posts every 2.44 m on both ends, pickets every 11.5 cm between, two rails.
 part posts {

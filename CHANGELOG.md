@@ -23,6 +23,8 @@
   `cradle lip_off= foot=surface mound_cap= mound_all= end_deg= inner=shell bowl_flat= mouth_*=`; `wall toe= depth=`
   on radius runs and `wall end_cut=` on banks; `carve trans_h= run_feet= rim_depth= rim_depth_ref…` (the depth eases between control points by smoothstep); `toe` takes the nearer run for a toe point in a sliver within 2 units of two select polygons, and a `flat=true` toe's `end=` hands it over to the neighbouring rise; `fillet=r` on `raise`, `cone` and `cradle` (a rolling-ball fillet of radius r into the floor so far: a closing restricted to the pair, so crests get no spike and a cradle's fillet sweeps into its shell); `wall rim… knee…`; raise `foot=below`; `lift z… { … }` in a carve (raises the walls' rim, not the deck); `level z… with=max|min
   { … }` joins a second shaped surface to a floor or top (nested for max/min trees). Cone `foot_d=` / `foot_d_by_height=` (an S hump whose foot lands on a given toe circle at any floor depth) raise `z_along=` (crest height by distance along the path), raise `late=true` (a roller applied after a cradle's mound, before its bowl and mouth carves) and raise `mask=` (no effect outside an outline).
+- Added: `upright=true` on `array_along_path` and `sweep`: frames keep world up and only yaw to the path's plan
+  direction, so posts and pickets stay plumb and a swept wall keeps vertical faces on a climbing path.
 - Fixed: `sdf reduce=` no longer leaves a fold (two neighbouring triangles turned back onto each other in
   one plane). Its crossing check skipped the pair as neighbours, and a later `filter_outline` cut then
   separated them into a self-intersection.
