@@ -2,10 +2,10 @@
 
 ## 1.2.0
 
-- Added: UE 5.9 support. It is built and tested against UE 5.9 Preview (launcher build
-  5.9.0-60738873) and will be retested when 5.9 ships final.
+- Added: UE 5.9 support, built and tested on UE 5.9.0 (the final release).
 - Removed: UE 5.3 and 5.4 support; the supported range is now UE 5.5-5.9. Both engines are over
-  two years old and see little current use. 1.1.x remains the last release for UE 5.3 and 5.4.
+  two years old and see little current use. v1.0.0 remains the last release that supports UE 5.3
+  and 5.4.
 - Added: `sdf` floor and wall vocabulary, enough to express a skatepark generator's concrete as
   data. Inside a `carve` or `prism` block: `flat ... radius_top=` (S-curve steps), `raise` (banked
   mesas and spines, filleted banks, rollers; `foot=floor` stands them on the floor after the flats)

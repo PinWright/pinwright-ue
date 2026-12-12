@@ -5,7 +5,7 @@ below assumes one.
 
 ## Get it building
 
-1. Clone into a host project's `Plugins/` directory (UE 5.5-5.9, Windows or Linux; 5.9 is tested against the UE 5.9 Preview until it ships final):
+1. Clone into a host project's `Plugins/` directory (UE 5.5-5.9, Windows or Linux; 5.9 is tested on UE 5.9.0 (final)):
 
    ```
    git clone https://github.com/PinWright/pinwright-ue.git <Project>/Plugins/PinWright
