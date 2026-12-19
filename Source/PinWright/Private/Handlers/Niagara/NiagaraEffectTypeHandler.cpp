@@ -265,7 +265,7 @@ REGISTER_RPC_HANDLER("niagara.create_effect_type", "niagara",
             }
             static const TSet<FString> Known = {TEXT("quality"), TEXT("maxDistance"), TEXT("maxInstances"),
                 TEXT("maxSystemInstances"), TEXT("maxTimeWithoutRender"), TEXT("maxTimeOutsideViewFrustum"), TEXT("spawnCountScale")};
-            for (const TPair<FString, TSharedPtr<FJsonValue>>& Field : Row->Values)
+            for (const TPair<FString, TSharedPtr<FJsonValue>> Field : Row->Values)
             {
                 if (!Known.Contains(Field.Key))
                 {

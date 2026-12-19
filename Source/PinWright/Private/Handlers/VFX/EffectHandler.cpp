@@ -1873,7 +1873,7 @@ REGISTER_RPC_HANDLER_TICK_UNSAFE("effect.capture_sheet", "effect",
 
     // ---- tile payload shared by every tile ----
     TSharedPtr<FJsonObject> TileTemplate = MakeShared<FJsonObject>();
-    for (const TPair<FString, TSharedPtr<FJsonValue>>& Field : Payload->Values)
+    for (const TPair<FString, TSharedPtr<FJsonValue>> Field : Payload->Values)
     {
         static const TSet<FString> SheetOnly = {TEXT("systemName"), TEXT("actorName"), TEXT("systemPath"),
             TEXT("spawnLocation"), TEXT("times"), TEXT("duration"), TEXT("labels"), TEXT("columns"),
