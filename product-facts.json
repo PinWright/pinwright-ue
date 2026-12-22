@@ -1,5 +1,5 @@
 {
-    "version":  "1.2.0",
+    "version":  "1.3.0",
     "ueRange":  "5.5-5.9",
     "ueVersions":  [
                        "5.5",
@@ -11,9 +11,9 @@
     "uePreviewVersions":  [
 
                           ],
-    "operations":  1319,
+    "operations":  1327,
     "operationsRounded":  "1,300+",
-    "namespaceCount":  68,
+    "namespaceCount":  69,
     "namespacesRounded":  "60+",
     "namespaces":  [
                        {
@@ -99,7 +99,7 @@
                        {
                            "slug":  "effect",
                            "tier":  "core",
-                           "methods":  10
+                           "methods":  12
                        },
                        {
                            "slug":  "environment",
@@ -214,7 +214,7 @@
                        {
                            "slug":  "niagara",
                            "tier":  "core",
-                           "methods":  59
+                           "methods":  61
                        },
                        {
                            "slug":  "object",
@@ -324,7 +324,12 @@
                        {
                            "slug":  "texture",
                            "tier":  "core",
-                           "methods":  28
+                           "methods":  29
+                       },
+                       {
+                           "slug":  "toolset",
+                           "tier":  "core",
+                           "methods":  3
                        },
                        {
                            "slug":  "ui",
@@ -357,8 +362,8 @@
                            "methods":  4
                        }
                    ],
-    "tests":  6093,
-    "testsRounded":  "6,000+",
+    "tests":  6104,
+    "testsRounded":  "6,100+",
     "clientsOneClick":  [
                             "Claude Code",
                             "Codex CLI",
