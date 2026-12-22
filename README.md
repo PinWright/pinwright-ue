@@ -56,7 +56,7 @@ An editor-only Unreal Engine plugin that speaks MCP (Model Context Protocol) on 
    git clone --depth 1 --branch <tag> https://github.com/PinWright/pinwright-ue.git <Project>/Plugins/PinWright
    ```
 
-   `<tag>` is the newest release on the [Releases](https://github.com/PinWright/pinwright-ue/releases) page, for example `v1.2.0`; `git ls-remote --tags --sort=-v:refname https://github.com/PinWright/pinwright-ue.git` lists the tags newest first. Clone a tag, not `master`. If you cloned it elsewhere, move the `PinWright` folder into your project's `Plugins` directory.
+   `<tag>` is the newest release on the [Releases](https://github.com/PinWright/pinwright-ue/releases) page, for example `v1.3.0`; `git ls-remote --tags --sort=-v:refname https://github.com/PinWright/pinwright-ue.git` lists the tags newest first. Clone a tag, not `master`. If you cloned it elsewhere, move the `PinWright` folder into your project's `Plugins` directory.
 
 2. **Build and open.** Open the project. Unreal reports the PinWright modules as missing and asks whether to rebuild them; answer **Yes** and it compiles the plugin. That needs a C++ compiler, even for a Blueprint-only project (which needs no C++ class of its own): on Windows, Visual Studio 2022 or 2026, or the Build Tools for Visual Studio, with the **Desktop development with C++** workload. Linux engines bundle their compiler. A C++ project can build its editor target from the IDE instead. Then confirm the plugin under **Editor Preferences -> Plugins -> PinWright**.
 
