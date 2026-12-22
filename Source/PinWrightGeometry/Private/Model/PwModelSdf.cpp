@@ -9,6 +9,7 @@
 #include "Dom/JsonObject.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/EngineVersionComparison.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
@@ -3451,6 +3452,89 @@ public:
     }
 };
 
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+// UE 5.8 added TMeshSimplification::RegularizeWeight. This is its Position method for older engines:
+// every vertex quadric also penalizes distance from the vertex, by RegularizeWeight times the area
+// of its triangles. The engine keeps the added term while neighbouring triangles change, and
+// rebuilds the kept vertex's quadric without it after each collapse, so it is added back there.
+class FPositionRegularizedSimplification final : public FQEMSimplification
+{
+public:
+    double RegularizeWeight = 0.0;
+
+    explicit FPositionRegularizedSimplification(FDynamicMesh3* InMesh) : FQEMSimplification(InMesh) {}
+
+protected:
+    virtual void InitializeVertexQuadrics() override
+    {
+        FQEMSimplification::InitializeVertexQuadrics();
+        for (const int32 Vid : Mesh->VertexIndicesItr())
+        {
+            vertQuadrics[Vid].Add(PositionQuadric(Vid));
+        }
+    }
+
+    virtual void UpdateNeighborhood(const FDynamicMesh3::FEdgeCollapseInfo& CollapseInfo) override
+    {
+        FQEMSimplification::UpdateNeighborhood(CollapseInfo);
+        const int32 Kept = CollapseInfo.KeptVertex;
+        const FQuadricErrord Regularizer = PositionQuadric(Kept);
+        vertQuadrics[Kept].Add(Regularizer);
+        // An edge quadric is the sum of its vertex quadrics, so only the kept vertex's edges change.
+        for (const int32 E : Mesh->VtxEdgesItr(Kept))
+        {
+            QEdge& Edge = EdgeQuadrics[E];
+            Edge.q.Add(Regularizer);
+            const FIndex2i EdgeV = Mesh->GetEdgeV(E);
+            // An edge at the boundary collapses to a point that does not depend on the quadric.
+            if (!IsBoundaryVertex(EdgeV.A) && !IsBoundaryVertex(EdgeV.B))
+            {
+                Edge.collapse_pt = MinimalPoint(Edge.q, Mesh->GetVertex(EdgeV.A), Mesh->GetVertex(EdgeV.B));
+            }
+            EdgeQueue.Update(E, float(Edge.q.Evaluate(Edge.collapse_pt)));
+        }
+    }
+
+private:
+    FQuadricErrord PositionQuadric(int32 Vid) const
+    {
+        double Weight = 0.0;
+        for (const int32 Tid : Mesh->VtxTrianglesItr(Vid))
+        {
+            Weight += triAreas[Tid];
+        }
+        Weight *= RegularizeWeight;
+        const FVector3d P = Mesh->GetVertex(Vid);
+        FQuadricErrord Q;
+        Q.Axx = Q.Ayy = Q.Azz = Weight;
+        Q.bx = -P.X * Weight;
+        Q.by = -P.Y * Weight;
+        Q.bz = -P.Z * Weight;
+        Q.c = P.Dot(P) * Weight;
+        return Q;
+    }
+
+    // TMeshSimplification::OptimalPoint for an interior edge; the engine does not export it.
+    static FVector3d MinimalPoint(const FQuadricErrord& Q, const FVector3d& A, const FVector3d& B)
+    {
+        FVector3d Best = FVector3d::ZeroVector;
+        if (Q.OptimalPoint(Best))
+        {
+            return Best;
+        }
+        Best = A;
+        for (const FVector3d& P : { B, 0.5 * (A + B) })
+        {
+            if (Q.Evaluate(P) < Q.Evaluate(Best))
+            {
+                Best = P;
+            }
+        }
+        return Best;
+    }
+};
+#endif
+
 // One QEM pass: boundary edges and Pinned vertices fixed, no collapse moving the surface more than
 // the target's tolerance from the sampled surface.
 void SimplifyPass(FDynamicMesh3& Mesh, FLatticeProjection& Target, int32 TargetCount, const TFunctionRef<bool(int32)> IsPinned)
@@ -3470,7 +3554,11 @@ void SimplifyPass(FDynamicMesh3& Mesh, FLatticeProjection& Target, int32 TargetC
             Constraints.SetOrUpdateVertexConstraint(Vid, FVertexConstraint::FullyConstrained());
         }
     }
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+    FPositionRegularizedSimplification Simplifier(&Mesh);
+#else
     FQEMSimplification Simplifier(&Mesh);
+#endif
     Simplifier.SetExternalConstraints(MoveTemp(Constraints));
     Simplifier.SetProjectionTarget(&Target);
     Simplifier.GeometricErrorConstraint = FQEMSimplification::EGeometricErrorCriteria::PredictedPointToProjectionTarget;
@@ -3486,14 +3574,21 @@ void SimplifyPass(FDynamicMesh3& Mesh, FLatticeProjection& Target, int32 TargetC
     // a tilted plane took minutes). A small pull towards the edge midpoint makes short edges go
     // first, which keeps flat ground even and the pass near-linear.
     Simplifier.RegularizeWeight = 0.01;
+#if !UE_VERSION_OLDER_THAN(5, 8, 0)
     Simplifier.RegularizeMethod = ERegularizeSimplificationMethod::Position;
+#endif
     Simplifier.SimplifyToTriangleCount(FMath::Max(1, TargetCount));
 }
 
 // Smallest angle of a triangle, in radians.
 double MinAngle(const FVector3d& A, const FVector3d& B, const FVector3d& C)
 {
+#if UE_VERSION_OLDER_THAN(5, 8, 0)
+    const FVector3d AB = Normalized(B - A), BC = Normalized(C - B), AC = Normalized(C - A);
+    return FMath::Min3(AngleR(AB, AC), AngleR(-AB, BC), AngleR(AC, BC));
+#else
     return VectorUtil::TriangleInternalAngles(A, B, C).GetMin();
+#endif
 }
 
 // Edge flips on the simplified mesh. Every collapse on a plane is free to QEM, so flat ground ends
