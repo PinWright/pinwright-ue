@@ -269,7 +269,7 @@ namespace PinWrightEffectDiagnose
         Rotation->SetNumberField(TEXT("yaw"), CameraRotation.Yaw);
         Rotation->SetNumberField(TEXT("roll"), CameraRotation.Roll);
         Camera->SetObjectField(TEXT("rotation"), Rotation);
-        Camera->SetStringField(TEXT("projection"), Client->IsPerspective() ? TEXT("perspective") : TEXT("orthographic"));
+        Camera->SetStringField(TEXT("projectionMode"), Client->IsPerspective() ? TEXT("perspective") : TEXT("orthographic"));
         OutDistance = ToCenter.Size();
         bOutDistanceMeasured = true;
         Camera->SetNumberField(TEXT("distanceToCenter"), OutDistance);

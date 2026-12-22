@@ -388,7 +388,7 @@ REGISTER_RPC_HANDLER("niagara.set_effect_type", "niagara",
     "Assign a UNiagaraEffectType to a Niagara system (or clear it), save the system, and read the assignment back.",
     RPC_PARAMS(
         RPC_PARAM_REQ("systemPath", "path", "NiagaraSystem asset"),
-        RPC_PARAM_REQ("effectTypePath", "string", "NiagaraEffectType asset, or \"none\" to clear"),
+        RPC_PARAM_REQ("effectTypePath", "path", "NiagaraEffectType asset, or \"none\" to clear"),
         RPC_PARAM_DEF("save", "boolean", "Save the system to disk", "true")
     ))
 {
