@@ -20,6 +20,7 @@
 #include "Utils/PieState.h"
 
 #include "Animation/AnimSequence.h"
+#include "Animation/AnimSequenceHelpers.h"
 #include "Animation/AnimData/IAnimationDataModel.h"
 #include "Animation/Skeleton.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -318,14 +319,19 @@ REGISTER_RPC_HANDLER("animation.retarget_animations", "animation",
     // RunRetarget duplicates every clip (the duplicate starts compressing at once) and then calls
     // SetSkeleton on it, which before 5.8 deadlocks the game thread while that compression is in
     // flight (measured on 5.6: UAnimSequence::TryCancelAsyncTasks never returned). Drain it as
-    // each duplicate registers, which happens between the two steps.
+    // each duplicate registers, which happens between the two steps, then block new requests on
+    // that duplicate until the export returns: RetargetAssets closes a controller bracket right
+    // before SetSkeleton, and closing it starts another compression.
     IAssetRegistry& CreatedRegistry =
         FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
-    const FDelegateHandle DrainOnCreate = CreatedRegistry.OnInMemoryAssetCreated().AddLambda([](UObject* Asset)
+    using FCompressionGuard = UE::Anim::Compression::FScopedCompressionGuard;
+    TArray<TPair<TWeakObjectPtr<UAnimSequence>, TUniquePtr<FCompressionGuard>>> CompressionGuards;
+    const FDelegateHandle DrainOnCreate = CreatedRegistry.OnInMemoryAssetCreated().AddLambda([&CompressionGuards](UObject* Asset)
     {
-        if (Cast<UAnimSequence>(Asset))
+        if (UAnimSequence* Sequence = Cast<UAnimSequence>(Asset))
         {
             AnimSequenceCreate_DrainCompilation();
+            CompressionGuards.Emplace(Sequence, MakeUnique<FCompressionGuard>(Sequence));
         }
     });
 #endif
@@ -335,7 +341,20 @@ REGISTER_RPC_HANDLER("animation.retarget_animations", "animation",
     BatchOperation->RemoveFromRoot();
 #if UE_VERSION_OLDER_THAN(5, 8, 0)
     CreatedRegistry.OnInMemoryAssetCreated().Remove(DrainOnCreate);
-    // The outputs recompress after conversion; the delete or save below would wait on that.
+    for (TPair<TWeakObjectPtr<UAnimSequence>, TUniquePtr<FCompressionGuard>>& Entry : CompressionGuards)
+    {
+        UAnimSequence* Sequence = Entry.Key.Get();
+        if (!Sequence)
+        {
+            // Cancelling the export deletes its outputs, and the guard's destructor writes to the
+            // sequence, so abandon the guard instead of running it.
+            (void)Entry.Value.Release();
+            continue;
+        }
+        Entry.Value.Reset();
+        Sequence->BeginCacheDerivedDataForCurrentPlatform();
+    }
+    // The outputs compress here, after conversion; the delete or save below would wait on that.
     AnimSequenceCreate_DrainCompilation();
 #endif
 
