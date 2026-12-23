@@ -34,6 +34,7 @@
 #include "Dom/JsonObject.h"
 #include "Tests/TestUtils.h"
 #include "Tests/TestSkipReporting.h"
+#include "Tests/Material/ScopedSkipShaderCompilation.h"
 #include "Handlers/Material/MaterialCompileErrorCollector.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "Materials/Material.h"
@@ -41,39 +42,6 @@
 #include "Misc/PackageName.h"
 #include "ShaderCompiler.h"
 #include "UObject/Package.h"
-
-namespace
-{
-    // Restores the engine's shader-compilation switch on every exit path, including an early
-    // return from a failed assertion. Leaving it set would silently disable shader compilation
-    // for every test that runs after this one in the same editor.
-    struct FScopedSkipShaderCompilation
-    {
-        bool bPreviouslySkipped = false;
-
-        FScopedSkipShaderCompilation()
-        {
-            if (GShaderCompilingManager)
-            {
-                bPreviouslySkipped = GShaderCompilingManager->IsShaderCompilationSkipped();
-                GShaderCompilingManager->SkipShaderCompilation(true);
-            }
-        }
-
-        ~FScopedSkipShaderCompilation()
-        {
-            if (GShaderCompilingManager)
-            {
-                GShaderCompilingManager->SkipShaderCompilation(bPreviouslySkipped);
-            }
-        }
-
-        bool IsActive() const
-        {
-            return GShaderCompilingManager && GShaderCompilingManager->IsShaderCompilationSkipped();
-        }
-    };
-}
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCompileMaterialOutcomeHonestyTest,
     "PinWright.material.authoring.compile_material.DoesNotClaimSuccessWhenNoCompileLanded",
@@ -91,7 +59,7 @@ bool FCompileMaterialOutcomeHonestyTest::RunTest(const FString& Parameters)
 
     // Set BEFORE the material exists, so no shader map is ever produced for it - not by the
     // creation PostEditChange and not by the handler's own CacheShaders.
-    FScopedSkipShaderCompilation SkipGuard;
+    PinWrightMaterialTests::FScopedSkipShaderCompilation SkipGuard;
     if (!SkipGuard.IsActive())
     {
         PinWrightTestSkip::SkipAssertions(*this, TEXT("shader-compilation-not-skippable"),

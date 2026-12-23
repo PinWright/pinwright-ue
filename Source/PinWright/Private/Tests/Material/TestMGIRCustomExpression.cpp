@@ -11,6 +11,7 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Tests/IrCore/IrTestFixture.h"
+#include "Tests/Material/ScopedSkipShaderCompilation.h"
 #include "UObject/Package.h"
 
 // B-mgir-custom-node-inputs-and-newlines-lost. Two defects met in one node: MGIR never
@@ -396,6 +397,12 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FMGIRCustomStructArrayPropertiesTest,
 
 bool FMGIRCustomStructArrayPropertiesTest::RunTest(const FString& Parameters)
 {
+    // The include path below names no file, so every shader job would fail in preprocessing. UE 5.6
+    // never unlinks such a job from FShaderJobCache::PendingSubmitJobTaskJobs (5.7 does), and the
+    // freed job hangs the next material edit in FShaderCompilingManager::CancelCompilation. Only
+    // the graph and its text are under test, so compile no shaders.
+    PinWrightMaterialTests::FScopedSkipShaderCompilation SkipShaders;
+
     IrTest::FScratchAsset SourceScratch(TEXT("M_MGIRCustomArraysSource"));
 
     const FString MGIRText = FString::Printf(

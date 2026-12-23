@@ -1089,6 +1089,13 @@ REGISTER_RPC_HANDLER("landscape.create", "landscape", "Spawn a new ALandscape ac
       Info.LayerInfo = Request.LayerInfo.Get();
       Info.SourceFilePath = Request.MaskPath;
       Info.LayerData = Request.Weights;
+#if !UE_VERSION_NEWER_THAN_OR_EQUAL(5, 7, 0)
+      // Before 5.7 a spawned landscape has no edit layers, so Import writes the weights only into
+      // the base weightmaps and then registers the actor, whose FixupWeightmaps deletes every
+      // allocation that is not already a target layer. 5.7+ rewrites them into the default edit
+      // layer after registration.
+      Landscape->AddTargetLayer(Info.LayerName, FLandscapeTargetLayerSettings(Info.LayerInfo), /*bPostEditChange=*/false);
+#endif
     }
     TArray<FLandscapeLayer> EditLayers;
 
