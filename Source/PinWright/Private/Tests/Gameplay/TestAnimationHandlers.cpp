@@ -7,7 +7,7 @@
 // assert that the handler was found and did not crash. Removed-handler tests
 // assert that retired RPC names stay absent.
 #include "Misc/AutomationTest.h"
-#include "Misc/EngineVersionComparison.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Animation/AnimData/CurveIdentifier.h"
 #include "Animation/AnimData/IAnimationDataController.h"
 #include "Animation/AnimComposite.h"
@@ -18,6 +18,9 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
 #include "Animation/BlendSpace1D.h"
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+#include "BlendSpaceController.h"
+#endif
 #include "Animation/Skeleton.h"
 #include "Animation/AnimTypes.h"
 #include "Handlers/Animation/AnimationAuthoringHelpers.h"
@@ -1714,8 +1717,7 @@ bool FAuthoringGetAnimationInfoAnimSequenceParityFieldsTest::RunTest(const FStri
 // delegates to the shared BlendSpaceDumpBuilder::BuildBlendSpaceJson; this test would fail
 // if that delegation were reverted to the thin three-field shape. A transient (RF_Transient,
 // so UObject::IsAsset()==false) UBlendSpace1D lets us configure the axis via the production
-// GetBlendParametersForWrite helper and add a sample via the public skeleton-free AddSample
-// overload without standing up a real skeleton/anim sequence.
+// GetBlendParametersForWrite helper and add a sample without registering a real asset.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAuthoringGetAnimationInfoBlendSpaceParityFieldsTest,
     "PinWright.animation.authoring.get_animation_info.BlendSpaceParityFields",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
@@ -1739,9 +1741,22 @@ bool FAuthoringGetAnimationInfoBlendSpaceParityFieldsTest::RunTest(const FString
         Param.GridNum = 4;
         BlendParamsPtr[0] = Param;
     }
-    // Skeleton-free AddSample (valid because the transient object is not an asset) places a
-    // sample at x=250 so samples[] coordinate parity is assertable.
+    // Place a sample at x=250 so samples[] coordinate parity is assertable.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    // UBlendSpace::AddSample is deprecated in 5.9, and its replacement refuses a sample without
+    // a skeleton-compatible animation.
+    FString SkeletonPath;
+    USkeleton* Skeleton = NewLoadedTransientSkeleton(TEXT("SK_GetAnimationInfoParity"), SkeletonPath);
+    FString SequencePath;
+    UAnimSequence* Sequence = NewLoadedTransientAnimSequence(
+        TEXT("AS_GetAnimationInfoParity"), SequencePath, FFrameRate(30, 1), Skeleton);
+    BlendSpace->SetSkeleton(Skeleton);
+    const int32 SampleIndex = UBlendSpaceController::Get(BlendSpace)->AddAnimationSample(
+        Sequence, FVector(250.0, 0.0, 0.0), /*bSetupUndoRedo=*/false);
+#else
+    // The skeleton-free AddSample overload is valid because the transient object is not an asset.
     const int32 SampleIndex = BlendSpace->AddSample(FVector(250.0, 0.0, 0.0));
+#endif
     TestTrue(TEXT("blend sample added"), SampleIndex != INDEX_NONE);
 
     TSharedPtr<FJsonObject> Payload = MakeShared<FJsonObject>();
@@ -1800,6 +1815,10 @@ bool FAuthoringGetAnimationInfoBlendSpaceParityFieldsTest::RunTest(const FString
             AnimationInfo->HasTypedField<EJson::Array>(TEXT("interpolation")));
     }
 
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 9, 0)
+    Sequence->RemoveFromRoot();
+    Skeleton->RemoveFromRoot();
+#endif
     BlendSpace->RemoveFromRoot();
     return true;
 }

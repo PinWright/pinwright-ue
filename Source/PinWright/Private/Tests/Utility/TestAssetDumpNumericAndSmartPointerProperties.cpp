@@ -12,6 +12,7 @@
 #include "TestAssetDumpOptionalFixture.h"
 #include "Engine/Texture2D.h"
 #include "UObject/Package.h"
+#include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
 namespace TestAssetDumpNumericAndSmartPointerHelpers
@@ -204,7 +205,9 @@ bool FAssetDumpWeakObjectRefNullTest::RunTest(const FString& Parameters)
 
 // ============================================================================
 // LazyObjectRef (null-only assertion — populating a lazy ref reliably from a
-// transient fixture requires guid-backed loading).
+// transient fixture requires guid-backed loading). TLazyObjectPtr is deprecated
+// from UE 5.9 and UHT rejects a version guard around a UPROPERTY, so the
+// property comes from an engine struct instead of the fixture class.
 // ============================================================================
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetDumpLazyObjectRefTest,
@@ -213,15 +216,18 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAssetDumpLazyObjectRefTest,
 
 bool FAssetDumpLazyObjectRefTest::RunTest(const FString& Parameters)
 {
-    UTestAssetDumpNumericFixture* Fix = TestAssetDumpNumericAndSmartPointerHelpers::MakeFixture();
-    if (!Fix) return false;
+    UScriptStruct* Struct = FindObject<UScriptStruct>(nullptr, TEXT("/Script/Engine.HLODProxyMesh"));
+    TestNotNull(TEXT("HLODProxyMesh struct found"), Struct);
+    if (!Struct) return false;
+    FStructOnScope Value(Struct);
 
-    FProperty* Prop = TestAssetDumpNumericAndSmartPointerHelpers::FindProp(TEXT("LazyRef"));
-    TestNotNull(TEXT("LazyRef property found"), Prop);
+    FProperty* Prop = Struct->FindPropertyByName(TEXT("LODActor"));
+    TestNotNull(TEXT("LODActor property found"), Prop);
     if (!Prop) return false;
     TestNotNull(TEXT("Property is FLazyObjectProperty"), CastField<FLazyObjectProperty>(Prop));
 
-    TSharedPtr<FJsonValue> Val = ExportPropertyToJsonValue(Fix, Prop);
+    TSharedPtr<FJsonValue> Val = ExportPropertyToJsonValue(
+        FPropertyExportSource::FromRaw(Value.GetStructMemory()), Prop);
     TestNotNull(TEXT("Value emitted"), Val.Get());
     if (!Val) return false;
     // Unset lazy ref should emit Null rather than the unsupported sentinel.

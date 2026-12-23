@@ -5,7 +5,6 @@
 #include "CoreMinimal.h"
 #include "Engine/Texture2D.h"
 #include "UObject/Object.h"
-#include "UObject/LazyObjectPtr.h"
 #include "UObject/WeakObjectPtr.h"
 #include "TestAssetDumpNumericFixture.generated.h"
 
@@ -33,9 +32,6 @@ public:
 
     UPROPERTY()
     TWeakObjectPtr<UTexture2D> WeakRef;
-
-    UPROPERTY()
-    TLazyObjectPtr<UTexture2D> LazyRef;
 
     // Transient field — must be skipped by BuildClassPropertyJson.
     UPROPERTY(Transient)
