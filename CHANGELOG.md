@@ -2,6 +2,11 @@
 
 ## 1.3.0
 
+- Fixed: the plugin compiles on UE 5.5, 5.6 and 5.7 again. 1.2.0 used engine APIs that only UE 5.8
+  and later have, so on 5.5-5.7 use 1.3.0, or v1.0.0 as the last earlier release that builds there.
+- Fixed: `animation.retarget_animations` could freeze the editor on UE 5.5-5.7 while the new
+  animations were still compressing.
+- Fixed: `landscape.create` could lose imported layer weights on UE 5.5 and 5.6.
 - Added: `effect.capture_sheet`: N instants of a placed or transiently spawned Niagara system
   from one camera, each through the `effect.step_and_capture` path, composed into a labelled
   contact-sheet PNG; returns the per-tile files and effect blocks. Visual-debug options: `grid`
