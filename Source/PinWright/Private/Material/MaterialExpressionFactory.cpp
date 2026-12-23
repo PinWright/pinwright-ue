@@ -3,6 +3,7 @@
 #include "Material/MaterialExpressionFactory.h"
 
 
+#include "Compat/EngineVersionCompat.h"
 #include "Handlers/ErrorCodes.h"
 #include "PinWrightHelpers.h"
 #include "Materials/Material.h"
@@ -45,6 +46,25 @@ bool IsExpressionClassNotInstantiable(const UClass* ExpressionClass)
 {
     return ExpressionClass
         && ExpressionClass->HasAnyClassFlags(CLASS_Abstract | CLASS_Deprecated | CLASS_NewerVersionExists);
+}
+
+void RebuildCustomOutputs(UMaterialExpressionCustom& Custom)
+{
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
+    Custom.RebuildOutputs();
+#else
+    // UE 5.5 does not export UMaterialExpressionCustom::RebuildOutputs; this is its body.
+    Custom.Outputs.Reset(Custom.AdditionalOutputs.Num() + 1);
+    Custom.bShowOutputNameOnPin = Custom.AdditionalOutputs.Num() > 0;
+    Custom.Outputs.Add(FExpressionOutput(Custom.bShowOutputNameOnPin ? TEXT("return") : TEXT("")));
+    for (const FCustomOutput& CustomOutput : Custom.AdditionalOutputs)
+    {
+        if (!CustomOutput.OutputName.IsNone())
+        {
+            Custom.Outputs.Add(FExpressionOutput(CustomOutput.OutputName));
+        }
+    }
+#endif
 }
 }
 
@@ -376,7 +396,7 @@ FCreateResult FMaterialExpressionFactory::Create(
         // A Custom node's output pins are derived from AdditionalOutputs, but only by
         // PostEditChangeProperty, which a reflected write above does not run. Left alone the
         // node keeps the single class-default pin: `%c[1]` wires to a pin the editor never draws.
-        Custom->RebuildOutputs();
+        RebuildCustomOutputs(*Custom);
     }
 
     if (Material->GetEditorOnlyData())
@@ -487,7 +507,7 @@ FCreateResult FMaterialExpressionFactory::Create(
     }
     else if (UMaterialExpressionCustom* Custom = Cast<UMaterialExpressionCustom>(NewExpr))
     {
-        Custom->RebuildOutputs(); // See the UMaterial overload above.
+        RebuildCustomOutputs(*Custom); // See the UMaterial overload above.
     }
 
     if (Function->GetEditorOnlyData())

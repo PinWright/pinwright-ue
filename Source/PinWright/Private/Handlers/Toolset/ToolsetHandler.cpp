@@ -7,6 +7,7 @@
 #include "Handlers/Toolset/UnrealToolsets.h"
 
 #include "Catalog/WikiDiskGenerator.h"
+#include "Compat/EngineVersionCompat.h"
 #include "Containers/Ticker.h"
 #include "Dom/JsonValue.h"
 #include "HAL/FileManager.h"
@@ -332,12 +333,15 @@ namespace UnrealToolsets
 
     void WriteWikiPagesAfterPythonStartup()
     {
+        // UE 5.5 has no IsPythonInitialized(), and no ToolsetRegistry whose toolsets need the wait.
+#if UE_VERSION_NEWER_THAN_OR_EQUAL(5, 6, 0)
         IPythonScriptPlugin* Python = IPythonScriptPlugin::Get();
         if (Python && !Python->IsPythonInitialized())
         {
             Python->OnPythonInitialized().AddStatic(&WriteWikiPages);
             return;
         }
+#endif
         WriteWikiPages();
     }
 }
